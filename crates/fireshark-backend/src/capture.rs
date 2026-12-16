@@ -190,19 +190,15 @@ pub(crate) fn summarize_packets(packets: &[BackendPacket]) -> (CountVec, CountVe
         }
     }
 
-    let mut protocol_counts: Vec<_> = protocol_map
-        .into_iter()
-        .map(|(protocol, count)| (protocol.to_string(), count))
-        .collect();
-    protocol_counts.sort_by(|a, b| b.1.cmp(&a.1));
-
-    let mut endpoint_counts: Vec<_> = endpoint_map
-        .into_iter()
-        .map(|(endpoint, count)| (endpoint.to_string(), count))
-        .collect();
-    endpoint_counts.sort_by(|a, b| b.1.cmp(&a.1));
-
-    (protocol_counts, endpoint_counts)
+    fn sorted(map: BTreeMap<&str, usize>) -> CountVec {
+        let mut counts: Vec<_> = map
+            .into_iter()
+            .map(|(key, n)| (key.to_owned(), n))
+            .collect();
+        counts.sort_by_key(|item| std::cmp::Reverse(item.1));
+        counts
+    }
+    (sorted(protocol_map), sorted(endpoint_map))
 }
 
 #[cfg(test)]
@@ -229,14 +225,19 @@ mod tests {
         let packets = vec![
             packet("HTTP", "10.0.0.1:12345", "10.0.0.2:80"),
             packet("HTTP", "10.0.0.1:12345", "10.0.0.2:80"),
-            packet("DNS", "10.0.0.3:5353", "10.0.0.4:53"),
+            packet("TLS", "", ""),
+            packet("DNS", "10.0.0.4:53", "10.0.0.3:5353"),
         ];
 
         let (protocol_counts, endpoint_counts) = summarize_packets(&packets);
 
         assert_eq!(
             protocol_counts,
-            vec![("HTTP".to_string(), 2), ("DNS".to_string(), 1)]
+            vec![
+                ("HTTP".to_string(), 2),
+                ("DNS".to_string(), 1),
+                ("TLS".to_string(), 1)
+            ]
         );
         assert_eq!(
             endpoint_counts,

@@ -57,22 +57,11 @@ fn evaluate_shorthand(kind: &ShorthandKind, decoded: &DecodedFrame) -> bool {
 }
 
 fn shorthand_port(port: u16, decoded: &DecodedFrame) -> bool {
-    for layer in decoded.packet().layers() {
-        match layer {
-            Layer::Tcp(l) => {
-                if l.source_port == port || l.destination_port == port {
-                    return true;
-                }
-            }
-            Layer::Udp(l) => {
-                if l.source_port == port || l.destination_port == port {
-                    return true;
-                }
-            }
-            _ => {}
-        }
-    }
-    false
+    decoded.packet().layers().iter().any(|layer| match layer {
+        Layer::Tcp(tcp) => tcp.source_port == port || tcp.destination_port == port,
+        Layer::Udp(udp) => udp.source_port == port || udp.destination_port == port,
+        _ => false,
+    })
 }
 
 fn shorthand_src(addr: &AddrValue, decoded: &DecodedFrame) -> bool {
@@ -303,10 +292,11 @@ mod tests {
     }
 
     #[test]
-    fn port_443_shorthand() {
+    fn port_shorthand_matches_either_tcp_port() {
         let decoded = decoded_from_bytes(include_bytes!(
             "../../../fixtures/bytes/ethernet_ipv4_tcp.bin"
         ));
+        assert!(run_filter("port 51514", &decoded));
         assert!(run_filter("port 443", &decoded));
     }
 
@@ -380,11 +370,13 @@ mod tests {
     }
 
     #[test]
-    fn udp_port_53_shorthand() {
+    fn port_shorthand_matches_either_udp_port() {
         let decoded = decoded_from_bytes(include_bytes!(
             "../../../fixtures/bytes/ethernet_ipv4_udp.bin"
         ));
+        assert!(run_filter("port 5353", &decoded));
         assert!(run_filter("port 53", &decoded));
+        assert!(!run_filter("port 443", &decoded));
     }
 
     #[test]
