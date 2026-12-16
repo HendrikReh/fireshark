@@ -25,6 +25,7 @@ Audience-specific guides covering the same product from different perspectives.
 
 | Directory | Contents |
 |-----------|----------|
+| [Artwork](assets/README.md) | Hot Current logo, banner, browser icons and GitHub social preview |
 | [plans/](plans/) | Phase design documents |
 | [ROADMAP.md](ROADMAP.md) | Project roadmap |
 

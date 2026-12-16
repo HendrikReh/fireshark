@@ -1,4 +1,4 @@
-# Fireshark<img src="docs/assets/fireshark-logo.png" width="40" height="40" align="right" alt="">
+# Fireshark<img src="docs/assets/fireshark-logo.svg" width="40" height="40" align="right" alt="">
 
 ![A great white shark leaping through waves and flames beside the Fireshark wordmark](docs/assets/fireshark-banner.png)
 
