@@ -2,7 +2,7 @@
 name = "fireshark-file"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 
 [dependencies]
 fireshark-core = { path = "../fireshark-core" }
