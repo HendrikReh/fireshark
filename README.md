@@ -1,4 +1,6 @@
-# Fireshark
+# Fireshark<img src="docs/assets/fireshark-logo.png" width="40" height="40" align="right" alt="">
+
+![A great white shark leaping through waves and flames beside the Fireshark wordmark](docs/assets/fireshark-banner.png)
 
 [![Version](https://img.shields.io/badge/version-0.10.0-blue)]()
 [![Rust](https://img.shields.io/badge/rust-1.85%2B-orange?logo=rust)](https://www.rust-lang.org/)
