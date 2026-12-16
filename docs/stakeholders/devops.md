@@ -92,25 +92,16 @@ The fuzz crate (`fuzz/Cargo.toml`) depends on:
 
 ### 1. Version Bump
 
-Update the version in the workspace root and all crate manifests. The workspace version is defined in one place:
+Set the release version in the root `Cargo.toml`. All eight member crates inherit
+the version and Rust edition from `[workspace.package]`.
 
 ```toml
-# Cargo.toml (workspace root)
 [workspace.package]
 version = "X.Y.Z"
 ```
 
-Each crate also has its own `version` field that must match:
-
-- `Cargo.toml` (workspace)
-- `crates/fireshark-core/Cargo.toml`
-- `crates/fireshark-dissectors/Cargo.toml`
-- `crates/fireshark-file/Cargo.toml`
-- `crates/fireshark-filter/Cargo.toml`
-- `crates/fireshark-cli/Cargo.toml`
-- `crates/fireshark-mcp/Cargo.toml`
-- `crates/fireshark-backend/Cargo.toml`
-- `crates/fireshark-tshark/Cargo.toml`
+Run `cargo check --workspace` and include the updated `Cargo.lock` in the
+release commit. The `fuzz/` workspace has its own version.
 
 ### 2. Update Badges
 

@@ -103,7 +103,7 @@ cargo run -p fireshark-cli -- summary fixtures/smoke/fuzz-2006-06-26-2594.pcap -
 
 ```
 fireshark/
-  Cargo.toml              # Workspace root (version 0.9.0, edition 2024)
+  Cargo.toml              # Workspace members, shared version and Rust edition
   Justfile                # Task runner recipes
   CLAUDE.md               # AI agent conventions
   crates/
