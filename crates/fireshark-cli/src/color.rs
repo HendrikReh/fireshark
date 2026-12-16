@@ -1,5 +1,24 @@
 use colored::{Color, ColoredString, Colorize};
 
+/// Escape terminal controls in untrusted text before applying our own colors.
+/// JSON serialization has its own escaping rules and keeps the original values.
+pub fn terminal_text(value: &str) -> std::borrow::Cow<'_, str> {
+    let unsafe_char =
+        |c: char| c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    if !value.contains(unsafe_char) {
+        return value.into();
+    }
+    let mut escaped = String::with_capacity(value.len());
+    for c in value.chars() {
+        if unsafe_char(c) {
+            escaped.extend(c.escape_debug());
+        } else {
+            escaped.push(c);
+        }
+    }
+    escaped.into()
+}
+
 /// Return the ANSI color for a protocol name.
 pub fn protocol_color(protocol: &str) -> Color {
     if protocol.eq_ignore_ascii_case("tcp") {
@@ -36,7 +55,7 @@ pub fn protocol_color(protocol: &str) -> Color {
 /// - Ethernet/IPv4/IPv6 → white
 /// - Unknown/other → red
 pub fn colorize(protocol: &str, line: &str) -> ColoredString {
-    line.color(protocol_color(protocol))
+    terminal_text(line).as_ref().color(protocol_color(protocol))
 }
 
 #[cfg(test)]
@@ -107,5 +126,11 @@ mod tests {
         assert_eq!(protocol_color("DNS"), Color::Magenta);
         assert_eq!(protocol_color("Ethernet"), Color::White);
         assert_eq!(protocol_color("Unknown"), Color::Red);
+    }
+
+    #[test]
+    fn terminal_text_preserves_printable_characters() {
+        assert_eq!(terminal_text("résumé/foo\\bar"), "résumé/foo\\bar");
+        assert_eq!(terminal_text("\x1b[0m\n\r\u{9b}"), r"\u{1b}[0m\n\r\u{9b}");
     }
 }

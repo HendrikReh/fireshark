@@ -80,7 +80,9 @@ echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | ./target/release/firesha
 | Constraint | Value |
 |-----------|-------|
 | Transport | stdio only (no HTTP/WebSocket) |
-| Captures | Offline pcap/pcapng only |
+| Captures | Regular local pcap or pcapng files only |
+| Blocking work | Up to two capture loads, audits or tshark jobs at once per server |
+| tshark | 300 seconds per job, 5 seconds per version check, 256 MiB stdout and 1 MiB stderr |
 | Packet limit | 100,000 per session (configurable, max 1,000,000) |
 | Sessions | 8 concurrent maximum |
 | Idle timeout | 15 minutes per session |
@@ -92,12 +94,12 @@ echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | ./target/release/firesha
 
 #### `open_capture`
 
-Open a capture file and create an analysis session.
+Open a capture file and create an analysis session. Use a trusted client with access to local files. The server resolves symbolic links when it opens the session. Keep the file in place and unchanged while the session is open because stream reassembly and certificate extraction reread it with tshark.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `path` | string | yes | Path to pcap/pcapng file |
-| `backend` | string | no | `"native"` (default) or `"tshark"` |
+| `backend` | string | no | `"native"` (default and only session backend) |
 | `max_packets` | integer | no | Max packets to load (default 100,000, cap 1,000,000) |
 
 Returns: `session_id`, `backend`, `packet_count`, `decode_issue_count`, `protocol_counts`

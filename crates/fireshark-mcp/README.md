@@ -76,7 +76,9 @@ For complete tool documentation including parameters and examples, see [MCP Serv
 
 - Stdio transport only (no HTTP/WebSocket)
 - Offline captures only (no live capture)
-- 100,000 packet limit per capture
+- Regular local capture files only
+- 100,000 packets per capture by default, configurable up to 1,000,000 with `max_packets`
+- Up to two concurrent capture loads, audits or tshark jobs per server
 - 8 concurrent sessions maximum
 - 15-minute idle session timeout
 - Paginated query tools clamp `limit` to 1,000 results per call

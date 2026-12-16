@@ -69,17 +69,10 @@ pub fn parse_version_output(output: &str) -> Result<TsharkVersion, TsharkError> 
 
 /// Attempt to run `tshark --version` at the given path and parse the output.
 fn probe(path: &str) -> Result<(PathBuf, TsharkVersion), TsharkError> {
-    let output = Command::new(path)
-        .arg("--version")
-        .output()
+    let mut cmd = Command::new(path);
+    cmd.arg("--version");
+    let output = crate::command::run_with_timeout(cmd, std::time::Duration::from_secs(5))
         .map_err(|e| TsharkError::NotFound(format!("{path}: {e}")))?;
-
-    if !output.status.success() {
-        return Err(TsharkError::NotFound(format!(
-            "{path} exited with {}",
-            output.status
-        )));
-    }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let version = parse_version_output(&stdout)?;

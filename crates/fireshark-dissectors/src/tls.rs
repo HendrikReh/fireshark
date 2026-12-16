@@ -16,6 +16,10 @@ const MAX_CIPHER_SUITES: usize = 200;
 /// Maximum number of extensions to parse.
 const MAX_EXTENSIONS: usize = 50;
 
+pub fn is_hello(bytes: &[u8]) -> bool {
+    bytes.len() >= MIN_RECORD_LEN && matches!(bytes, [0x16, 0x03, 0..=3, _, _, 1 | 2, ..])
+}
+
 /// Parse a TLS ClientHello or ServerHello from a TCP payload.
 ///
 /// `bytes` is the application payload (starting at the TLS record header).
@@ -41,6 +45,12 @@ pub fn parse(bytes: &[u8], offset: usize) -> Result<(Layer, Vec<DecodeIssue>), D
     let handshake_length =
         ((bytes[6] as usize) << 16) | ((bytes[7] as usize) << 8) | (bytes[8] as usize);
     let expected_len = 9 + handshake_length;
+    // A TCP segment can contain several records and several handshakes.
+    let record_end = 5 + usize::from(u16::from_be_bytes([bytes[3], bytes[4]]));
+    if record_end < MIN_RECORD_LEN {
+        return Err(DecodeError::Malformed("short TLS record"));
+    }
+    let bytes = &bytes[..bytes.len().min(record_end).min(expected_len)];
     let truncated = bytes.len() < expected_len || bytes.len() < MIN_HELLO_LEN;
 
     let mut issues = Vec::new();
@@ -74,67 +84,40 @@ fn parse_client_hello(bytes: &[u8], record_version: u16) -> TlsClientHelloLayer 
         key_share_groups: Vec::new(),
     };
 
-    // Client version at offset 9 (2 bytes)
-    if bytes.len() < 11 {
+    let Some(mut body) = hello_body(bytes, &mut layer.client_version) else {
         return layer;
-    }
-    layer.client_version = u16::from_be_bytes([bytes[9], bytes[10]]);
-
-    // Random: 32 bytes at offset 11, skip to offset 43
-    // Session ID length at offset 43
-    if bytes.len() < 44 {
+    };
+    let Some(suites) = vector16(&mut body) else {
         return layer;
-    }
-    let session_id_len = bytes[43] as usize;
-    let mut pos = 44 + session_id_len;
-
-    if pos > bytes.len() {
+    };
+    layer.cipher_suites = words(suites).take(MAX_CIPHER_SUITES).collect();
+    let Some(compression) = vector8(&mut body) else {
         return layer;
+    };
+    layer.compression_methods = compression.to_vec();
+    for (kind, mut data) in extensions(body) {
+        match kind {
+            0x0000 => layer.sni = parse_sni(data),
+            0x0010 => layer.alpn = protocols(data).collect(),
+            0x002b => {
+                layer.supported_versions = words(vector8(&mut data).unwrap_or_default()).collect()
+            }
+            0x000d => {
+                layer.signature_algorithms =
+                    words(vector16(&mut data).unwrap_or_default()).collect()
+            }
+            0x0033 => {
+                let mut entries = vector16(&mut data).unwrap_or_default();
+                layer.key_share_groups = std::iter::from_fn(|| {
+                    let group = read_u16(&mut entries)?;
+                    vector16(&mut entries)?;
+                    Some(group)
+                })
+                .collect();
+            }
+            _ => {}
+        }
     }
-
-    // Cipher suites: 2-byte length, then 2-byte entries
-    if pos + 2 > bytes.len() {
-        return layer;
-    }
-    let cs_len = u16::from_be_bytes([bytes[pos], bytes[pos + 1]]) as usize;
-    pos += 2;
-    let cs_end = pos + cs_len;
-    if cs_end > bytes.len() {
-        return layer;
-    }
-    let cs_count = cs_len / 2;
-    let cs_limit = cs_count.min(MAX_CIPHER_SUITES);
-    layer.cipher_suites.reserve(cs_limit);
-    for i in 0..cs_limit {
-        let idx = pos + i * 2;
-        layer
-            .cipher_suites
-            .push(u16::from_be_bytes([bytes[idx], bytes[idx + 1]]));
-    }
-    pos = cs_end;
-
-    // Compression methods: 1-byte length, then 1-byte entries
-    if pos + 1 > bytes.len() {
-        return layer;
-    }
-    let cm_len = bytes[pos] as usize;
-    pos += 1;
-    let cm_end = pos + cm_len;
-    if cm_end > bytes.len() {
-        return layer;
-    }
-    layer.compression_methods = bytes[pos..cm_end].to_vec();
-    pos = cm_end;
-
-    // Extensions: 2-byte length, then extension entries
-    if pos + 2 > bytes.len() {
-        return layer;
-    }
-    let ext_len = u16::from_be_bytes([bytes[pos], bytes[pos + 1]]) as usize;
-    pos += 2;
-    let ext_end = (pos + ext_len).min(bytes.len());
-
-    parse_extensions_client(bytes, pos, ext_end, &mut layer);
     layer
 }
 
@@ -149,254 +132,108 @@ fn parse_server_hello(bytes: &[u8], record_version: u16) -> TlsServerHelloLayer 
         key_share_group: None,
     };
 
-    // Server version at offset 9 (2 bytes)
-    if bytes.len() < 11 {
+    let Some(mut body) = hello_body(bytes, &mut layer.server_version) else {
         return layer;
-    }
-    layer.server_version = u16::from_be_bytes([bytes[9], bytes[10]]);
-
-    // Random: 32 bytes at offset 11, skip to offset 43
-    // Session ID length at offset 43
-    if bytes.len() < 44 {
+    };
+    let Some(suite) = read_u16(&mut body) else {
         return layer;
-    }
-    let session_id_len = bytes[43] as usize;
-    let mut pos = 44 + session_id_len;
-
-    if pos > bytes.len() {
+    };
+    layer.cipher_suite = suite;
+    let Some((&compression, body)) = body.split_first() else {
         return layer;
+    };
+    layer.compression_method = compression;
+    for (kind, mut data) in extensions(body) {
+        match kind {
+            0x0010 => layer.alpn = protocols(data).next(),
+            0x002b => layer.selected_version = read_u16(&mut data),
+            0x0033 if data.len() >= 4 => layer.key_share_group = read_u16(&mut data),
+            _ => {}
+        }
     }
-
-    // Cipher suite: single 2-byte value
-    if pos + 2 > bytes.len() {
-        return layer;
-    }
-    layer.cipher_suite = u16::from_be_bytes([bytes[pos], bytes[pos + 1]]);
-    pos += 2;
-
-    // Compression method: single 1-byte value
-    if pos + 1 > bytes.len() {
-        return layer;
-    }
-    layer.compression_method = bytes[pos];
-    pos += 1;
-
-    // Extensions: 2-byte length, then extension entries
-    if pos + 2 > bytes.len() {
-        return layer;
-    }
-    let ext_len = u16::from_be_bytes([bytes[pos], bytes[pos + 1]]) as usize;
-    pos += 2;
-    let ext_end = (pos + ext_len).min(bytes.len());
-
-    parse_extensions_server(bytes, pos, ext_end, &mut layer);
     layer
 }
 
-fn parse_extensions_client(
-    bytes: &[u8],
-    start: usize,
-    end: usize,
-    layer: &mut TlsClientHelloLayer,
-) {
-    let mut pos = start;
-    let mut count = 0;
-
-    while pos + 4 <= end && count < MAX_EXTENSIONS {
-        let ext_type = u16::from_be_bytes([bytes[pos], bytes[pos + 1]]);
-        let ext_len = u16::from_be_bytes([bytes[pos + 2], bytes[pos + 3]]) as usize;
-        pos += 4;
-        let ext_end = pos + ext_len;
-        if ext_end > end {
-            break;
-        }
-
-        match ext_type {
-            0x0000 => {
-                // SNI
-                layer.sni = parse_sni(bytes, pos, ext_end);
-            }
-            0x0010 => {
-                // ALPN
-                layer.alpn = parse_alpn_client(bytes, pos, ext_end);
-            }
-            0x002B => {
-                // Supported versions (ClientHello)
-                layer.supported_versions = parse_supported_versions_client(bytes, pos, ext_end);
-            }
-            0x000D => {
-                // Signature algorithms
-                layer.signature_algorithms = parse_sig_algs(bytes, pos, ext_end);
-            }
-            0x0033 => {
-                // Key share (ClientHello)
-                layer.key_share_groups = parse_key_share_client(bytes, pos, ext_end);
-            }
-            _ => {}
-        }
-
-        pos = ext_end;
-        count += 1;
-    }
+// Each length-prefixed vector consumes only the bytes available in its parent.
+fn read_u16(input: &mut &[u8]) -> Option<u16> {
+    let (word, rest) = input.split_first_chunk::<2>()?;
+    *input = rest;
+    Some(u16::from_be_bytes(*word))
 }
 
-fn parse_extensions_server(
-    bytes: &[u8],
-    start: usize,
-    end: usize,
-    layer: &mut TlsServerHelloLayer,
-) {
-    let mut pos = start;
-    let mut count = 0;
-
-    while pos + 4 <= end && count < MAX_EXTENSIONS {
-        let ext_type = u16::from_be_bytes([bytes[pos], bytes[pos + 1]]);
-        let ext_len = u16::from_be_bytes([bytes[pos + 2], bytes[pos + 3]]) as usize;
-        pos += 4;
-        let ext_end = pos + ext_len;
-        if ext_end > end {
-            break;
-        }
-
-        match ext_type {
-            0x0010 => {
-                // ALPN
-                layer.alpn = parse_alpn_server(bytes, pos, ext_end);
-            }
-            0x002B => {
-                // Supported versions (ServerHello) — single 2-byte value, no length prefix
-                if pos + 2 <= ext_end {
-                    layer.selected_version = Some(u16::from_be_bytes([bytes[pos], bytes[pos + 1]]));
-                }
-            }
-            0x0033 => {
-                // Key share (ServerHello) — single entry
-                if pos + 4 <= ext_end {
-                    layer.key_share_group = Some(u16::from_be_bytes([bytes[pos], bytes[pos + 1]]));
-                }
-            }
-            _ => {}
-        }
-
-        pos = ext_end;
-        count += 1;
-    }
+fn vector8<'a>(input: &mut &'a [u8]) -> Option<&'a [u8]> {
+    let (&len, rest) = input.split_first()?;
+    let (value, rest) = rest.split_at_checked(usize::from(len))?;
+    *input = rest;
+    Some(value)
 }
 
-/// Parse the SNI extension data.
-fn parse_sni(bytes: &[u8], start: usize, end: usize) -> Option<String> {
-    // 2 bytes: server_name_list_length
-    if start + 2 > end {
-        return None;
-    }
-    let mut pos = start + 2; // skip list length
+fn vector16<'a>(input: &mut &'a [u8]) -> Option<&'a [u8]> {
+    let len = usize::from(read_u16(input)?);
+    let (value, rest) = input.split_at_checked(len)?;
+    *input = rest;
+    Some(value)
+}
 
-    // Iterate entries looking for name_type 0x00 (hostname)
-    while pos + 3 <= end {
-        let name_type = bytes[pos];
-        let name_len = u16::from_be_bytes([bytes[pos + 1], bytes[pos + 2]]) as usize;
-        pos += 3;
-        if pos + name_len > end {
-            break;
+fn words(bytes: &[u8]) -> impl Iterator<Item = u16> + '_ {
+    bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .copied()
+        .map(u16::from_be_bytes)
+}
+
+fn hello_body<'a>(bytes: &'a [u8], version: &mut u16) -> Option<&'a [u8]> {
+    let mut body = bytes.get(MIN_RECORD_LEN..)?;
+    *version = read_u16(&mut body)?;
+    body = body.get(32..)?; // random
+    vector8(&mut body)?; // session ID
+    Some(body)
+}
+
+fn extensions(mut body: &[u8]) -> impl Iterator<Item = (u16, &[u8])> {
+    // A truncated handshake can still contain complete leading extensions.
+    let len = usize::from(read_u16(&mut body).unwrap_or_default());
+    let mut entries = &body[..body.len().min(len)];
+    std::iter::from_fn(move || Some((read_u16(&mut entries)?, vector16(&mut entries)?)))
+        .take(MAX_EXTENSIONS)
+}
+
+fn protocols(mut data: &[u8]) -> impl Iterator<Item = String> + '_ {
+    let mut names = vector16(&mut data).unwrap_or_default();
+    std::iter::from_fn(move || {
+        let protocol = vector8(&mut names)?;
+        if protocol.is_empty() {
+            return None;
         }
-        if name_type == 0x00 {
-            return Some(String::from_utf8_lossy(&bytes[pos..pos + name_len]).into_owned());
+        Some(String::from_utf8_lossy(protocol).into_owned())
+    })
+}
+
+fn parse_sni(mut data: &[u8]) -> Option<String> {
+    let mut names = vector16(&mut data)?;
+    while let Some((&kind, rest)) = names.split_first() {
+        names = rest;
+        let name = vector16(&mut names)?;
+        if kind == 0 {
+            return Some(String::from_utf8_lossy(name).into_owned());
         }
-        pos += name_len;
     }
     None
 }
 
-/// Parse ALPN extension for ClientHello: list of protocol names.
-fn parse_alpn_client(bytes: &[u8], start: usize, end: usize) -> Vec<String> {
-    let mut result = Vec::new();
-    if start + 2 > end {
-        return result;
-    }
-    let mut pos = start + 2; // skip protocol_name_list_length
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    while pos < end {
-        let proto_len = bytes[pos] as usize;
-        pos += 1;
-        if pos + proto_len > end {
-            break;
-        }
-        result.push(String::from_utf8_lossy(&bytes[pos..pos + proto_len]).into_owned());
-        pos += proto_len;
+    #[test]
+    fn nested_vectors_cannot_consume_trailing_data() {
+        assert_eq!(parse_sni(&[0, 3, 0, 0, 1, b'x']), None);
+        assert_eq!(
+            protocols(&[0, 3, 2, b'h', b'2', 1, b'x']).collect::<Vec<_>>(),
+            ["h2"]
+        );
+        assert_eq!(extensions(&[0, 5, 0, 1, 0, 2, 1, 2]).count(), 0);
     }
-    result
-}
-
-/// Parse ALPN extension for ServerHello: single selected protocol.
-fn parse_alpn_server(bytes: &[u8], start: usize, end: usize) -> Option<String> {
-    if start + 2 > end {
-        return None;
-    }
-    let mut pos = start + 2; // skip protocol_name_list_length
-
-    if pos + 1 > end {
-        return None;
-    }
-    let proto_len = bytes[pos] as usize;
-    pos += 1;
-    if pos + proto_len > end {
-        return None;
-    }
-    Some(String::from_utf8_lossy(&bytes[pos..pos + proto_len]).into_owned())
-}
-
-/// Parse supported_versions extension for ClientHello.
-fn parse_supported_versions_client(bytes: &[u8], start: usize, end: usize) -> Vec<u16> {
-    let mut result = Vec::new();
-    if start + 1 > end {
-        return result;
-    }
-    let list_len = bytes[start] as usize;
-    let mut pos = start + 1;
-    let list_end = (pos + list_len).min(end);
-
-    while pos + 2 <= list_end {
-        result.push(u16::from_be_bytes([bytes[pos], bytes[pos + 1]]));
-        pos += 2;
-    }
-    result
-}
-
-/// Parse signature_algorithms extension.
-fn parse_sig_algs(bytes: &[u8], start: usize, end: usize) -> Vec<u16> {
-    let mut result = Vec::new();
-    if start + 2 > end {
-        return result;
-    }
-    let alg_len = u16::from_be_bytes([bytes[start], bytes[start + 1]]) as usize;
-    let mut pos = start + 2;
-    let alg_end = (pos + alg_len).min(end);
-
-    while pos + 2 <= alg_end {
-        result.push(u16::from_be_bytes([bytes[pos], bytes[pos + 1]]));
-        pos += 2;
-    }
-    result
-}
-
-/// Parse key_share extension for ClientHello.
-fn parse_key_share_client(bytes: &[u8], start: usize, end: usize) -> Vec<u16> {
-    let mut result = Vec::new();
-    if start + 2 > end {
-        return result;
-    }
-    let _shares_len = u16::from_be_bytes([bytes[start], bytes[start + 1]]) as usize;
-    let mut pos = start + 2;
-
-    while pos + 4 <= end {
-        let group = u16::from_be_bytes([bytes[pos], bytes[pos + 1]]);
-        let key_len = u16::from_be_bytes([bytes[pos + 2], bytes[pos + 3]]) as usize;
-        pos += 4;
-        if pos + key_len > end {
-            break;
-        }
-        result.push(group);
-        pos += key_len;
-    }
-    result
 }

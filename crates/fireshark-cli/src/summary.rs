@@ -1,101 +1,80 @@
 //! Packet summary listing with protocol coloring and optional display filter.
 
 use std::path::Path;
-use std::time::Duration;
 
 use fireshark_backend::{BackendCapture, BackendKind};
-use fireshark_core::{TrackingPipeline, format_utc};
+use fireshark_core::{PacketSummary, TrackingPipeline, format_utc};
 use fireshark_dissectors::decode_packet;
 use fireshark_file::CaptureReader;
+use fireshark_filter::{FieldMatch, PacketSearch};
 
 use crate::color;
 use crate::json::PacketJson;
 
-/// Format a single summary line with fixed column widths.
-pub fn format_line(
+pub fn print_summary(
     index: usize,
-    timestamp: Option<Duration>,
-    protocol: &str,
-    source: &str,
-    destination: &str,
-    length: usize,
-) -> String {
-    let ts = match timestamp {
-        Some(d) => format_utc(d),
-        None => String::from("-"),
-    };
-    format!(
-        "{:>4}  {:<24}  {:<5}  {:<22} -> {:<22} {:>4}",
-        index, ts, protocol, source, destination, length
-    )
+    summary: &PacketSummary,
+    stream_id: Option<u32>,
+    json: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let timestamp = summary.timestamp.map(format_utc);
+    if json {
+        crate::json::write_line(&PacketJson {
+            index,
+            timestamp,
+            protocol: &summary.protocol,
+            source: &summary.source,
+            destination: &summary.destination,
+            length: summary.length,
+            stream_id,
+        })?;
+    } else {
+        let line = format!(
+            "{:>4}  {:<24}  {:<5}  {:<22} -> {:<22} {:>4}",
+            index,
+            timestamp.as_deref().unwrap_or("-"),
+            summary.protocol,
+            summary.source,
+            summary.destination,
+            summary.length
+        );
+        println!("{}", color::colorize(&summary.protocol, &line));
+    }
+    Ok(())
 }
 
 pub fn run(
     path: &Path,
     filter: Option<&str>,
-    backend: &str,
+    backend: BackendKind,
     json: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let kind: BackendKind = backend
-        .parse()
-        .map_err(|e: String| -> Box<dyn std::error::Error> { e.into() })?;
-
-    match kind {
-        BackendKind::Native => run_native(path, filter, json),
+    match backend {
+        BackendKind::Native => run_native(path, filter, &PacketSearch::default(), json),
         BackendKind::Tshark => run_tshark(path, filter, json),
     }
 }
 
-fn run_native(
+pub fn run_native(
     path: &Path,
     filter: Option<&str>,
+    search: &PacketSearch<'_>,
     json: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let filter_expr = filter.map(fireshark_filter::compile).transpose()?;
 
     let reader = CaptureReader::open(path)?;
-    for (index, decoded) in TrackingPipeline::new(reader, decode_packet).enumerate() {
-        let decoded = match decoded {
-            Ok(d) => d,
-            Err(e) => {
-                eprintln!("warning: packet {}: {e}", index + 1);
-                continue;
-            }
-        };
-
-        if let Some(ref expr) = filter_expr
+    for entry in crate::decoded_frames(TrackingPipeline::new(reader, decode_packet)) {
+        let (index, decoded) = entry?;
+        if let Some(expr) = &filter_expr
             && !fireshark_filter::matches(expr, &decoded)
         {
             continue;
         }
-
-        let summary = decoded.summary();
-
-        if json {
-            let ts = summary.timestamp.map(format_utc);
-            let pkt = PacketJson {
-                index: index + 1,
-                timestamp: ts,
-                protocol: summary.protocol,
-                source: summary.source,
-                destination: summary.destination,
-                length: summary.length,
-                stream_id: decoded.stream_id(),
-            };
-            println!("{}", serde_json::to_string(&pkt).unwrap());
-        } else {
-            let line = format_line(
-                index + 1,
-                summary.timestamp,
-                &summary.protocol,
-                &summary.source,
-                &summary.destination,
-                summary.length,
-            );
-            println!("{}", color::colorize(&summary.protocol, &line));
+        if let Some(summary) = search.matching_summary(&decoded, FieldMatch::Substring) {
+            print_summary(index, &summary, decoded.stream_id(), json)?;
         }
     }
-
     Ok(())
 }
 
@@ -111,30 +90,7 @@ fn run_tshark(
     let capture = BackendCapture::open(path, BackendKind::Tshark)?;
 
     for packet in capture.packets() {
-        if json {
-            let ts = packet.summary.timestamp.map(format_utc);
-            let pkt = PacketJson {
-                index: packet.index + 1,
-                timestamp: ts,
-                protocol: packet.summary.protocol.clone(),
-                source: packet.summary.source.clone(),
-                destination: packet.summary.destination.clone(),
-                length: packet.summary.length,
-                stream_id: None,
-            };
-            println!("{}", serde_json::to_string(&pkt).unwrap());
-        } else {
-            let line = format_line(
-                packet.index + 1,
-                packet.summary.timestamp,
-                &packet.summary.protocol,
-                &packet.summary.source,
-                &packet.summary.destination,
-                packet.summary.length,
-            );
-            println!("{}", color::colorize(&packet.summary.protocol, &line));
-        }
+        print_summary(packet.index + 1, &packet.summary, None, json)?;
     }
-
     Ok(())
 }

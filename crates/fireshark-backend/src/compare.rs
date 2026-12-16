@@ -3,7 +3,8 @@
 //! Compares two `BackendCapture` instances and produces a summary of
 //! differences: new/missing hosts, protocols, and ports.
 
-use std::collections::{BTreeMap, BTreeSet};
+use crate::CaptureStats;
+use std::collections::BTreeMap;
 
 use crate::capture::BackendCapture;
 
@@ -30,169 +31,75 @@ pub struct CaptureComparison {
 
 /// Compare two captures and return a summary of differences.
 pub fn compare(a: &BackendCapture, b: &BackendCapture) -> CaptureComparison {
-    let a_hosts = extract_hosts(a.endpoint_counts());
-    let b_hosts = extract_hosts(b.endpoint_counts());
+    compare_stats(&CaptureStats::from(a), &CaptureStats::from(b))
+}
 
-    let a_host_set: BTreeSet<&str> = a_hosts.keys().map(|k| k.as_str()).collect();
-    let b_host_set: BTreeSet<&str> = b_hosts.keys().map(|k| k.as_str()).collect();
-
-    let mut new_hosts: Vec<(String, usize)> = b_host_set
-        .difference(&a_host_set)
-        .map(|host| ((*host).to_string(), b_hosts[*host]))
-        .collect();
-    new_hosts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-
-    let mut missing_hosts: Vec<(String, usize)> = a_host_set
-        .difference(&b_host_set)
-        .map(|host| ((*host).to_string(), a_hosts[*host]))
-        .collect();
-    missing_hosts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-
-    let a_protocols = protocol_map(a.protocol_counts());
-    let b_protocols = protocol_map(b.protocol_counts());
-
-    let a_proto_set: BTreeSet<&str> = a_protocols.keys().map(|k| k.as_str()).collect();
-    let b_proto_set: BTreeSet<&str> = b_protocols.keys().map(|k| k.as_str()).collect();
-
-    let mut new_protocols: Vec<(String, usize)> = b_proto_set
-        .difference(&a_proto_set)
-        .map(|proto| ((*proto).to_string(), b_protocols[*proto]))
-        .collect();
-    new_protocols.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-
-    let mut missing_protocols: Vec<(String, usize)> = a_proto_set
-        .difference(&b_proto_set)
-        .map(|proto| ((*proto).to_string(), a_protocols[*proto]))
-        .collect();
-    missing_protocols.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-
-    let a_ports = extract_ports(a);
-    let b_ports = extract_ports(b);
-
-    let a_port_set: BTreeSet<u16> = a_ports.keys().copied().collect();
-    let b_port_set: BTreeSet<u16> = b_ports.keys().copied().collect();
-
-    let mut new_ports: Vec<(u16, usize)> = b_port_set
-        .difference(&a_port_set)
-        .map(|port| (*port, b_ports[port]))
-        .collect();
-    new_ports.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-
-    let mut missing_ports: Vec<(u16, usize)> = a_port_set
-        .difference(&b_port_set)
-        .map(|port| (*port, a_ports[port]))
-        .collect();
-    missing_ports.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-
+/// Compare precomputed counts without retaining or rescanning decoded frames.
+pub fn compare_stats(a: &CaptureStats, b: &CaptureStats) -> CaptureComparison {
+    let (a_hosts, a_ports) = endpoint_counts(a);
+    let (b_hosts, b_ports) = endpoint_counts(b);
     CaptureComparison {
-        a_packet_count: a.packet_count(),
-        b_packet_count: b.packet_count(),
-        a_stream_count: a.stream_count(),
-        b_stream_count: b.stream_count(),
-        new_hosts,
-        missing_hosts,
-        new_protocols,
-        missing_protocols,
-        new_ports,
-        missing_ports,
+        a_packet_count: a.packet_count,
+        b_packet_count: b.packet_count,
+        a_stream_count: a.stream_count,
+        b_stream_count: b.stream_count,
+        new_hosts: difference(&b_hosts, &a_hosts),
+        missing_hosts: difference(&a_hosts, &b_hosts),
+        new_protocols: difference(&b.protocol_counts, &a.protocol_counts),
+        missing_protocols: difference(&a.protocol_counts, &b.protocol_counts),
+        new_ports: difference(&b_ports, &a_ports),
+        missing_ports: difference(&a_ports, &b_ports),
     }
 }
 
-/// Extract unique host IPs from endpoint count strings.
-///
-/// Endpoint strings look like `192.168.1.2:51514` (IPv4) or
-/// `[::1]:443` (bracketed IPv6). We extract just the IP part.
-fn extract_hosts(endpoint_counts: &[(String, usize)]) -> BTreeMap<String, usize> {
-    let mut hosts: BTreeMap<String, usize> = BTreeMap::new();
-    for (endpoint, count) in endpoint_counts {
-        let host = extract_host(endpoint);
-        *hosts.entry(host).or_default() += count;
-    }
-    hosts
-}
-
-/// Extract the host (IP) portion from an endpoint string.
-///
-/// - `192.168.1.2:51514` -> `192.168.1.2`
-/// - `[::1]:443` -> `::1`
-/// - `192.168.1.2` -> `192.168.1.2` (no port)
-pub fn extract_host(endpoint: &str) -> String {
-    if let Some(rest) = endpoint.strip_prefix('[') {
-        // Bracketed IPv6: [addr]:port
-        if let Some(bracket_pos) = rest.find(']') {
-            return rest[..bracket_pos].to_string();
-        }
-    }
-
-    // IPv4 with port: addr:port — but only split on last colon to handle
-    // bare IPv6 addresses without brackets.
-    if let Some(colon_pos) = endpoint.rfind(':') {
-        let maybe_port = &endpoint[colon_pos + 1..];
-        // If the part after the last colon parses as a port number, treat
-        // everything before it as the host.
-        if maybe_port.parse::<u16>().is_ok() {
-            // Make sure it's not a bare IPv6 address (multiple colons).
-            let before = &endpoint[..colon_pos];
-            if !before.contains(':') {
-                return before.to_string();
-            }
-        }
-    }
-
-    // Fallback: the whole string is the host.
-    endpoint.to_string()
-}
-
-/// Build a protocol name -> count map from a sorted vec.
-fn protocol_map(protocol_counts: &[(String, usize)]) -> BTreeMap<String, usize> {
-    protocol_counts
+fn difference<K: Ord + Clone>(
+    from: &BTreeMap<K, usize>,
+    other: &BTreeMap<K, usize>,
+) -> Vec<(K, usize)> {
+    let mut result: Vec<_> = from
         .iter()
-        .map(|(name, count)| (name.clone(), *count))
-        .collect()
+        .filter(|(key, _)| !other.contains_key(*key))
+        .map(|(key, &count)| (key.clone(), count))
+        .collect();
+    // Stable sort preserves key order for ties.
+    result.sort_by_key(|entry| std::cmp::Reverse(entry.1));
+    result
 }
 
-/// Extract port numbers from packet source/destination strings.
-fn extract_ports(capture: &BackendCapture) -> BTreeMap<u16, usize> {
-    let mut ports: BTreeMap<u16, usize> = BTreeMap::new();
-    for packet in capture.packets() {
-        for addr in [&packet.summary.source, &packet.summary.destination] {
-            if let Some(port) = extract_port(addr) {
-                *ports.entry(port).or_default() += 1;
-            }
+fn endpoint_counts(stats: &CaptureStats) -> (BTreeMap<String, usize>, BTreeMap<u16, usize>) {
+    let mut hosts = BTreeMap::new();
+    let mut ports = BTreeMap::new();
+    for (endpoint, count) in &stats.endpoint_counts {
+        let (host, port) = split_endpoint(endpoint);
+        *hosts.entry(host.to_owned()).or_default() += count;
+        if let Some(port) = port {
+            *ports.entry(port).or_default() += count;
         }
     }
-    ports
+    (hosts, ports)
 }
 
-/// Extract a port number from an address string.
-///
-/// - `192.168.1.2:443` -> Some(443)
-/// - `[::1]:443` -> Some(443)
-/// - `192.168.1.2` -> None
-pub fn extract_port(addr: &str) -> Option<u16> {
-    if let Some(rest) = addr.strip_prefix('[') {
-        // Bracketed IPv6: [addr]:port
-        if let Some(bracket_pos) = rest.find(']') {
-            let after = &rest[bracket_pos + 1..];
-            if let Some(port_str) = after.strip_prefix(':') {
-                return port_str.parse().ok();
-            }
-        }
-        return None;
+fn split_endpoint(endpoint: &str) -> (&str, Option<u16>) {
+    if let Some((host, suffix)) = endpoint.strip_prefix('[').and_then(|s| s.split_once(']')) {
+        return (host, suffix.strip_prefix(':').and_then(|p| p.parse().ok()));
     }
-
-    // IPv4 with port: addr:port
-    if let Some(colon_pos) = addr.rfind(':') {
-        let before = &addr[..colon_pos];
-        let port_str = &addr[colon_pos + 1..];
-        // Only treat as port if the part before doesn't contain a colon
-        // (which would indicate a bare IPv6 address).
-        if !before.contains(':') {
-            return port_str.parse().ok();
-        }
+    // Multiple colons without brackets indicate a bare IPv6 address.
+    if let Some((host, port)) = endpoint.split_once(':')
+        && let Ok(port) = port.parse()
+    {
+        return (host, Some(port));
     }
+    (endpoint, None)
+}
 
-    None
+/// Extract a host from a bare address or an IPv4/IPv6 endpoint.
+pub fn extract_host(endpoint: &str) -> String {
+    split_endpoint(endpoint).0.to_owned()
+}
+
+/// Extract a port from an IPv4 or bracketed IPv6 endpoint.
+pub fn extract_port(endpoint: &str) -> Option<u16> {
+    split_endpoint(endpoint).1
 }
 
 #[cfg(test)]
@@ -232,5 +139,28 @@ mod tests {
     #[test]
     fn extract_port_empty_string() {
         assert_eq!(extract_port(""), None);
+    }
+
+    #[test]
+    fn comparison_weights_repeated_endpoints_and_preserves_bare_ipv6() {
+        let mut stats = CaptureStats::default();
+        for (key, n) in [
+            ("[::1]:80", 2),
+            ("[::1]:443", 3),
+            ("192.0.2.1:443", 2),
+            ("2001:db8::1", 5),
+        ] {
+            stats.endpoint_counts.insert(key.into(), n);
+        }
+        let diff = compare_stats(&CaptureStats::default(), &stats);
+        assert_eq!(diff.new_ports, vec![(443, 5), (80, 2)]);
+        assert_eq!(
+            diff.new_hosts,
+            vec![
+                ("2001:db8::1".into(), 5),
+                ("::1".into(), 5),
+                ("192.0.2.1".into(), 2)
+            ]
+        );
     }
 }

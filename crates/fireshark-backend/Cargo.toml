@@ -1,8 +1,8 @@
 [package]
 name = "fireshark-backend"
-version = "0.10.0"
-edition = "2024"
-license = "Apache-2.0"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
 
 [dependencies]
 fireshark-core = { path = "../fireshark-core" }

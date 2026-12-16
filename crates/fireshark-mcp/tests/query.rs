@@ -178,3 +178,23 @@ fn get_stream_returns_packets_for_stream() {
     assert_eq!(stream.id, 0);
     assert!(!packets.is_empty());
 }
+
+#[test]
+fn search_preserves_field_matching_and_applies_offset_after_filtering() {
+    use fireshark_mcp::query::{PacketSearch, search_packets};
+    let capture =
+        AnalyzedCapture::from_packets(vec![tcp_packet(0), malformed_packet(), tcp_packet(2)]);
+    let page = list_packets(&capture, 2, 1, None, None, None);
+    assert_eq!(page[0].index, 2);
+    assert!(list_packets(&capture, 0, 10, Some("tc"), None, None).is_empty());
+    let search = PacketSearch {
+        protocol: Some("tcP"),
+        has_issues: Some(false),
+        port: Some(443),
+        text: Some("EtHeRnEt"),
+        ..Default::default()
+    };
+    let page = search_packets(&capture, &search, 1, 1, None);
+    assert_eq!(page.len(), 1);
+    assert_eq!(page[0].index, 2);
+}

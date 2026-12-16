@@ -13,7 +13,7 @@ use fireshark_core::LayerSpan;
 use crate::color;
 
 /// Pre-computed hex strings for bytes 0x00..=0xFF, avoiding per-byte format! allocations.
-const HEX_TABLE: [&str; 256] = [
+pub(crate) const HEX_TABLE: [&str; 256] = [
     "00", "01", "02", "03", "04", "05", "06", "07", "08", "09", "0a", "0b", "0c", "0d", "0e", "0f",
     "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "1a", "1b", "1c", "1d", "1e", "1f",
     "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "2a", "2b", "2c", "2d", "2e", "2f",
@@ -52,16 +52,16 @@ pub fn render<W: Write>(
 
         // Hex columns — write colored hex bytes directly into the buffer
         // to avoid per-byte String allocations
+        use std::fmt::Write as _;
         let mut hex_part = String::with_capacity(80);
         for (i, &byte) in line_bytes.iter().enumerate() {
             let offset = line_start + i;
             let hex_str = HEX_TABLE[byte as usize];
             let colored = match find_span(offset, spans) {
-                Some(protocol) => hex_str.color(color::protocol_color(protocol)).to_string(),
-                None => hex_str.dimmed().to_string(),
+                Some(protocol) => hex_str.color(color::protocol_color(protocol)),
+                None => hex_str.dimmed(),
             };
-            hex_part.push_str(&colored);
-            hex_part.push(' ');
+            write!(&mut hex_part, "{colored} ").expect("writing to a String is infallible");
             if i == 7 {
                 hex_part.push(' ');
             }
@@ -96,7 +96,7 @@ pub fn render<W: Write>(
 
 fn find_span<'a>(offset: usize, spans: &[(LayerSpan, &'a str)]) -> Option<&'a str> {
     spans.iter().rev().find_map(|(span, protocol)| {
-        if offset >= span.offset && offset < span.offset + span.len {
+        if offset >= span.offset && offset < span.offset.saturating_add(span.len) {
             Some(*protocol)
         } else {
             None

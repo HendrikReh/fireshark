@@ -4,6 +4,8 @@ mod evaluate;
 mod fields;
 pub(crate) mod lexer;
 mod parser;
+mod search;
+pub use search::{FieldMatch, PacketSearch};
 
 pub use error::FilterError;
 pub use evaluate::evaluate;
@@ -44,4 +46,22 @@ fn collect_field_names(expr: &ast::Expr, unknown: &mut Vec<String>) {
         }
         ast::Expr::HasProtocol(_) | ast::Expr::Shorthand(_) => {}
     }
+}
+
+/// ASCII case-insensitive substring search for display filters and packet queries.
+fn contains_ignore_ascii_case(value: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    // Long, repetitive strings can make a naive sliding window quadratic.
+    if needle.len() > 32 {
+        return value.len() >= needle.len()
+            && value
+                .to_ascii_lowercase()
+                .contains(&needle.to_ascii_lowercase());
+    }
+    value
+        .as_bytes()
+        .windows(needle.len())
+        .any(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
 }

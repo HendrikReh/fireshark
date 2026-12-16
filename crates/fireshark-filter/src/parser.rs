@@ -4,13 +4,27 @@ use crate::lexer::{SpannedToken, Token, tokenize_spanned};
 
 /// Maximum nesting depth for parenthesized and unary expressions.
 const MAX_DEPTH: usize = 128;
+// Binary chains also build recursive trees during evaluation, cloning and drop.
+const MAX_BINARY_OPS: usize = 128;
+const MAX_INPUT_BYTES: usize = 64 * 1024;
+const MAX_REGEX_BYTES: usize = 1024 * 1024;
 
 /// Parse a display filter expression string into an AST.
 pub fn parse(input: &str) -> Result<Expr, FilterError> {
+    if input.len() > MAX_INPUT_BYTES {
+        return Err(FilterError::new("filter exceeds 64 KiB", input.len()));
+    }
     if input.trim().is_empty() {
         return Err(FilterError::new("empty filter expression", 0));
     }
     let tokens = tokenize_spanned(input)?;
+    if let Some(op) = tokens
+        .iter()
+        .filter(|t| matches!(t.token, Token::And | Token::Or))
+        .nth(MAX_BINARY_OPS)
+    {
+        return Err(FilterError::new("too many boolean operators", op.position));
+    }
     let mut cursor = Cursor::new(&tokens, input.len());
     let expr = parse_expr(&mut cursor)?;
     if cursor.pos < tokens.len() {
@@ -37,6 +51,23 @@ impl<'a> Cursor<'a> {
             input_len,
             depth: 0,
         }
+    }
+
+    fn nested(
+        &mut self,
+        parse: fn(&mut Self) -> Result<Expr, FilterError>,
+    ) -> Result<Expr, FilterError> {
+        if self.depth >= MAX_DEPTH {
+            return Err(FilterError::new(
+                "expression exceeds maximum nesting depth",
+                self.current_position(),
+            ));
+        }
+        self.advance();
+        self.depth += 1;
+        let result = parse(self);
+        self.depth -= 1;
+        result
     }
 
     fn peek(&self) -> Option<&Token> {
@@ -96,16 +127,7 @@ fn parse_and(cursor: &mut Cursor<'_>) -> Result<Expr, FilterError> {
 
 fn parse_unary(cursor: &mut Cursor<'_>) -> Result<Expr, FilterError> {
     if cursor.peek() == Some(&Token::Not) {
-        cursor.depth += 1;
-        if cursor.depth > MAX_DEPTH {
-            return Err(FilterError::new(
-                "expression exceeds maximum nesting depth",
-                cursor.current_position(),
-            ));
-        }
-        cursor.advance();
-        let inner = parse_unary(cursor)?;
-        cursor.depth -= 1;
+        let inner = cursor.nested(parse_unary)?;
         return Ok(Expr::Not(Box::new(inner)));
     }
     parse_atom(cursor)
@@ -119,16 +141,7 @@ fn parse_atom(cursor: &mut Cursor<'_>) -> Result<Expr, FilterError> {
     match token {
         // Parenthesized expression
         Token::LParen => {
-            cursor.depth += 1;
-            if cursor.depth > MAX_DEPTH {
-                return Err(FilterError::new(
-                    "expression exceeds maximum nesting depth",
-                    cursor.current_position(),
-                ));
-            }
-            cursor.advance();
-            let expr = parse_expr(cursor)?;
-            cursor.depth -= 1;
+            let expr = cursor.nested(parse_expr)?;
             match cursor.peek() {
                 Some(Token::RParen) => {
                     cursor.advance();
@@ -141,86 +154,26 @@ fn parse_atom(cursor: &mut Cursor<'_>) -> Result<Expr, FilterError> {
             }
         }
 
-        // Protocol keywords
-        Token::Tcp => {
-            cursor.advance();
-            Ok(Expr::HasProtocol(Protocol::Tcp))
-        }
-        Token::Udp => {
-            cursor.advance();
-            Ok(Expr::HasProtocol(Protocol::Udp))
-        }
-        Token::Arp => {
-            cursor.advance();
-            Ok(Expr::HasProtocol(Protocol::Arp))
-        }
-        Token::Icmp => {
-            cursor.advance();
-            Ok(Expr::HasProtocol(Protocol::Icmp))
-        }
-        Token::Ipv4 => {
-            cursor.advance();
-            Ok(Expr::HasProtocol(Protocol::Ipv4))
-        }
-        Token::Ipv6 => {
-            cursor.advance();
-            Ok(Expr::HasProtocol(Protocol::Ipv6))
-        }
-        Token::Ethernet => {
-            cursor.advance();
-            Ok(Expr::HasProtocol(Protocol::Ethernet))
-        }
-        Token::Dns => {
-            cursor.advance();
-            Ok(Expr::HasProtocol(Protocol::Dns))
-        }
-        Token::Tls => {
-            cursor.advance();
-            Ok(Expr::HasProtocol(Protocol::Tls))
-        }
-        Token::Http => {
-            cursor.advance();
-            Ok(Expr::HasProtocol(Protocol::Http))
-        }
-
-        // Shorthand: port N
         Token::Port => {
             cursor.advance();
-            let port = parse_port_value(cursor)?;
-            Ok(Expr::Shorthand(ShorthandKind::Port(port)))
+            Ok(Expr::Shorthand(ShorthandKind::Port(parse_port_value(
+                cursor,
+            )?)))
         }
-
-        // Shorthand: src ADDR
-        Token::Src => {
+        Token::Src | Token::Dst | Token::Host => {
+            let constructor = match token {
+                Token::Src => ShorthandKind::Src,
+                Token::Dst => ShorthandKind::Dst,
+                _ => ShorthandKind::Host,
+            };
             cursor.advance();
-            let addr = parse_addr_value(cursor)?;
-            Ok(Expr::Shorthand(ShorthandKind::Src(addr)))
-        }
-
-        // Shorthand: dst ADDR
-        Token::Dst => {
-            cursor.advance();
-            let addr = parse_addr_value(cursor)?;
-            Ok(Expr::Shorthand(ShorthandKind::Dst(addr)))
-        }
-
-        // Shorthand: host ADDR
-        Token::Host => {
-            cursor.advance();
-            let addr = parse_addr_value(cursor)?;
-            Ok(Expr::Shorthand(ShorthandKind::Host(addr)))
+            Ok(Expr::Shorthand(constructor(parse_addr_value(cursor)?)))
         }
 
         // Identifier: field comparison or bare field
-        Token::Ident(_) => {
-            // Clone the identifier string so we don't hold a borrow
-            let field = match cursor.advance() {
-                Some(SpannedToken {
-                    token: Token::Ident(s),
-                    ..
-                }) => s.clone(),
-                _ => unreachable!(),
-            };
+        Token::Ident(field) => {
+            let field = field.clone();
+            cursor.advance();
 
             // Check if next token is a comparison operator
             if let Some(op) = peek_cmp_op(cursor) {
@@ -235,7 +188,9 @@ fn parse_atom(cursor: &mut Cursor<'_>) -> Result<Expr, FilterError> {
                 let matches_pos = cursor.current_position();
                 cursor.advance();
                 let pattern_str = parse_string_value(cursor)?;
-                let compiled = regex::Regex::new(&pattern_str)
+                let compiled = regex::RegexBuilder::new(&pattern_str)
+                    .size_limit(MAX_REGEX_BYTES)
+                    .build()
                     .map_err(|e| FilterError::new(format!("invalid regex: {e}"), matches_pos))?;
                 Ok(Expr::Compare(
                     field,
@@ -250,10 +205,28 @@ fn parse_atom(cursor: &mut Cursor<'_>) -> Result<Expr, FilterError> {
             }
         }
 
-        _ => Err(FilterError::new(
-            format!("unexpected token {:?}", token),
-            cursor.current_position(),
-        )),
+        _ => {
+            let protocol = match token {
+                Token::Tcp => Protocol::Tcp,
+                Token::Udp => Protocol::Udp,
+                Token::Arp => Protocol::Arp,
+                Token::Icmp => Protocol::Icmp,
+                Token::Ipv4 => Protocol::Ipv4,
+                Token::Ipv6 => Protocol::Ipv6,
+                Token::Ethernet => Protocol::Ethernet,
+                Token::Dns => Protocol::Dns,
+                Token::Tls => Protocol::Tls,
+                Token::Http => Protocol::Http,
+                _ => {
+                    return Err(FilterError::new(
+                        format!("unexpected token {token:?}"),
+                        cursor.current_position(),
+                    ));
+                }
+            };
+            cursor.advance();
+            Ok(Expr::HasProtocol(protocol))
+        }
     }
 }
 
@@ -676,5 +649,21 @@ mod tests {
     fn parse_contains_expects_string() {
         let err = parse("dns.qname contains 123").unwrap_err();
         assert!(err.message.contains("expected string"));
+    }
+
+    #[test]
+    fn filter_size_and_operator_boundaries() {
+        let at_limit = String::from("tcp") + &" ".repeat(MAX_INPUT_BYTES - 3);
+        assert!(parse(&at_limit).is_ok());
+        assert!(parse(&(at_limit + " ")).is_err());
+        assert!(parse(&vec!["tcp"; MAX_BINARY_OPS + 1].join(" or ")).is_ok());
+        assert!(parse(&vec!["tcp"; MAX_BINARY_OPS + 2].join(" or ")).is_err());
+    }
+
+    #[test]
+    fn rejects_excessive_boolean_chains() {
+        for op in [" and ", " or "] {
+            assert!(parse(&vec!["tcp"; 2048].join(op)).is_err());
+        }
     }
 }

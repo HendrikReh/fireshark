@@ -77,98 +77,42 @@ pub(crate) fn tokenize_spanned(input: &str) -> Result<Vec<SpannedToken>, FilterE
 
         let start = pos;
 
-        match bytes[pos] {
-            b'(' => {
-                tokens.push(SpannedToken {
-                    token: Token::LParen,
-                    position: start,
-                });
-                pos += 1;
+        let token = match bytes[pos] {
+            b'"' => scan_string(input, &mut pos)?,
+            b'0'..=b'9' | b':' => scan_number(input, &mut pos)?,
+            b'a'..=b'z' | b'A'..=b'Z' | b'_' => scan_identifier(input, &mut pos)?,
+            byte => {
+                let (token, len) = match (byte, bytes.get(pos + 1)) {
+                    (b'(', _) => (Token::LParen, 1),
+                    (b')', _) => (Token::RParen, 1),
+                    (b'!', Some(b'=')) => (Token::Neq, 2),
+                    (b'=', Some(b'=')) => (Token::Eq, 2),
+                    (b'>', Some(b'=')) => (Token::Gte, 2),
+                    (b'<', Some(b'=')) => (Token::Lte, 2),
+                    (b'>', _) => (Token::Gt, 1),
+                    (b'<', _) => (Token::Lt, 1),
+                    (b'!', _) => {
+                        return Err(FilterError::new(
+                            "unexpected '!': use 'not' for negation or '!=' for inequality",
+                            start,
+                        ));
+                    }
+                    _ => {
+                        let ch = input[start..].chars().next().unwrap_or('?');
+                        return Err(FilterError::new(
+                            format!("unexpected character '{ch}'"),
+                            start,
+                        ));
+                    }
+                };
+                pos += len;
+                token
             }
-            b')' => {
-                tokens.push(SpannedToken {
-                    token: Token::RParen,
-                    position: start,
-                });
-                pos += 1;
-            }
-            b'!' if pos + 1 < bytes.len() && bytes[pos + 1] == b'=' => {
-                tokens.push(SpannedToken {
-                    token: Token::Neq,
-                    position: start,
-                });
-                pos += 2;
-            }
-            b'!' => {
-                return Err(FilterError::new(
-                    "unexpected '!': use 'not' for negation or '!=' for inequality",
-                    start,
-                ));
-            }
-            b'=' if pos + 1 < bytes.len() && bytes[pos + 1] == b'=' => {
-                tokens.push(SpannedToken {
-                    token: Token::Eq,
-                    position: start,
-                });
-                pos += 2;
-            }
-            b'>' if pos + 1 < bytes.len() && bytes[pos + 1] == b'=' => {
-                tokens.push(SpannedToken {
-                    token: Token::Gte,
-                    position: start,
-                });
-                pos += 2;
-            }
-            b'<' if pos + 1 < bytes.len() && bytes[pos + 1] == b'=' => {
-                tokens.push(SpannedToken {
-                    token: Token::Lte,
-                    position: start,
-                });
-                pos += 2;
-            }
-            b'>' => {
-                tokens.push(SpannedToken {
-                    token: Token::Gt,
-                    position: start,
-                });
-                pos += 1;
-            }
-            b'<' => {
-                tokens.push(SpannedToken {
-                    token: Token::Lt,
-                    position: start,
-                });
-                pos += 1;
-            }
-            b'"' => {
-                let token = scan_string(input, &mut pos)?;
-                tokens.push(SpannedToken {
-                    token,
-                    position: start,
-                });
-            }
-            b if b.is_ascii_digit() => {
-                let token = scan_number(input, &mut pos)?;
-                tokens.push(SpannedToken {
-                    token,
-                    position: start,
-                });
-            }
-            b if b.is_ascii_alphabetic() || b == b'_' => {
-                let token = scan_identifier(input, &mut pos)?;
-                tokens.push(SpannedToken {
-                    token,
-                    position: start,
-                });
-            }
-            _ => {
-                let ch = input[start..].chars().next().unwrap_or('?');
-                return Err(FilterError::new(
-                    format!("unexpected character '{ch}'"),
-                    start,
-                ));
-            }
-        }
+        };
+        tokens.push(SpannedToken {
+            token,
+            position: start,
+        });
     }
 
     Ok(tokens)
@@ -247,37 +191,25 @@ fn scan_number(input: &str, pos: &mut usize) -> Result<Token, FilterError> {
 /// backslash. Advances `pos` past the closing `"`.
 fn scan_string(input: &str, pos: &mut usize) -> Result<Token, FilterError> {
     let start = *pos;
-    let bytes = input.as_bytes();
-    debug_assert_eq!(bytes[*pos], b'"');
-    *pos += 1; // skip opening quote
-
+    *pos += 1;
+    let mut chars = input[*pos..].chars();
     let mut value = String::new();
-    while *pos < bytes.len() {
-        match bytes[*pos] {
-            b'\\' => {
-                *pos += 1;
-                if *pos >= bytes.len() {
-                    return Err(FilterError::new("unterminated string escape", start));
-                }
-                match bytes[*pos] {
-                    b'"' => value.push('"'),
-                    b'\\' => value.push('\\'),
-                    other => {
-                        // Pass through unknown escapes literally (e.g. \. for regex)
-                        value.push('\\');
-                        value.push(other as char);
-                    }
-                }
-                *pos += 1;
-            }
-            b'"' => {
-                *pos += 1; // skip closing quote
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' => {
+                *pos = input.len() - chars.as_str().len();
                 return Ok(Token::Str(value));
             }
-            b => {
-                value.push(b as char);
-                *pos += 1;
+            '\\' => {
+                let escaped = chars
+                    .next()
+                    .ok_or_else(|| FilterError::new("unterminated string escape", start))?;
+                if !matches!(escaped, '"' | '\\') {
+                    value.push('\\'); // Preserve regex escapes.
+                }
+                value.push(escaped);
             }
+            _ => value.push(ch),
         }
     }
     Err(FilterError::new("unterminated string literal", start))
@@ -302,30 +234,11 @@ fn scan_identifier(input: &str, pos: &mut usize) -> Result<Token, FilterError> {
         }
     }
 
-    // Check if this is actually an IPv6 address (hex chars followed by colon)
-    // Examples: fe80::1, ff02::1, dead::beef
-    // Only hex-letter-starting addresses reach here (digit-starting go to scan_number)
-    if *pos < bytes.len() && bytes[*pos] == b':' {
-        let prefix = &input[start..*pos];
-        if prefix.chars().all(|c| c.is_ascii_hexdigit()) {
-            // Re-scan as IPv6: consume hex digits, colons
-            while *pos < bytes.len() {
-                let b = bytes[*pos];
-                if b.is_ascii_hexdigit() || b == b':' {
-                    *pos += 1;
-                } else {
-                    break;
-                }
-            }
-            let text = &input[start..*pos];
-            return text
-                .parse::<Ipv6Addr>()
-                .map(Token::IpV6Addr)
-                .map_err(|_| FilterError::new(format!("invalid IPv6 address '{text}'"), start));
-        }
-    }
-
     let text = &input[start..*pos];
+    if bytes.get(*pos) == Some(&b':') && text.bytes().all(|c| c.is_ascii_hexdigit()) {
+        *pos = start;
+        return scan_number(input, pos);
+    }
 
     Ok(match text {
         "and" => Token::And,
@@ -648,5 +561,21 @@ mod tests {
     fn tokenize_error_unterminated_string() {
         let err = tokenize(r#""hello"#).unwrap_err();
         assert!(err.message.contains("unterminated string"));
+    }
+
+    #[test]
+    fn unicode_literals_preserve_text_and_regex_escapes() {
+        assert_eq!(
+            tokenize(r#""München\東京\.org""#).unwrap(),
+            vec![Token::Str(r"München\東京\.org".into())]
+        );
+    }
+
+    #[test]
+    fn ipv6_can_start_with_compressed_zeros() {
+        assert_eq!(
+            tokenize("::1").unwrap(),
+            vec![Token::IpV6Addr(std::net::Ipv6Addr::LOCALHOST)]
+        );
     }
 }

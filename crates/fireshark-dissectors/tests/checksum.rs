@@ -180,3 +180,38 @@ fn zero_udp_checksum_skips_validation() {
         "UDP checksum=0 means 'not computed' — should be skipped"
     );
 }
+
+#[test]
+fn udp_checksum_ignores_trailing_ip_payload() {
+    let mut bytes = include_bytes!("../../../fixtures/bytes/ipv4_udp_valid_checksum.bin").to_vec();
+    let len = u16::from_be_bytes([bytes[16], bytes[17]]);
+    bytes[16..18].copy_from_slice(&(len + 2).to_be_bytes());
+    bytes[24..26].fill(0); // Ignore the altered IP header checksum.
+    bytes.extend_from_slice(&[1, 2]);
+    let packet = decode_packet(&bytes).unwrap();
+    assert!(
+        !packet
+            .issues()
+            .iter()
+            .any(|i| *i.kind() == DecodeIssueKind::ChecksumMismatch)
+    );
+}
+
+#[test]
+fn truncated_udp_is_not_reported_as_a_checksum_mismatch() {
+    let mut bytes = include_bytes!("../../../fixtures/bytes/ipv4_udp_valid_checksum.bin").to_vec();
+    bytes[38..40].copy_from_slice(&u16::MAX.to_be_bytes());
+    let packet = decode_packet(&bytes).unwrap();
+    assert!(
+        packet
+            .issues()
+            .iter()
+            .any(|i| *i.kind() == DecodeIssueKind::Truncated)
+    );
+    assert!(
+        !packet
+            .issues()
+            .iter()
+            .any(|i| *i.kind() == DecodeIssueKind::ChecksumMismatch)
+    );
+}

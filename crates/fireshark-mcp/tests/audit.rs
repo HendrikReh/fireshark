@@ -863,3 +863,44 @@ fn nxdomain_response_packet(src: &str, query_name: &str) -> DecodedFrame {
         ),
     )
 }
+
+#[test]
+fn response_totals_are_independent_of_evidence_and_query_counts() {
+    let capture = AnalyzedCapture::from_packets(
+        (0..125)
+            .map(|i| nxdomain_response_packet("192.168.1.1", &format!("random{i}.example.com")))
+            .collect(),
+    );
+    let findings = AuditEngine::audit_with_profile(&capture, Some("dns"));
+    let storm = findings.iter().find(|f| f.id == "nxdomain-storm").unwrap();
+    assert!(storm.summary.contains("125 DNS responses"));
+    assert_eq!(
+        storm.evidence[0].packet_indexes,
+        (0..100).collect::<Vec<_>>()
+    );
+    assert!(!findings.iter().any(|f| f.category == "dns_tunneling"));
+}
+
+#[test]
+fn separate_syn_and_ack_do_not_count_as_a_syn_ack() {
+    let capture = tracked_capture(
+        (0..12)
+            .map(|i| {
+                tcp_packet_with_flags(
+                    "10.0.0.1",
+                    "10.0.0.2",
+                    50000,
+                    443,
+                    TcpFlags {
+                        syn: i == 0,
+                        ack: i > 0,
+                        ..default_flags()
+                    },
+                )
+            })
+            .collect(),
+    );
+    let findings = AuditEngine::audit(&capture);
+    assert!(findings.iter().any(|f| f.id == "incomplete-handshake-0"));
+    assert!(!findings.iter().any(|f| f.id == "half-open-0"));
+}

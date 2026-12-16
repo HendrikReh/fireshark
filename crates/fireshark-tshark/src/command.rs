@@ -1,13 +1,16 @@
 use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::TsharkError;
 
 /// Default timeout for tshark subprocess execution (5 minutes).
-pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(300);
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(300);
+const MAX_STDOUT: u64 = 256 * 1024 * 1024;
+const MAX_STDERR: u64 = 1024 * 1024;
 
 /// The tshark fields extracted via `-T fields`.
 ///
@@ -40,7 +43,7 @@ pub const FIELD_NAMES: &[&str] = &[
 /// even if the path contains spaces, semicolons, or other shell metacharacters.
 pub fn run_fields(tshark_path: &Path, capture_path: &Path) -> Result<String, TsharkError> {
     let mut cmd = Command::new(tshark_path);
-    cmd.arg("-r").arg(capture_path);
+    cmd.arg("-n").arg("-r").arg(capture_path);
     cmd.arg("-T").arg("fields");
     cmd.arg("-E").arg("separator=\t");
     cmd.arg("-E").arg("header=y");
@@ -49,88 +52,102 @@ pub fn run_fields(tshark_path: &Path, capture_path: &Path) -> Result<String, Tsh
         cmd.arg("-e").arg(field);
     }
 
+    run_utf8(cmd)
+}
+
+pub(crate) fn run_utf8(cmd: Command) -> Result<String, TsharkError> {
     let output = run_with_timeout(cmd, DEFAULT_TIMEOUT)?;
 
     String::from_utf8(output.stdout)
         .map_err(|e| TsharkError::ParseOutput(format!("tshark output is not valid UTF-8: {e}")))
 }
 
-/// Spawn a command with a timeout. Kills the child if it exceeds the deadline.
+/// Drain both pipes concurrently. The deadline also covers pipes held open
+/// by descendants after the immediate child exits.
 pub fn run_with_timeout(mut cmd: Command, timeout: Duration) -> Result<Output, TsharkError> {
     let mut child = cmd
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| TsharkError::Execution(format!("failed to spawn tshark: {e}")))?;
-
-    let mut stdout_handle = child.stdout.take().map(|mut stdout| {
-        thread::spawn(move || {
-            let mut buf = Vec::new();
-            let _ = stdout.read_to_end(&mut buf);
-            buf
-        })
-    });
-    let mut stderr_handle = child.stderr.take().map(|mut stderr| {
-        thread::spawn(move || {
-            let mut buf = Vec::new();
-            let _ = stderr.read_to_end(&mut buf);
-            buf
-        })
-    });
-
-    let deadline = std::time::Instant::now() + timeout;
-    let poll_interval = Duration::from_millis(100);
-
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                let stdout = join_output(stdout_handle.take())?;
-                let stderr = join_output(stderr_handle.take())?;
-
-                if !status.success() {
-                    let stderr_str = String::from_utf8_lossy(&stderr);
-                    return Err(TsharkError::Execution(format!(
-                        "tshark exited with {}: {}",
-                        status,
-                        stderr_str.trim()
-                    )));
-                }
-
-                return Ok(Output {
-                    status,
-                    stdout,
-                    stderr,
-                });
-            }
-            Ok(None) => {
-                // Still running — check deadline.
-                if std::time::Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    let _ = join_output(stdout_handle.take());
-                    let _ = join_output(stderr_handle.take());
-                    return Err(TsharkError::Execution(format!(
-                        "tshark timed out after {}s",
-                        timeout.as_secs()
-                    )));
-                }
-                std::thread::sleep(poll_interval);
-            }
-            Err(e) => {
-                return Err(TsharkError::Execution(format!(
-                    "failed to wait for tshark: {e}"
-                )));
-            }
-        }
+    let result = collect_output(&mut child, timeout);
+    if result.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
     }
+    result
 }
 
-fn join_output(handle: Option<thread::JoinHandle<Vec<u8>>>) -> Result<Vec<u8>, TsharkError> {
-    match handle {
-        Some(handle) => handle
-            .join()
-            .map_err(|_| TsharkError::Execution("failed to join tshark output reader".into())),
-        None => Ok(Vec::new()),
+fn read_limited(reader: impl Read, limit: u64, name: &str) -> Result<Vec<u8>, TsharkError> {
+    let mut buf = Vec::new();
+    reader
+        .take(limit + 1)
+        .read_to_end(&mut buf)
+        .map_err(|e| TsharkError::Execution(format!("failed to read {name}: {e}")))?;
+    if buf.len() as u64 > limit {
+        return Err(TsharkError::Execution(format!(
+            "tshark {name} exceeded {limit} bytes"
+        )));
+    }
+    Ok(buf)
+}
+
+fn collect_output(child: &mut Child, timeout: Duration) -> Result<Output, TsharkError> {
+    let start = Instant::now();
+    let timed_out = || TsharkError::Execution(format!("tshark timed out after {timeout:?}"));
+    let (tx, rx) = mpsc::channel();
+    let mut buffers = [Vec::new(), Vec::new()];
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| TsharkError::Execution("missing stdout".into()))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| TsharkError::Execution("missing stderr".into()))?;
+    let pipes: [Box<dyn Read + Send>; 2] = [Box::new(stdout), Box::new(stderr)];
+    for (index, pipe) in pipes.into_iter().enumerate() {
+        let tx = tx.clone();
+        let (limit, name) = [(MAX_STDOUT, "stdout"), (MAX_STDERR, "stderr")][index];
+        thread::Builder::new()
+            .spawn(move || {
+                let _ = tx.send((index, read_limited(pipe, limit, name)));
+            })
+            .map_err(|e| TsharkError::Execution(format!("failed to start {name} reader: {e}")))?;
+    }
+    drop(tx);
+    for _ in 0..2 {
+        let (index, result) = rx
+            .recv_timeout(timeout.saturating_sub(start.elapsed()))
+            .map_err(|err| match err {
+                mpsc::RecvTimeoutError::Timeout => timed_out(),
+                mpsc::RecvTimeoutError::Disconnected => {
+                    TsharkError::Execution("tshark output reader stopped".into())
+                }
+            })?;
+        buffers[index] = result?;
+    }
+    let [stdout, stderr] = buffers;
+    loop {
+        if let Some(status) = child
+            .try_wait()
+            .map_err(|e| TsharkError::Execution(format!("failed to wait for tshark: {e}")))?
+        {
+            if !status.success() {
+                return Err(TsharkError::Execution(format!(
+                    "tshark exited with {status}: {}",
+                    String::from_utf8_lossy(&stderr).trim().escape_debug()
+                )));
+            }
+            return Ok(Output {
+                status,
+                stdout,
+                stderr,
+            });
+        }
+        let remaining = timeout.checked_sub(start.elapsed()).ok_or_else(timed_out)?;
+        thread::sleep(remaining.min(Duration::from_millis(10)));
     }
 }
 
@@ -148,5 +165,32 @@ mod tests {
             .expect("child writing 128 KiB should complete before timeout");
 
         assert_eq!(output.stdout.len(), 128 * 1024);
+    }
+
+    #[test]
+    fn output_limit_includes_exact_boundary_and_propagates_errors() {
+        assert_eq!(read_limited(&b"abc"[..], 3, "stdout").unwrap(), b"abc");
+        assert!(read_limited(&b"abcd"[..], 3, "stderr").is_err());
+        assert!(read_limited(BrokenReader, 3, "stdout").is_err());
+    }
+
+    struct BrokenReader;
+    impl Read for BrokenReader {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("read failed"))
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn child_deadline_is_enforced() {
+        let mut cmd = Command::new("sleep");
+        cmd.arg("5");
+        assert!(
+            run_with_timeout(cmd, Duration::from_millis(25))
+                .unwrap_err()
+                .to_string()
+                .contains("timed out")
+        );
     }
 }

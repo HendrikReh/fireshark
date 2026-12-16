@@ -1,5 +1,5 @@
 use fireshark_core::DecodedFrame;
-use fireshark_filter::CompiledFilter;
+use fireshark_filter::{CompiledFilter, FieldMatch};
 
 use crate::filter::matches_filter;
 use crate::model::{
@@ -10,15 +10,7 @@ use fireshark_backend::AnalyzedCapture;
 
 pub const MAX_PAGE_SIZE: usize = 1_000;
 
-#[derive(Debug, Clone, Default)]
-pub struct PacketSearch<'a> {
-    pub protocol: Option<&'a str>,
-    pub source: Option<&'a str>,
-    pub destination: Option<&'a str>,
-    pub port: Option<u16>,
-    pub text: Option<&'a str>,
-    pub has_issues: Option<bool>,
-}
+pub use fireshark_filter::PacketSearch;
 
 pub fn list_packets(
     capture: &AnalyzedCapture,
@@ -33,13 +25,7 @@ pub fn list_packets(
         has_issues,
         ..PacketSearch::default()
     };
-    let limit = clamp_limit(limit);
-
-    filtered_packets(capture, &search, filter)
-        .skip(offset)
-        .take(limit)
-        .map(|(index, packet)| PacketSummaryView::from_frame(index, packet))
-        .collect()
+    search_packets(capture, &search, offset, limit, filter)
 }
 
 pub fn get_packet(capture: &AnalyzedCapture, index: usize) -> Option<PacketDetailView> {
@@ -81,44 +67,27 @@ pub fn list_decode_issues(
 }
 
 pub fn summarize_protocols(capture: &AnalyzedCapture) -> Vec<ProtocolCountView> {
-    let mut protocols = capture
-        .protocol_counts()
-        .iter()
+    capture
+        .stats()
+        .ranked_protocols()
+        .into_iter()
         .map(|(protocol, packet_count)| ProtocolCountView {
-            protocol: protocol.clone(),
-            packet_count: *packet_count,
+            protocol,
+            packet_count,
         })
-        .collect::<Vec<_>>();
-
-    protocols.sort_by(|left, right| {
-        right
-            .packet_count
-            .cmp(&left.packet_count)
-            .then_with(|| left.protocol.cmp(&right.protocol))
-    });
-
-    protocols
+        .collect()
 }
 
 pub fn top_endpoints(capture: &AnalyzedCapture, limit: usize) -> Vec<EndpointCountView> {
-    let limit = clamp_limit(limit);
-    let mut endpoints = capture
-        .endpoint_counts()
-        .iter()
+    capture
+        .stats()
+        .top_endpoints(clamp_limit(limit))
+        .into_iter()
         .map(|(endpoint, packet_count)| EndpointCountView {
-            endpoint: endpoint.clone(),
-            packet_count: *packet_count,
+            endpoint,
+            packet_count,
         })
-        .collect::<Vec<_>>();
-
-    endpoints.sort_by(|left, right| {
-        right
-            .packet_count
-            .cmp(&left.packet_count)
-            .then_with(|| left.endpoint.cmp(&right.endpoint))
-    });
-    endpoints.truncate(limit);
-    endpoints
+        .collect()
 }
 
 pub fn list_streams(capture: &AnalyzedCapture, offset: usize, limit: usize) -> Vec<StreamView> {
@@ -156,93 +125,47 @@ pub fn search_packets(
 ) -> Vec<PacketSummaryView> {
     let limit = clamp_limit(limit);
 
-    filtered_packets(capture, search, filter)
-        .skip(offset)
-        .take(limit)
-        .map(|(index, packet)| PacketSummaryView::from_frame(index, packet))
-        .collect()
-}
-
-fn filtered_packets<'a>(
-    capture: &'a AnalyzedCapture,
-    search: &'a PacketSearch<'_>,
-    filter: Option<&'a CompiledFilter>,
-) -> impl Iterator<Item = (usize, &'a DecodedFrame)> + 'a {
+    // Skip directly to the page for unconstrained requests without formatting
+    // endpoints for every preceding packet.
+    if filter.is_none() && *search == PacketSearch::default() {
+        return capture
+            .packets()
+            .iter()
+            .enumerate()
+            .skip(offset)
+            .take(limit)
+            .map(|(index, packet)| PacketSummaryView::from_frame(index, packet))
+            .collect();
+    }
     capture
         .packets()
         .iter()
         .enumerate()
-        .filter(move |(_, packet)| {
-            if !matches_search(packet, search) {
-                return false;
-            }
-            if let Some(expr) = filter
-                && !fireshark_filter::matches(expr, packet)
-            {
-                return false;
-            }
-            true
+        .filter(|(_, packet)| filter.is_none_or(|expr| fireshark_filter::matches(expr, packet)))
+        .filter_map(|(index, packet)| {
+            let summary = search.matching_summary(packet, FieldMatch::Exact)?;
+            Some((index, packet, summary))
         })
+        .skip(offset)
+        .take(limit)
+        .map(|(index, packet, summary)| PacketSummaryView::from_summary(index, packet, summary))
+        .collect()
 }
 
 fn clamp_limit(limit: usize) -> usize {
     limit.min(MAX_PAGE_SIZE)
 }
 
-fn matches_search(packet: &DecodedFrame, search: &PacketSearch<'_>) -> bool {
-    let summary = packet.summary();
-    let has_issues = !packet.packet().issues().is_empty();
-
-    if !matches_filter(&summary.protocol, search.protocol) {
-        return false;
-    }
-
-    if !matches_filter(&summary.source, search.source) {
-        return false;
-    }
-
-    if !matches_filter(&summary.destination, search.destination) {
-        return false;
-    }
-
-    if let Some(expected) = search.has_issues
-        && has_issues != expected
-    {
-        return false;
-    }
-
-    if let Some(port) = search.port {
-        match packet.packet().transport_ports() {
-            Some((source_port, destination_port))
-                if source_port == port || destination_port == port => {}
-            _ => return false,
-        }
-    }
-
-    if let Some(text) = search.text {
-        let needle = text.to_ascii_lowercase();
-        let summary_match = [&summary.protocol, &summary.source, &summary.destination]
-            .iter()
-            .any(|v| v.to_ascii_lowercase().contains(&needle));
-        if !summary_match {
-            let layer_match = packet
-                .packet()
-                .layers()
-                .iter()
-                .any(|l| l.name().to_ascii_lowercase().contains(&needle));
-            if !layer_match {
-                return false;
-            }
-        }
-    }
-
-    true
-}
-
 impl PacketSummaryView {
     fn from_frame(index: usize, packet: &DecodedFrame) -> Self {
-        let summary = packet.summary();
+        Self::from_summary(index, packet, packet.summary())
+    }
 
+    fn from_summary(
+        index: usize,
+        packet: &DecodedFrame,
+        summary: fireshark_core::PacketSummary,
+    ) -> Self {
         Self {
             index,
             timestamp: packet.frame().timestamp().map(format_timestamp),

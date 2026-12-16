@@ -56,3 +56,19 @@ fn summary_command_with_tshark_backend() {
         .arg(&fixture);
     cmd.assert().success().stdout(contains("TCP"));
 }
+
+#[test]
+fn truncated_capture_is_a_fatal_read_error_for_streaming_commands() {
+    let capture = support::write_single_packet_pcap(&[0; 14]);
+    capture.as_file().set_len(44).unwrap();
+    for command in ["summary", "stats", "issues", "search"] {
+        Command::cargo_bin("fireshark")
+            .unwrap()
+            .arg(command)
+            .arg(capture.path())
+            .timeout(std::time::Duration::from_secs(5))
+            .assert()
+            .failure()
+            .stderr(contains("Error"));
+    }
+}

@@ -92,6 +92,16 @@ fn hop_by_hop_extension_skipped_to_reach_udp() {
 
     assert!(packet.layer_names().contains(&"IPv6"));
     assert!(packet.layer_names().contains(&"UDP"));
+    let mut tracker = fireshark_core::StreamTracker::new();
+    let decoded = fireshark_core::DecodedFrame::new(
+        fireshark_core::Frame::builder()
+            .data(frame)
+            .build()
+            .unwrap(),
+        packet,
+    );
+    let stream = tracker.assign(&decoded).unwrap();
+    assert_eq!(tracker.get(stream).unwrap().key.protocol_name(), "UDP");
 }
 
 // --- IPv6 Fragment header handling ---

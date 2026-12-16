@@ -63,18 +63,17 @@ fn read_magic_prefix<R: Read>(reader: &mut R) -> Result<[u8; 4], CaptureError> {
 }
 
 fn build_frame(
-    captured_len: usize,
-    original_len: usize,
+    data: Vec<u8>,
+    original_len: u32,
     timestamp: Option<std::time::Duration>,
-) -> Result<fireshark_core::FrameBuilder, CaptureError> {
+) -> Result<Frame, CaptureError> {
     let mut builder = Frame::builder()
-        .captured_len(captured_len)
-        .original_len(original_len)
-        .protocol("UNKNOWN");
+        .original_len((original_len as usize).max(data.len()))
+        .data(data);
     if let Some(ts) = timestamp {
         builder = builder.timestamp(ts);
     }
-    Ok(builder)
+    Ok(builder.build()?)
 }
 
 impl Iterator for CaptureReader {
@@ -84,39 +83,35 @@ impl Iterator for CaptureReader {
         match &mut self.inner {
             ReaderKind::Pcap(reader) => reader.next_packet().map(|packet| {
                 let packet = packet?;
-                let captured_len = packet.data.len();
-                let original_len = (packet.orig_len as usize).max(captured_len);
-                build_frame(captured_len, original_len, Some(packet.timestamp))?
-                    .data(packet.data.into_owned())
-                    .build()
-                    .map_err(CaptureError::from)
+                build_frame(
+                    packet.data.into_owned(),
+                    packet.orig_len,
+                    Some(packet.timestamp),
+                )
             }),
             ReaderKind::PcapNg(reader) => loop {
-                let next_block = reader.next_block()?;
-                match next_block {
+                // Simple packet blocks use interface zero and include word padding.
+                let snaplen = reader.interfaces().first().map_or(0, |iface| iface.snaplen);
+                match reader.next_block()? {
                     Ok(Block::EnhancedPacket(packet)) => {
-                        let captured_len = packet.data.len();
-                        let original_len = (packet.original_len as usize).max(captured_len);
-                        return Some(
-                            build_frame(captured_len, original_len, Some(packet.timestamp))
-                                .and_then(|b| {
-                                    b.data(packet.data.into_owned())
-                                        .build()
-                                        .map_err(CaptureError::from)
-                                }),
-                        );
+                        return Some(build_frame(
+                            packet.data.into_owned(),
+                            packet.original_len,
+                            Some(packet.timestamp),
+                        ));
                     }
                     Ok(Block::SimplePacket(packet)) => {
-                        let captured_len = packet.data.len();
-                        let original_len = (packet.original_len as usize).max(captured_len);
-                        return Some(build_frame(captured_len, original_len, None).and_then(|b| {
-                            b.data(packet.data.into_owned())
-                                .build()
-                                .map_err(CaptureError::from)
-                        }));
+                        let len = if snaplen == 0 {
+                            packet.original_len
+                        } else {
+                            snaplen.min(packet.original_len)
+                        };
+                        let mut data = packet.data.into_owned();
+                        data.truncate(len as usize);
+                        return Some(build_frame(data, packet.original_len, None));
                     }
                     Ok(_) => continue,
-                    Err(error) => return Some(Err(CaptureError::from(error))),
+                    Err(error) => return Some(Err(error.into())),
                 }
             },
         }
@@ -144,29 +139,26 @@ fn validate_linktype(datalink: DataLink) -> Result<(), CaptureError> {
 const MAX_INTERFACES: usize = 65535;
 
 fn validate_pcapng_linktypes(reader: &mut PcapNgReader<File>) -> Result<(), CaptureError> {
-    let mut interfaces = Vec::new();
-
+    // Every accepted interface has the same link type. Only its index matters.
+    let mut interfaces = 0;
     while let Some(block) = reader.next_block() {
         match block? {
-            Block::SectionHeader(_) => interfaces.clear(),
+            Block::SectionHeader(_) => interfaces = 0,
             Block::InterfaceDescription(interface) => {
                 validate_linktype(interface.linktype)?;
-                if interfaces.len() < MAX_INTERFACES {
-                    interfaces.push(interface.linktype);
+                if interfaces == MAX_INTERFACES {
+                    return Err(PcapError::InvalidField("too many interfaces in section").into());
                 }
+                interfaces += 1;
             }
-            Block::EnhancedPacket(packet) => {
-                let datalink = interfaces
-                    .get(packet.interface_id as usize)
-                    .copied()
-                    .ok_or(PcapError::InvalidInterfaceId(packet.interface_id))?;
-                validate_linktype(datalink)?;
+            Block::EnhancedPacket(packet) if packet.interface_id as usize >= interfaces => {
+                return Err(PcapError::InvalidInterfaceId(packet.interface_id).into());
             }
-            Block::SimplePacket(_) => {
-                let datalink = interfaces.first().copied().ok_or(PcapError::InvalidField(
+            Block::SimplePacket(_) if interfaces == 0 => {
+                return Err(PcapError::InvalidField(
                     "SimplePacketBlock: missing interface description",
-                ))?;
-                validate_linktype(datalink)?;
+                )
+                .into());
             }
             _ => {}
         }

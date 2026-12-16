@@ -19,8 +19,6 @@ mod udp;
 
 pub use error::DecodeError;
 
-use std::net::{Ipv4Addr, Ipv6Addr};
-
 use fireshark_core::{DecodeIssue, Layer, LayerSpan, Packet};
 
 /// Internal result from network-layer dissectors (IPv4, IPv6).
@@ -55,418 +53,161 @@ pub(crate) struct NetworkPayload<'a> {
 pub fn decode_packet(bytes: &[u8]) -> Result<Packet, DecodeError> {
     let (ethernet, payload) = ethernet::parse(bytes)?;
     let ether_type = ethernet.ether_type;
-    let mut layers = vec![Layer::Ethernet(ethernet)];
-    let mut spans = vec![LayerSpan {
-        offset: 0,
-        len: ethernet::HEADER_LEN,
-    }];
-    let mut issues = Vec::new();
+    let mut packet = DecodedLayers::default();
+    packet.push(Layer::Ethernet(ethernet), 0, ethernet::HEADER_LEN);
 
+    let offset = ethernet::HEADER_LEN;
     match ether_type {
-        arp::ETHER_TYPE => {
-            append_layer_with_span(
-                arp::parse(payload, ethernet::HEADER_LEN),
-                ethernet::HEADER_LEN,
-                LayerSpan {
-                    offset: ethernet::HEADER_LEN,
-                    len: arp::HEADER_LEN,
-                },
-                &mut layers,
-                &mut spans,
-                &mut issues,
-            );
-        }
-        ipv4::ETHER_TYPE => {
-            append_network_layer(
-                ipv4::parse(payload, ethernet::HEADER_LEN),
-                ethernet::HEADER_LEN,
-                &mut layers,
-                &mut spans,
-                &mut issues,
-            );
-        }
-        ipv6::ETHER_TYPE => {
-            append_network_layer(
-                ipv6::parse(payload, ethernet::HEADER_LEN),
-                ethernet::HEADER_LEN,
-                &mut layers,
-                &mut spans,
-                &mut issues,
-            );
-        }
+        arp::ETHER_TYPE => match arp::parse(payload, offset) {
+            Ok(layer) => packet.push(layer, offset, arp::HEADER_LEN),
+            Err(error) => packet.record_error(error, offset),
+        },
+        ipv4::ETHER_TYPE => packet.network(ipv4::parse(payload, offset), offset),
+        ipv6::ETHER_TYPE => packet.network(ipv6::parse(payload, offset), offset),
         _ => {}
     }
-
-    Ok(Packet::with_spans(layers, issues, spans))
+    Ok(Packet::with_spans(
+        packet.layers,
+        packet.issues,
+        packet.spans,
+    ))
 }
 
-fn append_layer_with_span(
-    layer: Result<Layer, DecodeError>,
-    layer_offset: usize,
-    span: LayerSpan,
-    layers: &mut Vec<Layer>,
-    spans: &mut Vec<LayerSpan>,
-    issues: &mut Vec<DecodeIssue>,
-) {
-    match layer {
-        Ok(layer) => {
-            layers.push(layer);
-            spans.push(span);
-        }
-        Err(DecodeError::Truncated { offset, .. }) => issues.push(DecodeIssue::truncated(offset)),
-        Err(DecodeError::Malformed(_)) => issues.push(DecodeIssue::malformed(layer_offset)),
+/// Keep layer ordering and byte spans in sync, including on partial decodes.
+#[derive(Default)]
+struct DecodedLayers {
+    layers: Vec<Layer>,
+    spans: Vec<LayerSpan>,
+    issues: Vec<DecodeIssue>,
+}
+
+impl DecodedLayers {
+    fn push(&mut self, layer: Layer, offset: usize, len: usize) {
+        self.layers.push(layer);
+        self.spans.push(LayerSpan { offset, len });
     }
-}
 
-fn transport_span(layer: &Layer, payload_offset: usize) -> LayerSpan {
-    let len = match layer {
-        Layer::Tcp(tcp) => usize::from(tcp.data_offset) * 4,
-        Layer::Udp(_) => 8,
-        // `detail.is_some()` means 8 bytes were available and consumed (type + code +
-        // checksum + rest-of-header). `None` means only the 4-byte minimum (type + code +
-        // checksum) was present. This correctly represents consumed bytes even for
-        // unrecognized ICMP types, because `IcmpDetail::Other` is still `Some`.
-        Layer::Icmp(icmp) => {
-            if icmp.detail.is_some() {
-                8
-            } else {
-                4
-            }
-        }
-        _ => 0,
-    };
-    LayerSpan {
-        offset: payload_offset,
-        len,
+    fn record_error(&mut self, error: DecodeError, layer_offset: usize) {
+        self.issues.push(match error {
+            DecodeError::Truncated { offset, .. } => DecodeIssue::truncated(offset),
+            DecodeError::Malformed(_) => DecodeIssue::malformed(layer_offset),
+        });
     }
-}
 
-/// Address pair for transport checksum validation.
-enum ChecksumAddrs {
-    V4(Ipv4Addr, Ipv4Addr),
-    V6(Ipv6Addr, Ipv6Addr),
-}
-
-/// Locate the transport checksum field and read it.
-/// Returns `None` if transport data is too short or protocol is unrecognized.
-fn locate_checksum(protocol: u8, transport_bytes: &[u8]) -> Option<u16> {
-    if transport_bytes.len() < 8 {
-        return None;
-    }
-    let checksum_offset = match protocol {
-        6 => 16, // TCP
-        17 => 6, // UDP
-        _ => return None,
-    };
-    if transport_bytes.len() < checksum_offset + 2 {
-        return None;
-    }
-    Some(u16::from_be_bytes([
-        transport_bytes[checksum_offset],
-        transport_bytes[checksum_offset + 1],
-    ]))
-}
-
-/// Fold and verify a ones' complement checksum sum.
-fn verify_ones_complement(
-    sum: u32,
-    transport_bytes: &[u8],
-    transport_offset: usize,
-    issues: &mut Vec<DecodeIssue>,
-) {
-    let mut s = sum;
-    // Sum transport header + payload.
-    for i in (0..transport_bytes.len()).step_by(2) {
-        let word = if i + 1 < transport_bytes.len() {
-            u16::from_be_bytes([transport_bytes[i], transport_bytes[i + 1]])
-        } else {
-            u16::from_be_bytes([transport_bytes[i], 0])
+    fn network(&mut self, result: Result<NetworkPayload<'_>, DecodeError>, offset: usize) {
+        let network = match result {
+            Ok(layer) => layer,
+            Err(error) => return self.record_error(error, offset),
         };
-        s += word as u32;
-    }
-    while s > 0xFFFF {
-        s = (s & 0xFFFF) + (s >> 16);
-    }
-    if s != 0xFFFF {
-        issues.push(DecodeIssue::checksum_mismatch(transport_offset));
-    }
-}
-
-/// Validate TCP or UDP checksum using the IPv4 pseudo-header.
-fn validate_transport_checksum_v4(
-    source: Ipv4Addr,
-    destination: Ipv4Addr,
-    protocol: u8,
-    transport_bytes: &[u8],
-    transport_offset: usize,
-    issues: &mut Vec<DecodeIssue>,
-) {
-    let Some(checksum) = locate_checksum(protocol, transport_bytes) else {
-        return;
-    };
-    // IPv4 UDP checksum 0 means "not computed" — skip (RFC 768).
-    // TCP checksum 0 is technically invalid but skip to avoid false
-    // positives from NIC offload.
-    if checksum == 0 {
-        return;
-    }
-    let mut sum: u32 = 0;
-    let src = source.octets();
-    let dst = destination.octets();
-    sum += u16::from_be_bytes([src[0], src[1]]) as u32;
-    sum += u16::from_be_bytes([src[2], src[3]]) as u32;
-    sum += u16::from_be_bytes([dst[0], dst[1]]) as u32;
-    sum += u16::from_be_bytes([dst[2], dst[3]]) as u32;
-    sum += protocol as u32;
-    sum += transport_bytes.len() as u32;
-    verify_ones_complement(sum, transport_bytes, transport_offset, issues);
-}
-
-/// Validate TCP or UDP checksum using the IPv6 pseudo-header (RFC 8200 §8.1).
-///
-/// Pseudo-header: src (16) + dst (16) + upper-layer length (4) + zeros (3) + next-header (1).
-///
-/// Unlike IPv4, IPv6 UDP checksum=0 is invalid (RFC 8200 §8.1: "IPv6 receivers
-/// MUST discard UDP packets containing a zero checksum"). We flag it as a
-/// checksum mismatch. TCP checksum=0 is also invalid but skipped for NIC offload.
-fn validate_transport_checksum_v6(
-    source: Ipv6Addr,
-    destination: Ipv6Addr,
-    protocol: u8,
-    transport_bytes: &[u8],
-    transport_offset: usize,
-    issues: &mut Vec<DecodeIssue>,
-) {
-    let Some(checksum) = locate_checksum(protocol, transport_bytes) else {
-        return;
-    };
-    if checksum == 0 {
-        if protocol == 17 {
-            // IPv6 UDP checksum=0 is invalid (RFC 8200 §8.1).
-            issues.push(DecodeIssue::checksum_mismatch(transport_offset));
-        }
-        // TCP checksum=0: skip for NIC offload tolerance.
-        return;
-    }
-    let mut sum: u32 = 0;
-    let src = source.octets();
-    let dst = destination.octets();
-    for i in (0..16).step_by(2) {
-        sum += u16::from_be_bytes([src[i], src[i + 1]]) as u32;
-        sum += u16::from_be_bytes([dst[i], dst[i + 1]]) as u32;
-    }
-    // Upper-layer packet length as 32-bit value
-    let len = transport_bytes.len() as u32;
-    sum += (len >> 16) & 0xFFFF;
-    sum += len & 0xFFFF;
-    // Next header (protocol) in the low byte of the last 32-bit word
-    sum += protocol as u32;
-    verify_ones_complement(sum, transport_bytes, transport_offset, issues);
-}
-
-fn append_network_layer(
-    layer: Result<NetworkPayload<'_>, DecodeError>,
-    layer_offset: usize,
-    layers: &mut Vec<Layer>,
-    spans: &mut Vec<LayerSpan>,
-    issues: &mut Vec<DecodeIssue>,
-) {
-    match layer {
-        Ok(NetworkPayload {
+        let NetworkPayload {
             layer,
             protocol,
             payload,
             payload_offset,
-            issues: network_issues,
+            issues,
             is_non_initial_fragment,
             is_fragmented,
-        }) => {
-            let network_span = LayerSpan {
-                offset: layer_offset,
-                len: payload_offset - layer_offset,
-            };
-            // Skip checksum validation only when this packet carries an
-            // incomplete upper-layer payload. Atomic IPv6 fragments are
-            // processed in isolation and still validate checksums.
-            let checksum_addrs: Option<ChecksumAddrs> = if is_fragmented {
-                None
-            } else {
-                match &layer {
-                    Layer::Ipv4(ipv4) => Some(ChecksumAddrs::V4(ipv4.source, ipv4.destination)),
-                    Layer::Ipv6(ipv6) => Some(ChecksumAddrs::V6(ipv6.source, ipv6.destination)),
-                    _ => None,
-                }
-            };
-            layers.push(layer);
-            spans.push(network_span);
-            issues.extend(network_issues);
-            if payload.is_empty() || is_non_initial_fragment {
-                return;
-            }
-            let parse_transport =
-                |result: Result<Layer, DecodeError>,
-                 layers: &mut Vec<Layer>,
-                 spans: &mut Vec<LayerSpan>,
-                 issues: &mut Vec<DecodeIssue>| {
-                    let span = match &result {
-                        Ok(layer) => transport_span(layer, payload_offset),
-                        Err(_) => LayerSpan {
-                            offset: payload_offset,
-                            len: 0,
-                        },
-                    };
-                    append_layer_with_span(result, payload_offset, span, layers, spans, issues);
-                };
-            match protocol {
-                tcp::IP_PROTOCOL => {
-                    parse_transport(tcp::parse(payload, payload_offset), layers, spans, issues);
-                }
-                udp::IP_PROTOCOL => {
-                    parse_transport(udp::parse(payload, payload_offset), layers, spans, issues);
-                }
-                icmp::IPV4_PROTOCOL | icmp::IPV6_PROTOCOL => {
-                    parse_transport(icmp::parse(payload, payload_offset), layers, spans, issues);
-                }
-                _ => {}
-            }
+        } = network;
+        let truncated = issues
+            .iter()
+            .any(|issue| matches!(issue.kind(), fireshark_core::DecodeIssueKind::Truncated));
+        self.issues.extend(issues);
+        self.push(layer, offset, payload_offset - offset);
+        if is_non_initial_fragment || payload.is_empty() {
+            return;
+        }
 
-            // Validate TCP/UDP checksum after successful transport decode.
-            if let Some(addrs) = checksum_addrs
-                && matches!(protocol, tcp::IP_PROTOCOL | udp::IP_PROTOCOL)
-            {
-                match addrs {
-                    ChecksumAddrs::V4(src, dst) => {
-                        validate_transport_checksum_v4(
-                            src,
-                            dst,
-                            protocol,
-                            payload,
-                            payload_offset,
-                            issues,
-                        );
-                    }
-                    ChecksumAddrs::V6(src, dst) => {
-                        validate_transport_checksum_v6(
-                            src,
-                            dst,
-                            protocol,
-                            payload,
-                            payload_offset,
-                            issues,
-                        );
-                    }
-                }
-            }
+        let parsed = match protocol {
+            tcp::IP_PROTOCOL => tcp::parse(payload, payload_offset),
+            udp::IP_PROTOCOL => udp::parse(payload, payload_offset),
+            icmp::IPV4_PROTOCOL | icmp::IPV6_PROTOCOL => icmp::parse(payload, payload_offset),
+            _ => return,
+        };
+        let transport = match parsed {
+            Ok(transport) => transport,
+            Err(error) => return self.record_error(error, payload_offset),
+        };
 
-            // Application-layer dispatch: attempt to decode protocols above transport.
-            // Extract port info and span details before the mutable borrow.
-            let app_dispatch_info = layers.last().and_then(|last_transport| {
-                let (src_port, dst_port, hdr_len, is_tcp) = match last_transport {
-                    Layer::Udp(udp) => (
-                        udp.source_port,
-                        udp.destination_port,
-                        udp::HEADER_LEN,
-                        false,
-                    ),
-                    Layer::Tcp(tcp) => (
-                        tcp.source_port,
-                        tcp.destination_port,
-                        usize::from(tcp.data_offset) * 4,
-                        true,
-                    ),
-                    _ => return None,
-                };
-                let last_span = spans.last()?;
-                let transport_end = last_span.offset + last_span.len;
-                let app_payload_start = transport_end.saturating_sub(payload_offset);
-                let app_payload_len = if is_tcp {
-                    payload.len().saturating_sub(app_payload_start)
-                } else {
-                    // For UDP, respect the declared length field
-                    let declared = match last_transport {
-                        Layer::Udp(udp) => usize::from(udp.length).saturating_sub(hdr_len),
-                        _ => 0,
-                    };
-                    declared.min(payload.len().saturating_sub(app_payload_start))
-                };
-                let app_payload_end = app_payload_start + app_payload_len;
-                if transport_end > payload_offset
-                    && app_payload_start <= app_payload_end
-                    && app_payload_end <= payload.len()
-                {
-                    Some((src_port, dst_port, transport_end, app_payload_end, is_tcp))
-                } else {
-                    None
-                }
-            });
-            if let Some((src_port, dst_port, transport_end, app_payload_end, is_tcp)) =
-                app_dispatch_info
+        // Both the checksum and application data stop at the declared UDP length.
+        let (header_len, declared_len) = match &transport {
+            Layer::Tcp(tcp) => (usize::from(tcp.data_offset) * 4, payload.len()),
+            Layer::Udp(udp) => (udp::HEADER_LEN, usize::from(udp.length)),
+            Layer::Icmp(icmp) => {
+                let len = if icmp.detail.is_some() { 8 } else { 4 };
+                return self.push(transport, payload_offset, len);
+            }
+            _ => return,
+        };
+        let bytes = &payload[..declared_len.min(payload.len())];
+        if !is_fragmented && !truncated {
+            if declared_len > payload.len() {
+                self.issues
+                    .push(DecodeIssue::truncated(payload_offset + payload.len()));
+            } else if let Some(ip) = self.layers.last()
+                && !transport_checksum_valid(ip, protocol, bytes)
             {
-                let app_payload = &payload[transport_end - payload_offset..app_payload_end];
-                if !app_payload.is_empty() {
-                    let app_span = LayerSpan {
-                        offset: transport_end,
-                        len: app_payload.len(),
-                    };
-                    if !is_tcp && (src_port == dns::UDP_PORT || dst_port == dns::UDP_PORT) {
-                        match dns::parse(app_payload, transport_end) {
-                            Ok((layer, app_issues)) => {
-                                layers.push(layer);
-                                spans.push(app_span);
-                                issues.extend(app_issues);
-                            }
-                            Err(DecodeError::Truncated { offset, .. }) => {
-                                issues.push(DecodeIssue::truncated(offset));
-                            }
-                            Err(DecodeError::Malformed(_)) => {
-                                issues.push(DecodeIssue::malformed(transport_end));
-                            }
-                        }
-                    } else if is_tcp
-                        && app_payload.len() >= 9
-                        && app_payload[0] == 0x16
-                        && app_payload[1] == 0x03
-                        && app_payload[2] <= 0x03
-                        && (app_payload[5] == 0x01 || app_payload[5] == 0x02)
-                    {
-                        match tls::parse(app_payload, transport_end) {
-                            Ok((layer, app_issues)) => {
-                                layers.push(layer);
-                                spans.push(app_span);
-                                issues.extend(app_issues);
-                            }
-                            Err(DecodeError::Truncated { offset, .. }) => {
-                                issues.push(DecodeIssue::truncated(offset));
-                            }
-                            Err(DecodeError::Malformed(_)) => {
-                                issues.push(DecodeIssue::malformed(transport_end));
-                            }
-                        }
-                    } else if is_tcp && http::is_http_signature(app_payload) {
-                        append_layer_with_span(
-                            http::parse(app_payload, transport_end),
-                            transport_end,
-                            app_span,
-                            layers,
-                            spans,
-                            issues,
-                        );
-                    }
-                }
+                self.issues
+                    .push(DecodeIssue::checksum_mismatch(payload_offset));
             }
         }
-        Err(error) => {
-            append_layer_with_span(
-                Err(error),
-                layer_offset,
-                LayerSpan {
-                    offset: layer_offset,
-                    len: 0,
-                },
-                layers,
-                spans,
-                issues,
-            );
+
+        let offset = payload_offset + header_len;
+        let app = bytes.get(header_len..).unwrap_or_default();
+        let parsed = match &transport {
+            Layer::Udp(udp)
+                if !app.is_empty()
+                    && (udp.source_port == dns::UDP_PORT
+                        || udp.destination_port == dns::UDP_PORT) =>
+            {
+                Some(dns::parse(app, offset))
+            }
+            Layer::Tcp(_) if tls::is_hello(app) => Some(tls::parse(app, offset)),
+            Layer::Tcp(_) if http::is_http_signature(app) => {
+                Some(http::parse(app, offset).map(|layer| (layer, Vec::new())))
+            }
+            _ => None,
+        };
+        self.push(transport, payload_offset, header_len);
+        match parsed {
+            Some(Ok((layer, issues))) => {
+                self.push(layer, offset, app.len());
+                self.issues.extend(issues);
+            }
+            Some(Err(error)) => self.record_error(error, offset),
+            None => {}
         }
     }
+}
+
+fn word_sum(bytes: &[u8]) -> u32 {
+    let (words, tail) = bytes.as_chunks::<2>();
+    let sum = words
+        .iter()
+        .map(|&word| u32::from(u16::from_be_bytes(word)))
+        .sum::<u32>();
+    sum + (u32::from(tail.first().copied().unwrap_or(0)) << 8)
+}
+
+fn checksum_valid(mut sum: u32) -> bool {
+    while sum > 0xffff {
+        sum = (sum & 0xffff) + (sum >> 16);
+    }
+    sum == 0xffff
+}
+
+/// The validated TCP/UDP header always contains the checksum field.
+/// IPv4 and IPv6 pseudo-headers share the same protocol and length contribution
+/// for the non-jumbo payloads supported by the native decoder.
+fn transport_checksum_valid(ip: &Layer, protocol: u8, bytes: &[u8]) -> bool {
+    let offset = if protocol == tcp::IP_PROTOCOL { 16 } else { 6 };
+    if bytes.get(offset..offset + 2) == Some(&[0, 0]) {
+        // Allow NIC offload for TCP and optional checksums for IPv4 UDP.
+        return protocol != udp::IP_PROTOCOL || !matches!(ip, Layer::Ipv6(_));
+    }
+    let addresses = match ip {
+        Layer::Ipv4(ip) => word_sum(&ip.source.octets()) + word_sum(&ip.destination.octets()),
+        Layer::Ipv6(ip) => word_sum(&ip.source.octets()) + word_sum(&ip.destination.octets()),
+        _ => return false,
+    };
+    checksum_valid(addresses + u32::from(protocol) + bytes.len() as u32 + word_sum(bytes))
 }

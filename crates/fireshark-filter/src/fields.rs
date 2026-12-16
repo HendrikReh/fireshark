@@ -21,33 +21,19 @@ pub(crate) fn resolve_field<'a>(field: &str, decoded: &'a DecodedFrame) -> Optio
     match field {
         "frame.len" => Some(FieldValue::Integer(decoded.frame().original_len() as u64)),
         "frame.cap_len" => Some(FieldValue::Integer(decoded.frame().captured_len() as u64)),
-        "tcp.stream" => {
-            if decoded
+        "tcp.stream" | "udp.stream" => {
+            let id = decoded.stream_id()?;
+            decoded
                 .packet()
                 .layers()
                 .iter()
-                .any(|l| matches!(l, Layer::Tcp(_)))
-            {
-                decoded
-                    .stream_id()
-                    .map(|id| FieldValue::Integer(u64::from(id)))
-            } else {
-                None
-            }
-        }
-        "udp.stream" => {
-            if decoded
-                .packet()
-                .layers()
-                .iter()
-                .any(|l| matches!(l, Layer::Udp(_)))
-            {
-                decoded
-                    .stream_id()
-                    .map(|id| FieldValue::Integer(u64::from(id)))
-            } else {
-                None
-            }
+                .any(|layer| {
+                    matches!(
+                        (field, layer),
+                        ("tcp.stream", Layer::Tcp(_)) | ("udp.stream", Layer::Udp(_))
+                    )
+                })
+                .then_some(FieldValue::Integer(u64::from(id)))
         }
         _ => resolve_layer_field(field, decoded),
     }

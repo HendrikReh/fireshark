@@ -147,19 +147,12 @@ impl StreamView {
         Self {
             id: meta.id,
             protocol: meta.key.protocol_name().to_string(),
-            endpoint_a: format_stream_endpoint(meta.key.addr_lo, meta.key.port_lo),
-            endpoint_b: format_stream_endpoint(meta.key.addr_hi, meta.key.port_hi),
+            endpoint_a: std::net::SocketAddr::new(meta.key.addr_lo, meta.key.port_lo).to_string(),
+            endpoint_b: std::net::SocketAddr::new(meta.key.addr_hi, meta.key.port_hi).to_string(),
             packet_count: meta.packet_count,
             byte_count: meta.byte_count,
             duration_ms,
         }
-    }
-}
-
-fn format_stream_endpoint(addr: std::net::IpAddr, port: u16) -> String {
-    match addr {
-        std::net::IpAddr::V6(v6) => format!("[{v6}]:{port}"),
-        std::net::IpAddr::V4(v4) => format!("{v4}:{port}"),
     }
 }
 

@@ -1,5 +1,6 @@
 //! One-line packet summaries for display in list views.
 
+use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use crate::Frame;
@@ -30,17 +31,7 @@ impl From<&Frame> for PacketSummary {
 impl PacketSummary {
     /// Build a summary from a decoded packet and its originating frame.
     pub fn from_packet(packet: &Packet, frame: &Frame) -> Self {
-        let protocol = packet
-            .layers()
-            .iter()
-            .rev()
-            .find_map(|layer| match layer {
-                Layer::Unknown | Layer::Ethernet(_) => None,
-                other => Some(other.name()),
-            })
-            .unwrap_or("Unknown")
-            .to_string();
-
+        let protocol = packet.protocol().to_owned();
         let (source, destination) = format_endpoints(packet);
 
         Self {
@@ -60,18 +51,8 @@ fn format_endpoints(packet: &Packet) -> (String, String) {
     let ports = packet.transport_ports();
     for layer in packet.layers().iter().rev() {
         match layer {
-            Layer::Ipv4(layer) => {
-                return (
-                    append_port(layer.source.to_string(), ports.map(|ports| ports.0)),
-                    append_port(layer.destination.to_string(), ports.map(|ports| ports.1)),
-                );
-            }
-            Layer::Ipv6(layer) => {
-                return (
-                    append_port(layer.source.to_string(), ports.map(|ports| ports.0)),
-                    append_port(layer.destination.to_string(), ports.map(|ports| ports.1)),
-                );
-            }
+            Layer::Ipv4(ip) => return format_pair(ip.source.into(), ip.destination.into(), ports),
+            Layer::Ipv6(ip) => return format_pair(ip.source.into(), ip.destination.into(), ports),
             Layer::Arp(layer) => {
                 return (
                     layer.sender_protocol_addr.to_string(),
@@ -85,11 +66,18 @@ fn format_endpoints(packet: &Packet) -> (String, String) {
     (String::new(), String::new())
 }
 
-fn append_port(address: String, port: Option<u16>) -> String {
-    match port {
-        Some(port) if address.contains(':') => format!("[{address}]:{port}"),
-        Some(port) => format!("{address}:{port}"),
-        None if address.contains(':') => format!("[{address}]"),
-        None => address,
+fn format_pair(source: IpAddr, destination: IpAddr, ports: Option<(u16, u16)>) -> (String, String) {
+    match ports {
+        Some((src, dst)) => (
+            SocketAddr::new(source, src).to_string(),
+            SocketAddr::new(destination, dst).to_string(),
+        ),
+        None => {
+            let bare = |ip| match ip {
+                IpAddr::V4(v4) => v4.to_string(),
+                IpAddr::V6(v6) => format!("[{v6}]"),
+            };
+            (bare(source), bare(destination))
+        }
     }
 }

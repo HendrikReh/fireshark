@@ -1,5 +1,7 @@
+use crate::BackendCapture;
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::time::Duration;
 
 use fireshark_core::{DecodedFrame, PipelineError, StreamTracker, TrackingPipeline};
 use fireshark_dissectors::{DecodeError, decode_packet};
@@ -22,11 +24,88 @@ pub enum AnalysisError {
 
 type DecodePipelineError = PipelineError<CaptureError, DecodeError>;
 
+/// Aggregate facts shared by streaming CLI commands and in-memory sessions.
+#[derive(Debug, Clone, Default)]
+pub struct CaptureStats {
+    pub packet_count: usize,
+    pub stream_count: usize,
+    pub decode_issue_count: usize,
+    pub first_ts: Option<Duration>,
+    pub last_ts: Option<Duration>,
+    pub protocol_counts: BTreeMap<String, usize>,
+    pub endpoint_counts: BTreeMap<String, usize>,
+}
+
+impl CaptureStats {
+    pub fn record(&mut self, packet: &DecodedFrame) {
+        self.packet_count += 1;
+        self.decode_issue_count += packet.packet().issues().len();
+        let summary = packet.summary();
+        self.record_timestamp(summary.timestamp);
+        *self.protocol_counts.entry(summary.protocol).or_default() += 1;
+        for endpoint in [summary.source, summary.destination] {
+            if !endpoint.is_empty() {
+                *self.endpoint_counts.entry(endpoint).or_default() += 1;
+            }
+        }
+    }
+
+    fn record_timestamp(&mut self, ts: Option<Duration>) {
+        if let Some(ts) = ts {
+            self.first_ts = Some(self.first_ts.map_or(ts, |t| t.min(ts)));
+            self.last_ts = Some(self.last_ts.map_or(ts, |t| t.max(ts)));
+        }
+    }
+
+    pub fn ranked_protocols(&self) -> Vec<(String, usize)> {
+        ranked(&self.protocol_counts, usize::MAX)
+    }
+
+    pub fn top_endpoints(&self, limit: usize) -> Vec<(String, usize)> {
+        ranked(&self.endpoint_counts, limit)
+    }
+}
+
+impl From<&BackendCapture> for CaptureStats {
+    fn from(capture: &BackendCapture) -> Self {
+        let mut stats = Self {
+            packet_count: capture.packet_count(),
+            stream_count: capture.stream_count(),
+            protocol_counts: capture.protocol_counts().iter().cloned().collect(),
+            endpoint_counts: capture.endpoint_counts().iter().cloned().collect(),
+            ..Self::default()
+        };
+        for packet in capture.packets() {
+            stats.record_timestamp(packet.summary.timestamp);
+            stats.decode_issue_count += packet.issues.len();
+        }
+        stats
+    }
+}
+
+fn ranked(counts: &BTreeMap<String, usize>, limit: usize) -> Vec<(String, usize)> {
+    if limit == 0 {
+        return Vec::new();
+    }
+    let mut entries: Vec<_> = counts
+        .iter()
+        .map(|(key, &n)| (std::cmp::Reverse(n), key))
+        .collect();
+    if entries.len() > limit {
+        entries.select_nth_unstable(limit);
+        entries.truncate(limit);
+    }
+    entries.sort_unstable();
+    entries
+        .into_iter()
+        .map(|(std::cmp::Reverse(n), key)| (key.clone(), n))
+        .collect()
+}
+
 #[derive(Debug, Clone)]
 pub struct AnalyzedCapture {
     packets: Vec<DecodedFrame>,
-    protocol_counts: BTreeMap<String, usize>,
-    endpoint_counts: BTreeMap<String, usize>,
+    stats: CaptureStats,
     tracker: StreamTracker,
 }
 
@@ -41,11 +120,10 @@ impl AnalyzedCapture {
     ) -> Result<Self, AnalysisError> {
         let reader = CaptureReader::open(path)?;
         let mut packets = Vec::new();
-        let mut frame_count: usize = 0;
+        let mut stats = CaptureStats::default();
         let mut pipeline = TrackingPipeline::new(reader, decode_packet);
-        for result in &mut pipeline {
-            frame_count += 1;
-            if frame_count > max_packets {
+        for (index, result) in pipeline.by_ref().enumerate() {
+            if index >= max_packets {
                 return Err(AnalysisError::TooLarge { max_packets });
             }
             let frame = match result {
@@ -53,11 +131,17 @@ impl AnalyzedCapture {
                 Err(PipelineError::Decode(_)) => continue,
                 Err(PipelineError::Frame(e)) => return Err(AnalysisError::Capture(e)),
             };
+            stats.record(&frame);
             packets.push(frame);
         }
         let tracker = pipeline.into_tracker();
 
-        Ok(Self::from_packets_with_tracker(packets, tracker))
+        stats.stream_count = tracker.stream_count();
+        Ok(Self {
+            packets,
+            tracker,
+            stats,
+        })
     }
 
     pub fn from_packets(packets: Vec<DecodedFrame>) -> Self {
@@ -65,28 +149,22 @@ impl AnalyzedCapture {
     }
 
     pub fn from_packets_with_tracker(packets: Vec<DecodedFrame>, tracker: StreamTracker) -> Self {
-        let mut protocol_counts = BTreeMap::new();
-        let mut endpoint_counts = BTreeMap::new();
-
+        let mut stats = CaptureStats {
+            stream_count: tracker.stream_count(),
+            ..Default::default()
+        };
         for packet in &packets {
-            let summary = packet.summary();
-            *protocol_counts.entry(summary.protocol).or_insert(0) += 1;
-
-            for endpoint in [summary.source, summary.destination] {
-                if endpoint.is_empty() {
-                    continue;
-                }
-
-                *endpoint_counts.entry(endpoint).or_insert(0) += 1;
-            }
+            stats.record(packet);
         }
-
         Self {
             packets,
-            protocol_counts,
-            endpoint_counts,
             tracker,
+            stats,
         }
+    }
+
+    pub fn stats(&self) -> &CaptureStats {
+        &self.stats
     }
 
     pub fn packets(&self) -> &[DecodedFrame] {
@@ -98,11 +176,11 @@ impl AnalyzedCapture {
     }
 
     pub fn protocol_counts(&self) -> &BTreeMap<String, usize> {
-        &self.protocol_counts
+        &self.stats.protocol_counts
     }
 
     pub fn endpoint_counts(&self) -> &BTreeMap<String, usize> {
-        &self.endpoint_counts
+        &self.stats.endpoint_counts
     }
 
     /// All stream metadata in ID order.
@@ -122,5 +200,16 @@ impl AnalyzedCapture {
             .enumerate()
             .filter(|(_, pkt)| pkt.stream_id() == Some(stream_id))
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn ranking_breaks_cutoff_ties_by_name() {
+        let counts = BTreeMap::from([("c".into(), 5), ("b".into(), 3), ("a".into(), 3)]);
+        assert_eq!(ranked(&counts, 2), vec![("c".into(), 5), ("a".into(), 3)]);
+        assert!(ranked(&counts, 0).is_empty());
     }
 }

@@ -1,7 +1,6 @@
 use std::borrow::Cow;
-use std::fs;
-use std::path::PathBuf;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::fs::File;
+use std::time::Duration;
 
 use fireshark_file::{CaptureError, CaptureReader};
 use pcap_file::DataLink;
@@ -10,53 +9,35 @@ use pcap_file::pcapng::blocks::enhanced_packet::EnhancedPacketBlock;
 use pcap_file::pcapng::blocks::interface_description::InterfaceDescriptionBlock;
 use pcap_file::pcapng::blocks::section_header::SectionHeaderBlock;
 use pcap_file::pcapng::{PcapNgBlock, PcapNgWriter};
+use tempfile::NamedTempFile;
 
-#[test]
-fn rejects_non_ethernet_pcap() {
-    let path = temp_capture_path("raw", "pcap");
-    write_raw_pcap(&path);
-
-    let result = CaptureReader::open(&path);
-
-    fs::remove_file(&path).unwrap();
+fn assert_rejects_raw(write_capture: fn(&File)) {
+    let file = NamedTempFile::new().unwrap();
+    write_capture(file.as_file());
     assert!(matches!(
-        result,
+        CaptureReader::open(file.path()),
         Err(CaptureError::UnsupportedLinkType {
             datalink: DataLink::RAW
         })
     ));
+}
+
+#[test]
+fn rejects_non_ethernet_pcap() {
+    assert_rejects_raw(write_raw_pcap);
 }
 
 #[test]
 fn rejects_non_ethernet_pcapng() {
-    let path = temp_capture_path("raw", "pcapng");
-    write_raw_pcapng(&path);
-
-    let result = CaptureReader::open(&path);
-
-    fs::remove_file(&path).unwrap();
-    assert!(matches!(
-        result,
-        Err(CaptureError::UnsupportedLinkType {
-            datalink: DataLink::RAW
-        })
-    ));
+    assert_rejects_raw(write_raw_pcapng);
 }
 
-fn temp_capture_path(prefix: &str, extension: &str) -> PathBuf {
-    let unique = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    std::env::temp_dir().join(format!(
-        "fireshark-{prefix}-{unique}-{}.{}",
-        std::process::id(),
-        extension
-    ))
+#[test]
+fn rejects_pcapng_with_non_ethernet_in_later_section() {
+    assert_rejects_raw(write_multi_section_pcapng);
 }
 
-fn write_raw_pcap(path: &PathBuf) {
-    let file = fs::File::create(path).unwrap();
+fn write_raw_pcap(file: &File) {
     let header = PcapHeader {
         datalink: DataLink::RAW,
         ..PcapHeader::default()
@@ -67,8 +48,7 @@ fn write_raw_pcap(path: &PathBuf) {
     writer.flush().unwrap();
 }
 
-fn write_raw_pcapng(path: &PathBuf) {
-    let file = fs::File::create(path).unwrap();
+fn write_raw_pcapng(file: &File) {
     let mut writer = PcapNgWriter::new(file).unwrap();
     let interface = InterfaceDescriptionBlock::new(DataLink::RAW, 0xffff);
     writer.write_pcapng_block(interface).unwrap();
@@ -81,27 +61,10 @@ fn write_raw_pcapng(path: &PathBuf) {
     writer.write_pcapng_block(packet).unwrap();
 }
 
-#[test]
-fn rejects_pcapng_with_non_ethernet_in_later_section() {
-    let path = temp_capture_path("multi-section", "pcapng");
-    write_multi_section_pcapng(&path);
-
-    let result = CaptureReader::open(&path);
-
-    fs::remove_file(&path).unwrap();
-    assert!(matches!(
-        result,
-        Err(CaptureError::UnsupportedLinkType {
-            datalink: DataLink::RAW
-        })
-    ));
-}
-
 /// Write a multi-section pcapng where section 1 has Ethernet (valid) and
 /// section 2 has RAW (invalid). Validation must scan past the first packet
 /// to catch the second section's non-Ethernet interface.
-fn write_multi_section_pcapng(path: &PathBuf) {
-    let file = fs::File::create(path).unwrap();
+fn write_multi_section_pcapng(file: &File) {
     let mut writer = PcapNgWriter::new(file).unwrap();
 
     // Section 1: Ethernet interface + one packet
@@ -128,4 +91,30 @@ fn write_multi_section_pcapng(path: &PathBuf) {
     packet2.original_len = 20;
     packet2.data = Cow::Borrowed(&[0_u8; 20]);
     writer.write_pcapng_block(packet2).unwrap();
+}
+
+#[test]
+fn simple_packets_exclude_word_padding_with_or_without_snaplen() {
+    use pcap_file::pcapng::blocks::simple_packet::SimplePacketBlock;
+    for (snaplen, original_len) in [(0, 14), (14, 64)] {
+        let file = NamedTempFile::new().unwrap();
+        let mut writer = PcapNgWriter::new(file.as_file()).unwrap();
+        writer
+            .write_pcapng_block(InterfaceDescriptionBlock::new(DataLink::ETHERNET, snaplen))
+            .unwrap();
+        writer
+            .write_pcapng_block(SimplePacketBlock {
+                original_len,
+                data: Cow::Borrowed(&[1; 14]),
+            })
+            .unwrap();
+        drop(writer);
+        let frame = CaptureReader::open(file.path())
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap();
+        assert_eq!(frame.data(), &[1; 14]);
+        assert_eq!(frame.original_len(), original_len as usize);
+    }
 }

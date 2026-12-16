@@ -62,13 +62,21 @@ pub fn parse_tsv(tsv: &str) -> Result<TsharkCapture, TsharkError> {
             continue;
         }
 
-        let fields: Vec<&str> = line.split('\t').collect();
-        if fields.len() < col::EXPECTED_COLUMNS {
+        let mut columns = line.split('\t');
+        let mut fields = [""; col::EXPECTED_COLUMNS];
+        for (index, field) in fields.iter_mut().enumerate() {
+            *field = columns.next().ok_or_else(|| {
+                TsharkError::ParseOutput(format!(
+                    "line {}: expected {} columns, got {index}",
+                    line_idx + 2,
+                    col::EXPECTED_COLUMNS
+                ))
+            })?;
+        }
+        if columns.next().is_some() {
             return Err(TsharkError::ParseOutput(format!(
-                "line {}: expected {} columns, got {}",
-                line_idx + 2, // +2 for 1-indexed + header
-                col::EXPECTED_COLUMNS,
-                fields.len()
+                "line {}: extra columns",
+                line_idx + 2
             )));
         }
 
@@ -119,11 +127,7 @@ pub fn parse_tsv(tsv: &str) -> Result<TsharkCapture, TsharkError> {
 
 /// Parse a tshark epoch timestamp string into a `Duration`.
 fn parse_timestamp(s: &str) -> Option<Duration> {
-    let secs_f64: f64 = s.parse().ok()?;
-    if secs_f64 < 0.0 {
-        return None;
-    }
-    Some(Duration::from_secs_f64(secs_f64))
+    Duration::try_from_secs_f64(s.parse().ok()?).ok()
 }
 
 /// Return `Some(s)` if non-empty, `None` otherwise.
@@ -222,5 +226,12 @@ mod tests {
         // When there's no port, IPv6 addresses stay bare
         let addr = append_port("2001:db8::1", None);
         assert_eq!(addr, "2001:db8::1");
+    }
+
+    #[test]
+    fn invalid_timestamps_are_unavailable() {
+        for input in ["NaN", "inf", "1e90", "-1"] {
+            assert_eq!(parse_timestamp(input), None);
+        }
     }
 }

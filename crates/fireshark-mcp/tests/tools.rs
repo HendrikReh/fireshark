@@ -256,4 +256,33 @@ async fn list_findings_after_escalation_shows_notes() {
         .unwrap();
     assert!(escalated.escalated);
     assert_eq!(escalated.notes.as_deref(), Some("Analyst confirmed"));
+    let explained = service
+        .explain_finding(&response.session_id, &finding_id)
+        .await
+        .unwrap();
+    assert_eq!(explained.notes, escalated.notes);
+    let again = service
+        .audit_capture(&response.session_id, None)
+        .await
+        .unwrap();
+    assert!(again.iter().any(|f| f.id == finding_id && f.escalated));
+}
+
+#[tokio::test]
+async fn non_file_does_not_consume_a_session_and_concurrent_opens_respect_limit() {
+    let service = ToolService::new(fireshark_mcp::session::SessionManager::new(1));
+    let root = support::repo_root();
+    assert!(matches!(
+        service.open_capture(&root, None).await,
+        Err(fireshark_mcp::tools::ToolError::InvalidFile)
+    ));
+    let file = root.join("fixtures/smoke/minimal.pcap");
+    let (a, b) = tokio::join!(
+        service.open_capture(&file, None),
+        service.open_capture(&file, None)
+    );
+    assert_ne!(a.is_ok(), b.is_ok());
+    let id = a.or(b).unwrap().session_id;
+    service.close_capture(&id).await.unwrap();
+    assert!(service.open_capture(&file, None).await.is_ok());
 }

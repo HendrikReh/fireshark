@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use crate::command::{DEFAULT_TIMEOUT, run_with_timeout};
+use crate::command::run_utf8;
 use crate::reassembly::TlsCertInfo;
 
 use crate::TsharkError;
@@ -22,7 +22,8 @@ pub fn extract_certificates(
     // Only extract fields that are portable across tshark versions.
     // x509sat.OrganizationName is not recognized by all versions, so we
     // omit it and leave organization as None.
-    cmd.arg("-r")
+    cmd.arg("-n")
+        .arg("-r")
         .arg(capture_path)
         .arg("-Y")
         .arg("tls.handshake.type == 11")
@@ -37,11 +38,7 @@ pub fn extract_certificates(
         .arg("-E")
         .arg("separator=\t");
 
-    let output = run_with_timeout(cmd, DEFAULT_TIMEOUT)?;
-
-    let stdout = String::from_utf8(output.stdout)
-        .map_err(|e| TsharkError::ParseOutput(format!("tshark output is not valid UTF-8: {e}")))?;
-
+    let stdout = run_utf8(cmd)?;
     parse_cert_output(&stdout)
 }
 
@@ -59,27 +56,19 @@ pub fn parse_cert_output(output: &str) -> Result<Vec<TlsCertInfo>, TsharkError> 
             continue;
         }
 
-        let fields: Vec<&str> = line.split('\t').collect();
-        if fields.is_empty() {
-            continue;
-        }
-
-        let frame_number: usize = fields[0].parse().map_err(|e| {
-            TsharkError::ParseOutput(format!("invalid frame number '{}': {e}", fields[0]))
+        let mut fields = line.split('\t');
+        let frame = fields.next().unwrap_or_default();
+        let frame_number: usize = frame.parse().map_err(|e| {
+            TsharkError::ParseOutput(format!("invalid frame number '{frame}': {e}"))
         })?;
-        // tshark frame.number is 1-based; convert to 0-based for consistency
-        // with the rest of the fireshark API.
         let packet_index = frame_number.saturating_sub(1);
-
-        let common_name = fields.get(1).and_then(|s| non_empty(s)).map(String::from);
-
-        let san_dns_names: Vec<String> = fields
-            .get(2)
-            .and_then(|s| non_empty(s))
+        let common_name = fields.next().and_then(non_empty).map(String::from);
+        let san_dns_names = fields
+            .next()
+            .and_then(non_empty)
             .map(|s| s.split(',').map(|n| n.trim().to_string()).collect())
             .unwrap_or_default();
-
-        let organization = fields.get(3).and_then(|s| non_empty(s)).map(String::from);
+        let organization = fields.next().and_then(non_empty).map(String::from);
 
         certs.push(TlsCertInfo {
             packet_index,

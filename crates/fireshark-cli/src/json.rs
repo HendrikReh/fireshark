@@ -1,14 +1,22 @@
 //! Serializable types for `--json` JSONL output.
 
 use serde::Serialize;
+use std::io::{self, Write};
+
+pub fn write_line(value: &impl Serialize) -> Result<(), Box<dyn std::error::Error>> {
+    let mut out = io::stdout().lock();
+    serde_json::to_writer(&mut out, value)?;
+    writeln!(out)?;
+    Ok(())
+}
 
 #[derive(Serialize)]
-pub struct PacketJson {
+pub struct PacketJson<'a> {
     pub index: usize,
     pub timestamp: Option<String>,
-    pub protocol: String,
-    pub source: String,
-    pub destination: String,
+    pub protocol: &'a str,
+    pub source: &'a str,
+    pub destination: &'a str,
     pub length: usize,
     pub stream_id: Option<u32>,
 }

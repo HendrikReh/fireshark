@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Semaphore};
 
 use thiserror::Error;
 
@@ -16,10 +16,11 @@ use crate::query::{
     PacketSearch, format_timestamp, get_packet, get_stream, list_decode_issues, list_packets,
     list_streams, search_packets, summarize_protocols, top_endpoints,
 };
-use crate::session::{SessionError, SessionManager};
+use crate::session::{CaptureSession, SessionError, SessionManager};
 use fireshark_backend::{AnalyzedCapture, AuditEngine, DEFAULT_MAX_PACKETS, VALID_PROFILES};
 
 const DEFAULT_MAX_SESSIONS: usize = 8;
+const MAX_BLOCKING_JOBS: usize = 2;
 
 /// Lightweight snapshot of session metadata for reassembly operations.
 pub struct SessionSnapshot {
@@ -35,6 +36,15 @@ impl SessionSnapshot {
 
 #[derive(Debug, Error)]
 pub enum ToolError {
+    #[error("expected a readable, regular capture file")]
+    InvalidFile,
+
+    #[error("analysis worker failed: {0}")]
+    Worker(#[from] tokio::task::JoinError),
+
+    #[error(transparent)]
+    Tshark(#[from] fireshark_tshark::TsharkError),
+
     #[error(transparent)]
     Session(#[from] SessionError),
 
@@ -57,6 +67,7 @@ pub enum ToolError {
 #[derive(Clone)]
 pub struct ToolService {
     sessions: Arc<Mutex<SessionManager>>,
+    workers: Arc<Semaphore>,
 }
 
 impl ToolService {
@@ -67,31 +78,45 @@ impl ToolService {
     pub fn new(sessions: SessionManager) -> Self {
         Self {
             sessions: Arc::new(Mutex::new(sessions)),
+            workers: Arc::new(Semaphore::new(MAX_BLOCKING_JOBS)),
         }
     }
 
-    // ── helpers ───────────────────────────────────────────────────────
+    // Limit expensive capture reads, audits and subprocesses independently of
+    // the session lock. A cancelled request keeps its permit until work ends.
+    async fn run_blocking<T: Send + 'static>(
+        &self,
+        job: impl FnOnce() -> Result<T, ToolError> + Send + 'static,
+    ) -> Result<T, ToolError> {
+        let permit = self
+            .workers
+            .clone()
+            .acquire_owned()
+            .await
+            .expect("private semaphore is never closed");
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            job()
+        })
+        .await?
+    }
 
-    /// Acquire the lock, touch the session, and return an `Arc` to its
-    /// capture. The lock is released as soon as this function returns.
     async fn acquire_capture(&self, session_id: &str) -> Result<Arc<AnalyzedCapture>, ToolError> {
         let mut sessions = self.sessions.lock().await;
-        sessions.expire_idle();
-        let session = sessions
-            .get_mut(session_id)
-            .ok_or_else(|| SessionError::NotFound(session_id.to_string()))?;
-        session.touch();
-        Ok(session.capture_arc())
+        Ok(require_session(&mut sessions, session_id)?.capture_arc())
+    }
+
+    async fn snapshot(&self, session_id: &str) -> Result<CaptureSession, ToolError> {
+        let mut sessions = self.sessions.lock().await;
+        Ok(require_session(&mut sessions, session_id)?.clone())
     }
 
     // ── open / close ─────────────────────────────────────────────────
 
     /// Open a capture file and create a new analysis session.
     ///
-    /// **Path security note (v1):** No path restriction or sandboxing is applied;
-    /// the caller is responsible for validating that `path` points to a trusted
-    /// capture file. This is a known limitation documented for the current
-    /// release.
+    /// The caller selects a trusted local file. Resolve symlinks once so that
+    /// subsequent reassembly uses the same path even if a link is redirected.
     pub async fn open_capture(
         &self,
         path: impl AsRef<Path>,
@@ -100,30 +125,34 @@ impl ToolService {
         let limit = max_packets.unwrap_or(DEFAULT_MAX_PACKETS).min(1_000_000);
         let capture_path = path.as_ref().to_path_buf();
 
-        // 1. Quick check: expire idle sessions first, then verify room.
         {
             let mut sessions = self.sessions.lock().await;
             sessions.expire_idle();
             sessions.check_limit()?;
         }
-        // Lock released here.
+        let (capture, capture_path) = self
+            .run_blocking(move || {
+                let path = capture_path
+                    .canonicalize()
+                    .map_err(|_| ToolError::InvalidFile)?;
+                if !path.is_file() {
+                    return Err(ToolError::InvalidFile);
+                }
+                let capture = AnalyzedCapture::open_with_limit(&path, limit)
+                    .map_err(SessionError::Analysis)?;
+                Ok((capture, path))
+            })
+            .await?;
 
-        // 2. Expensive I/O — no lock held.
-        let capture = AnalyzedCapture::open_with_limit(&path, limit)
-            .map_err(|e| ToolError::Session(SessionError::Analysis(e)))?;
-
-        // 3. Re-acquire lock, expire again (time may have passed), and
-        //    recheck the limit to prevent concurrent opens from exceeding
-        //    max_sessions.
+        // Another open may have filled the last slot while the file was read.
         let mut sessions = self.sessions.lock().await;
         sessions.expire_idle();
         sessions.check_limit()?;
         let session_id = sessions.insert_with_path(capture, capture_path);
 
         let session = sessions
-            .get_mut(&session_id)
+            .get(&session_id)
             .ok_or_else(|| SessionError::NotFound(session_id.clone()))?;
-        session.touch();
         Ok(open_capture_response(session.capture(), &session.id))
     }
 
@@ -143,14 +172,27 @@ impl ToolService {
         session_id: &str,
     ) -> Result<SessionSnapshot, ToolError> {
         let mut sessions = self.sessions.lock().await;
-        sessions.expire_idle();
-        let session = sessions
-            .get_mut(session_id)
-            .ok_or_else(|| SessionError::NotFound(session_id.to_string()))?;
-        session.touch();
+        let session = require_session(&mut sessions, session_id)?;
         Ok(SessionSnapshot {
             path: session.path().map(|p| p.to_path_buf()),
         })
+    }
+
+    pub(crate) async fn with_tshark<T: Send + 'static>(
+        &self,
+        session_id: &str,
+        job: impl FnOnce(&Path, &Path) -> Result<T, fireshark_tshark::TsharkError> + Send + 'static,
+    ) -> Result<T, ToolError> {
+        let snapshot = self.acquire_capture_for_reassembly(session_id).await?;
+        self.run_blocking(move || {
+            let path = snapshot
+                .path()
+                .filter(|p| p.is_file())
+                .ok_or(ToolError::InvalidFile)?;
+            let (binary, _) = fireshark_tshark::discover()?;
+            Ok(job(&binary, path)?)
+        })
+        .await
     }
 
     // ── read-only tools (use Arc, release lock early) ────────────────
@@ -164,7 +206,7 @@ impl ToolService {
         Ok(CaptureDescriptionView {
             session_id: session_id.to_string(),
             packet_count: capture.packet_count(),
-            decode_issue_count: decode_issue_count(&capture),
+            decode_issue_count: capture.stats().decode_issue_count,
             protocol_counts: summarize_protocols(&capture),
             top_endpoints: top_endpoints(&capture, 10),
         })
@@ -267,7 +309,7 @@ impl ToolService {
         })
     }
 
-    // ── findings tools (keep lock — mutate cached findings) ──────────
+    // ── findings ─────────────────────────────────────────────────────
 
     pub async fn audit_capture(
         &self,
@@ -283,12 +325,20 @@ impl ToolService {
             });
         }
 
-        let capture = self.acquire_capture(session_id).await?;
-        let findings = AuditEngine::audit_with_profile(&capture, profile)
-            .into_iter()
-            .map(FindingView::from)
-            .collect();
-        Ok(findings)
+        let Some(profile) = profile else {
+            return self.list_findings(session_id, None, None).await;
+        };
+        let session = self.snapshot(session_id).await?;
+        let profile = profile.to_owned();
+        self.run_blocking(move || {
+            Ok(
+                AuditEngine::audit_with_profile(session.capture(), Some(&profile))
+                    .into_iter()
+                    .map(|finding| session.with_notes(finding.into()))
+                    .collect(),
+            )
+        })
+        .await
     }
 
     pub async fn list_findings(
@@ -297,27 +347,19 @@ impl ToolService {
         severity: Option<&str>,
         category: Option<&str>,
     ) -> Result<Vec<FindingView>, ToolError> {
-        let mut sessions = self.sessions.lock().await;
-        let session = require_session(&mut sessions, session_id)?;
-
-        // Collect findings first (releases the mutable borrow from findings()).
-        let mut results: Vec<FindingView> = session
-            .findings()
-            .iter()
-            .filter(|finding| matches_filter(&finding.severity, severity))
-            .filter(|finding| matches_filter(&finding.category, category))
-            .cloned()
-            .collect();
-
-        // Merge escalation notes.
-        for finding in &mut results {
-            if let Some(esc) = session.get_escalation(&finding.id) {
-                finding.escalated = true;
-                finding.notes = Some(esc.notes.clone());
-            }
-        }
-
-        Ok(results)
+        let session = self.snapshot(session_id).await?;
+        let severity = severity.map(str::to_owned);
+        let category = category.map(str::to_owned);
+        self.run_blocking(move || {
+            Ok(session
+                .findings()
+                .iter()
+                .filter(|f| matches_filter(&f.severity, severity.as_deref()))
+                .filter(|f| matches_filter(&f.category, category.as_deref()))
+                .map(|f| session.with_notes(f.clone()))
+                .collect())
+        })
+        .await
     }
 
     pub async fn explain_finding(
@@ -325,18 +367,20 @@ impl ToolService {
         session_id: &str,
         finding_id: &str,
     ) -> Result<FindingView, ToolError> {
-        let mut sessions = self.sessions.lock().await;
-        let session = require_session(&mut sessions, session_id)?;
-
-        session
-            .findings()
-            .iter()
-            .find(|finding| finding.id == finding_id)
-            .cloned()
-            .ok_or_else(|| ToolError::FindingNotFound {
-                session_id: session_id.to_string(),
-                finding_id: finding_id.to_string(),
-            })
+        let session = self.snapshot(session_id).await?;
+        let finding_id = finding_id.to_owned();
+        self.run_blocking(move || {
+            session
+                .findings()
+                .iter()
+                .find(|f| f.id == finding_id)
+                .map(|f| session.with_notes(f.clone()))
+                .ok_or_else(|| ToolError::FindingNotFound {
+                    session_id: session.id.clone(),
+                    finding_id,
+                })
+        })
+        .await
     }
 
     pub async fn escalate_finding(
@@ -345,29 +389,12 @@ impl ToolService {
         finding_id: &str,
         notes: &str,
     ) -> Result<FindingView, ToolError> {
+        let finding = self.explain_finding(session_id, finding_id).await?;
         let mut sessions = self.sessions.lock().await;
         let session = require_session(&mut sessions, session_id)?;
-
-        // Verify the finding exists.
-        let finding = session
-            .findings()
-            .iter()
-            .find(|f| f.id == finding_id)
-            .cloned()
-            .ok_or_else(|| ToolError::FindingNotFound {
-                session_id: session_id.to_string(),
-                finding_id: finding_id.to_string(),
-            })?;
-
-        // Record escalation.
         session.escalate(finding_id.to_string(), notes.to_string());
 
-        // Return the finding with escalation info.
-        Ok(FindingView {
-            escalated: true,
-            notes: Some(notes.to_string()),
-            ..finding
-        })
+        Ok(session.with_notes(finding))
     }
 
     // ── composite tools ──────────────────────────────────────────────
@@ -380,37 +407,24 @@ impl ToolService {
         let cap_a = self.acquire_capture(session_id_a).await?;
         let cap_b = self.acquire_capture(session_id_b).await?;
 
-        Ok(compare_analyzed_captures(&cap_a, &cap_b))
+        Ok(fireshark_backend::compare_stats(cap_a.stats(), cap_b.stats()).into())
     }
 
     pub async fn summarize_capture(
         &self,
         session_id: &str,
     ) -> Result<CaptureSummaryView, ToolError> {
-        // Clone the Arc for read-only work (lock released immediately).
-        let capture = self.acquire_capture(session_id).await?;
+        let session = self.snapshot(session_id).await?;
+        let capture = session.capture();
+        let protocols = summarize_protocols(capture);
+        let top_eps = top_endpoints(capture, 10);
 
-        let protocols = summarize_protocols(&capture);
-        let top_eps = top_endpoints(&capture, 10);
-
-        let (first_timestamp, last_timestamp) = capture
-            .packets()
-            .iter()
-            .filter_map(|p| p.frame().timestamp())
-            .fold((None, None), |(first, _last), ts| {
-                (first.or(Some(ts)), Some(ts))
-            });
+        let first_timestamp = capture.stats().first_ts;
+        let last_timestamp = capture.stats().last_ts;
 
         let duration_ms = match (first_timestamp, last_timestamp) {
             (Some(first), Some(last)) => Some(last.saturating_sub(first).as_millis() as u64),
             _ => None,
-        };
-
-        // Findings require mutable access (lazy cache), so re-acquire the lock.
-        let finding_count = {
-            let mut sessions = self.sessions.lock().await;
-            let session = require_session(&mut sessions, session_id)?;
-            session.findings().len()
         };
 
         Ok(CaptureSummaryView {
@@ -421,7 +435,9 @@ impl ToolService {
             duration_ms,
             protocols,
             top_endpoints: top_eps,
-            finding_count,
+            finding_count: self
+                .run_blocking(move || Ok(session.findings().len()))
+                .await?,
         })
     }
 }
@@ -443,130 +459,27 @@ fn open_capture_response(capture: &AnalyzedCapture, session_id: &str) -> OpenCap
         session_id: session_id.to_string(),
         backend: "native".to_string(),
         packet_count: capture.packet_count(),
-        decode_issue_count: decode_issue_count(capture),
+        decode_issue_count: capture.stats().decode_issue_count,
         protocol_counts: summarize_protocols(capture),
     }
 }
 
-fn decode_issue_count(capture: &AnalyzedCapture) -> usize {
-    capture
-        .packets()
-        .iter()
-        .map(|packet| packet.packet().issues().len())
-        .sum()
-}
-
-/// Compare two `AnalyzedCapture` instances and produce a view.
-///
-/// This mirrors the logic in `fireshark_backend::compare` but operates
-/// directly on `AnalyzedCapture` data so MCP sessions do not need to
-/// re-open files through `BackendCapture`.
-fn compare_analyzed_captures(a: &AnalyzedCapture, b: &AnalyzedCapture) -> CaptureComparisonView {
-    use std::collections::BTreeSet;
-
-    let a_hosts = extract_hosts_from_btree(a.endpoint_counts());
-    let b_hosts = extract_hosts_from_btree(b.endpoint_counts());
-
-    let a_host_set: BTreeSet<&str> = a_hosts.keys().map(|k| k.as_str()).collect();
-    let b_host_set: BTreeSet<&str> = b_hosts.keys().map(|k| k.as_str()).collect();
-
-    let mut new_hosts: Vec<HostDiffView> = b_host_set
-        .difference(&a_host_set)
-        .map(|host| HostDiffView {
-            host: (*host).to_string(),
-            count: b_hosts[*host],
-        })
-        .collect();
-    new_hosts.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.host.cmp(&b.host)));
-
-    let mut missing_hosts: Vec<HostDiffView> = a_host_set
-        .difference(&b_host_set)
-        .map(|host| HostDiffView {
-            host: (*host).to_string(),
-            count: a_hosts[*host],
-        })
-        .collect();
-    missing_hosts.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.host.cmp(&b.host)));
-
-    let a_proto_set: BTreeSet<&str> = a.protocol_counts().keys().map(|k| k.as_str()).collect();
-    let b_proto_set: BTreeSet<&str> = b.protocol_counts().keys().map(|k| k.as_str()).collect();
-
-    let mut new_protocols: Vec<ProtocolDiffView> = b_proto_set
-        .difference(&a_proto_set)
-        .map(|proto| ProtocolDiffView {
-            name: (*proto).to_string(),
-            count: b.protocol_counts()[*proto],
-        })
-        .collect();
-    new_protocols.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.name.cmp(&b.name)));
-
-    let mut missing_protocols: Vec<ProtocolDiffView> = a_proto_set
-        .difference(&b_proto_set)
-        .map(|proto| ProtocolDiffView {
-            name: (*proto).to_string(),
-            count: a.protocol_counts()[*proto],
-        })
-        .collect();
-    missing_protocols.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.name.cmp(&b.name)));
-
-    let a_ports = extract_ports_from_packets(a);
-    let b_ports = extract_ports_from_packets(b);
-
-    let a_port_set: BTreeSet<u16> = a_ports.keys().copied().collect();
-    let b_port_set: BTreeSet<u16> = b_ports.keys().copied().collect();
-
-    let mut new_ports: Vec<PortDiffView> = b_port_set
-        .difference(&a_port_set)
-        .map(|port| PortDiffView {
-            port: *port,
-            count: b_ports[port],
-        })
-        .collect();
-    new_ports.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.port.cmp(&b.port)));
-
-    let mut missing_ports: Vec<PortDiffView> = a_port_set
-        .difference(&b_port_set)
-        .map(|port| PortDiffView {
-            port: *port,
-            count: a_ports[port],
-        })
-        .collect();
-    missing_ports.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.port.cmp(&b.port)));
-
-    CaptureComparisonView {
-        a_packet_count: a.packet_count(),
-        b_packet_count: b.packet_count(),
-        a_stream_count: a.tracker().stream_count(),
-        b_stream_count: b.tracker().stream_count(),
-        new_hosts,
-        missing_hosts,
-        new_protocols,
-        missing_protocols,
-        new_ports,
-        missing_ports,
-    }
-}
-
-fn extract_hosts_from_btree(
-    endpoint_counts: &std::collections::BTreeMap<String, usize>,
-) -> std::collections::BTreeMap<String, usize> {
-    let mut hosts = std::collections::BTreeMap::new();
-    for (endpoint, count) in endpoint_counts {
-        let host = fireshark_backend::compare::extract_host(endpoint);
-        *hosts.entry(host).or_default() += count;
-    }
-    hosts
-}
-
-fn extract_ports_from_packets(capture: &AnalyzedCapture) -> std::collections::BTreeMap<u16, usize> {
-    let mut ports = std::collections::BTreeMap::new();
-    for packet in capture.packets() {
-        let summary = packet.summary();
-        for addr in [&summary.source, &summary.destination] {
-            if let Some(port) = fireshark_backend::compare::extract_port(addr) {
-                *ports.entry(port).or_default() += 1;
-            }
+impl From<fireshark_backend::CaptureComparison> for CaptureComparisonView {
+    fn from(diff: fireshark_backend::CaptureComparison) -> Self {
+        let host = |(host, count)| HostDiffView { host, count };
+        let protocol = |(name, count)| ProtocolDiffView { name, count };
+        let port = |(port, count)| PortDiffView { port, count };
+        Self {
+            a_packet_count: diff.a_packet_count,
+            b_packet_count: diff.b_packet_count,
+            a_stream_count: diff.a_stream_count,
+            b_stream_count: diff.b_stream_count,
+            new_hosts: diff.new_hosts.into_iter().map(host).collect(),
+            missing_hosts: diff.missing_hosts.into_iter().map(host).collect(),
+            new_protocols: diff.new_protocols.into_iter().map(protocol).collect(),
+            missing_protocols: diff.missing_protocols.into_iter().map(protocol).collect(),
+            new_ports: diff.new_ports.into_iter().map(port).collect(),
+            missing_ports: diff.missing_ports.into_iter().map(port).collect(),
         }
     }
-    ports
 }

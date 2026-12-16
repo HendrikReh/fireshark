@@ -14,7 +14,7 @@ use fireshark_core::{
     tls_version_name,
 };
 
-use crate::color;
+use crate::color::{self, terminal_text};
 
 pub fn render_layer<W: Write>(w: &mut W, layer: &Layer) -> io::Result<()> {
     match layer {
@@ -230,10 +230,15 @@ fn render_dns<W: Write>(w: &mut W, l: &DnsLayer) -> io::Result<()> {
     }
     match (&l.query_name, l.query_type) {
         (Some(name), Some(qtype)) => {
-            writeln!(w, "    Query: {} ({})", name, dns_qtype_name(qtype))?;
+            writeln!(
+                w,
+                "    Query: {} ({})",
+                terminal_text(name),
+                dns_qtype_name(qtype)
+            )?;
         }
         (Some(name), None) => {
-            writeln!(w, "    Query: {}", name)?;
+            writeln!(w, "    Query: {}", terminal_text(name))?;
         }
         (None, _) => {
             writeln!(w, "    Query: <unparseable>")?;
@@ -279,7 +284,7 @@ fn render_tls_client_hello<W: Write>(w: &mut W, l: &TlsClientHelloLayer) -> io::
         l.client_version
     )?;
     if let Some(sni) = &l.sni {
-        writeln!(w, "    SNI: {sni}")?;
+        writeln!(w, "    SNI: {}", terminal_text(sni))?;
     }
     writeln!(w, "    Cipher Suites ({}):", l.cipher_suites.len())?;
     for cs in &l.cipher_suites {
@@ -292,7 +297,7 @@ fn render_tls_client_hello<W: Write>(w: &mut W, l: &TlsClientHelloLayer) -> io::
     };
     writeln!(w, "    Compression: {compression}")?;
     if !l.alpn.is_empty() {
-        writeln!(w, "    ALPN: {}", l.alpn.join(", "))?;
+        writeln!(w, "    ALPN: {}", terminal_text(&l.alpn.join(", ")))?;
     }
     if !l.supported_versions.is_empty() {
         let versions: Vec<String> = l
@@ -360,7 +365,7 @@ fn render_tls_server_hello<W: Write>(w: &mut W, l: &TlsServerHelloLayer) -> io::
         )?;
     }
     if let Some(alpn) = &l.alpn {
-        writeln!(w, "    ALPN: {alpn}")?;
+        writeln!(w, "    ALPN: {}", terminal_text(alpn))?;
     }
     if let Some(g) = l.key_share_group {
         writeln!(
@@ -379,26 +384,26 @@ fn render_http<W: Write>(w: &mut W, l: &HttpLayer) -> io::Result<()> {
         writeln!(
             w,
             "    {} {} {}",
-            l.method.as_deref().unwrap_or("?"),
-            l.uri.as_deref().unwrap_or("?"),
-            l.version
+            terminal_text(l.method.as_deref().unwrap_or("?")),
+            terminal_text(l.uri.as_deref().unwrap_or("?")),
+            terminal_text(&l.version)
         )?;
     } else {
         writeln!(
             w,
             "    {} {} {}",
-            l.version,
+            terminal_text(&l.version),
             l.status_code
                 .map(|c| c.to_string())
                 .unwrap_or_else(|| "?".to_string()),
-            l.reason.as_deref().unwrap_or("")
+            terminal_text(l.reason.as_deref().unwrap_or(""))
         )?;
     }
     if let Some(host) = &l.host {
-        writeln!(w, "    Host: {host}")?;
+        writeln!(w, "    Host: {}", terminal_text(host))?;
     }
     if let Some(ct) = &l.content_type {
-        writeln!(w, "    Content-Type: {ct}")?;
+        writeln!(w, "    Content-Type: {}", terminal_text(ct))?;
     }
     if let Some(cl) = l.content_length {
         writeln!(w, "    Content-Length: {cl}")?;

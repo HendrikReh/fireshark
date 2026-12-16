@@ -15,13 +15,13 @@ mod native;
 pub mod reassembly;
 mod tshark;
 
-pub use analysis::{AnalysisError, AnalyzedCapture, DEFAULT_MAX_PACKETS};
+pub use analysis::{AnalysisError, AnalyzedCapture, CaptureStats, DEFAULT_MAX_PACKETS};
 pub use audit::{AuditEngine, Finding, FindingEvidence, VALID_PROFILES};
 pub use backend::{BackendCapabilities, BackendKind};
 pub use capture::{
     BackendCapture, BackendError, BackendIssue, BackendLayer, BackendPacket, BackendSummary,
 };
-pub use compare::{CaptureComparison, compare};
+pub use compare::{CaptureComparison, compare, compare_stats};
 pub use reassembly::{
     Direction, FollowMode, HttpExchange, StreamPayload, StreamSegment, TlsCertInfo,
 };

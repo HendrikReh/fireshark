@@ -1,6 +1,6 @@
+pub use fireshark_core::PacketSummary as BackendSummary;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use crate::backend::{BackendCapabilities, BackendKind};
 use crate::reassembly::{FollowMode, StreamPayload, TlsCertInfo};
@@ -11,15 +11,6 @@ pub enum BackendError {
     Open(String),
     #[error("unsupported: {0}")]
     Unsupported(String),
-}
-
-#[derive(Debug, Clone)]
-pub struct BackendSummary {
-    pub protocol: String,
-    pub source: String,
-    pub destination: String,
-    pub length: usize,
-    pub timestamp: Option<Duration>,
 }
 
 #[derive(Debug, Clone)]
@@ -190,19 +181,15 @@ pub(crate) fn summarize_packets(packets: &[BackendPacket]) -> (CountVec, CountVe
         }
     }
 
-    let mut protocol_counts: Vec<_> = protocol_map
-        .into_iter()
-        .map(|(protocol, count)| (protocol.to_string(), count))
-        .collect();
-    protocol_counts.sort_by(|a, b| b.1.cmp(&a.1));
-
-    let mut endpoint_counts: Vec<_> = endpoint_map
-        .into_iter()
-        .map(|(endpoint, count)| (endpoint.to_string(), count))
-        .collect();
-    endpoint_counts.sort_by(|a, b| b.1.cmp(&a.1));
-
-    (protocol_counts, endpoint_counts)
+    fn sorted(map: BTreeMap<&str, usize>) -> CountVec {
+        let mut counts: Vec<_> = map
+            .into_iter()
+            .map(|(key, n)| (key.to_owned(), n))
+            .collect();
+        counts.sort_by_key(|item| std::cmp::Reverse(item.1));
+        counts
+    }
+    (sorted(protocol_map), sorted(endpoint_map))
 }
 
 #[cfg(test)]

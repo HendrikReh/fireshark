@@ -4,7 +4,7 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use colored::Colorize;
-use fireshark_core::{DecodedFrame, LayerSpan, Pipeline, format_utc};
+use fireshark_core::{DecodedFrame, LayerSpan, format_utc};
 use fireshark_dissectors::decode_packet;
 use fireshark_file::CaptureReader;
 
@@ -16,13 +16,18 @@ pub fn run(path: &Path, packet_number: usize) -> Result<(), Box<dyn std::error::
         return Err("packet number must be >= 1".into());
     }
 
-    let reader = CaptureReader::open(path)?;
-    let index = packet_number - 1;
-
-    let decoded = Pipeline::new(reader, decode_packet)
-        .nth(index)
-        .ok_or_else(|| format!("packet {packet_number} not found (capture has fewer packets)"))?
+    // Reading earlier frames is unavoidable, decoding them is not.
+    let mut reader = CaptureReader::open(path)?;
+    for frame in reader.by_ref().take(packet_number - 1) {
+        frame?;
+    }
+    let frame = reader
+        .next()
+        .transpose()?
+        .ok_or_else(|| format!("packet {packet_number} not found (capture has fewer packets)"))?;
+    let packet = decode_packet(frame.data())
         .map_err(|e| format!("decode error at packet {packet_number}: {e}"))?;
+    let decoded = DecodedFrame::new(frame, packet);
 
     let stdout = io::stdout();
     let mut out = stdout.lock();

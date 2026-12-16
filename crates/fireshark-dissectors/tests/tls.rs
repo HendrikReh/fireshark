@@ -147,3 +147,19 @@ fn non_tls_tcp_not_dispatched() {
     assert!(!names.contains(&"TLS"));
     assert!(packet.issues().is_empty());
 }
+
+#[test]
+fn hello_never_reads_extensions_past_record_or_handshake_end() {
+    let original = include_bytes!("../../../fixtures/bytes/ethernet_ipv4_tcp_tls_client_hello.bin");
+    let tls = decode_packet(original).unwrap().spans()[3].offset;
+    for (field, length) in [(3, &[0, 39][..]), (6, &[0, 0, 35][..])] {
+        let mut bytes = original.to_vec();
+        bytes[tls + field..tls + field + length.len()].copy_from_slice(length);
+        let packet = decode_packet(&bytes).unwrap();
+        let Some(Layer::TlsClientHello(hello)) = packet.layers().last() else {
+            panic!("expected partial hello")
+        };
+        assert!(hello.sni.is_none());
+        assert!(hello.cipher_suites.is_empty());
+    }
+}

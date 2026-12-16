@@ -111,11 +111,7 @@ impl StreamTracker {
         let id = if let Some(&id) = self.streams.get(&key) {
             id
         } else {
-            let id: u32 = self
-                .metadata
-                .len()
-                .try_into()
-                .expect("stream count exceeds u32::MAX");
+            let id = u32::try_from(self.metadata.len()).ok()?;
             self.streams.insert(key.clone(), id);
             self.metadata.push(StreamMetadata {
                 id,
@@ -134,17 +130,16 @@ impl StreamTracker {
         let meta = &mut self.metadata[id as usize];
         meta.packet_count += 1;
         meta.byte_count += decoded.frame().captured_len();
-        let ts = decoded.frame().timestamp();
-        if meta.first_seen.is_none() {
-            meta.first_seen = ts;
+        if let Some(ts) = decoded.frame().timestamp() {
+            meta.first_seen = Some(meta.first_seen.map_or(ts, |first| first.min(ts)));
+            meta.last_seen = Some(meta.last_seen.map_or(ts, |last| last.max(ts)));
         }
-        meta.last_seen = ts;
 
         if let Some(Layer::Tcp(tcp)) = decoded
             .packet()
             .layers()
             .iter()
-            .find(|l| matches!(l, Layer::Tcp(_)))
+            .rfind(|l| matches!(l, Layer::Tcp(_) | Layer::Udp(_)))
         {
             let flags_byte = (tcp.flags.fin as u8)
                 | ((tcp.flags.syn as u8) << 1)
@@ -190,41 +185,19 @@ impl Default for StreamTracker {
 
 /// Extract both IP addresses, transport ports, and protocol number from packet layers.
 ///
-/// Returns `(src_addr, src_port, dst_addr, dst_port, protocol)`. The protocol
-/// number is read from the IP layer (`Ipv4Layer.protocol` or `Ipv6Layer.next_header`)
-/// rather than being inferred from the transport layer type.
-///
-/// Uses the last (innermost) matching IP and transport layers, consistent
-/// with `Packet::transport_ports()` and `format_endpoints()` in `summary.rs`.
+/// Use the actual transport layer, since the base IPv6 header may point
+/// to an extension header. The last IP and transport layers are innermost.
 fn extract_transport_tuple(layers: &[Layer]) -> Option<(IpAddr, u16, IpAddr, u16, u8)> {
-    let mut addrs: Option<(IpAddr, IpAddr, u8)> = None;
-    let mut ports: Option<(u16, u16)> = None;
-
-    for layer in layers {
-        match layer {
-            Layer::Ipv4(l) => {
-                addrs = Some((IpAddr::V4(l.source), IpAddr::V4(l.destination), l.protocol));
-            }
-            Layer::Ipv6(l) => {
-                addrs = Some((
-                    IpAddr::V6(l.source),
-                    IpAddr::V6(l.destination),
-                    l.next_header,
-                ));
-            }
-            Layer::Tcp(l) => {
-                ports = Some((l.source_port, l.destination_port));
-            }
-            Layer::Udp(l) => {
-                ports = Some((l.source_port, l.destination_port));
-            }
-            _ => {}
-        }
-    }
-
-    let (src_addr, dst_addr, protocol) = addrs?;
-    let (src_port, dst_port) = ports?;
-    Some((src_addr, src_port, dst_addr, dst_port, protocol))
+    let (src, dst) = layers.iter().rev().find_map(|layer| match layer {
+        Layer::Ipv4(ip) => Some((IpAddr::V4(ip.source), IpAddr::V4(ip.destination))),
+        Layer::Ipv6(ip) => Some((IpAddr::V6(ip.source), IpAddr::V6(ip.destination))),
+        _ => None,
+    })?;
+    layers.iter().rev().find_map(|layer| match layer {
+        Layer::Tcp(tcp) => Some((src, tcp.source_port, dst, tcp.destination_port, 6)),
+        Layer::Udp(udp) => Some((src, udp.source_port, dst, udp.destination_port, 17)),
+        _ => None,
+    })
 }
 
 #[cfg(test)]

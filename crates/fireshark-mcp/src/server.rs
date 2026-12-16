@@ -1,7 +1,7 @@
 use rmcp::{
     ErrorData, Json, ServerHandler, ServiceExt,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
-    model::{ServerCapabilities, ServerInfo},
+    model::{ServerCapabilities, ServerConfig},
     tool, tool_handler, tool_router,
     transport::stdio,
 };
@@ -33,15 +33,10 @@ type McpResult<T> = Result<Json<T>, ErrorData>;
 
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for FiresharkMcpServer {
-    fn get_info(&self) -> ServerInfo {
-        ServerInfo {
-            instructions: Some(
-                "Offline packet-capture analysis and security-audit tools for .pcap and .pcapng files."
-                    .into(),
-            ),
-            capabilities: ServerCapabilities::builder().enable_tools().build(),
-            ..Default::default()
-        }
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(
+            "Offline packet-capture analysis and security-audit tools for .pcap and .pcapng files.",
+        )
     }
 }
 
@@ -334,42 +329,30 @@ impl FiresharkMcpServer {
             }
         };
 
-        let (tshark_path, _version) = fireshark_tshark::discover().map_err(|e| {
-            ErrorData::internal_error(format!("tshark required for reassembly: {e}"), None)
-        })?;
-
-        let capture = self
+        let payload = self
             .tools
-            .acquire_capture_for_reassembly(&request.session_id)
+            .with_tshark(&request.session_id, move |binary, path| {
+                fireshark_tshark::follow::follow_stream(binary, path, request.stream_id, mode)
+            })
             .await
             .map_err(tool_error)?;
 
-        let capture_path = capture
-            .path()
-            .ok_or_else(|| {
-                ErrorData::internal_error("session has no capture path for reassembly", None)
-            })?
-            .to_path_buf();
-
-        let payload = fireshark_tshark::follow::follow_stream(
-            &tshark_path,
-            &capture_path,
-            request.stream_id,
-            mode,
-        )
-        .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
-
         let segments = payload
             .segments
-            .iter()
+            .into_iter()
             .map(|seg| {
                 let direction = match seg.direction {
                     fireshark_backend::Direction::ClientToServer => "client_to_server",
                     fireshark_backend::Direction::ServerToClient => "server_to_client",
                 };
+                use std::fmt::Write;
+                let mut data_hex = String::with_capacity(seg.data.len() * 2);
+                for byte in &seg.data {
+                    write!(&mut data_hex, "{byte:02x}").expect("writing to a String is infallible");
+                }
                 StreamSegmentView {
                     direction: direction.to_string(),
-                    data_hex: seg.data.iter().map(|b| format!("{b:02x}")).collect(),
+                    data_hex,
                     data_len: seg.data.len(),
                 }
             })
@@ -388,31 +371,14 @@ impl FiresharkMcpServer {
         &self,
         Parameters(request): Parameters<SessionRequest>,
     ) -> McpResult<CertificateListView> {
-        let (tshark_path, _version) = fireshark_tshark::discover().map_err(|e| {
-            ErrorData::internal_error(
-                format!("tshark required for certificate extraction: {e}"),
-                None,
-            )
-        })?;
-
-        let capture = self
+        let certs = self
             .tools
-            .acquire_capture_for_reassembly(&request.session_id)
+            .with_tshark(
+                &request.session_id,
+                fireshark_tshark::certs::extract_certificates,
+            )
             .await
             .map_err(tool_error)?;
-
-        let capture_path = capture
-            .path()
-            .ok_or_else(|| {
-                ErrorData::internal_error(
-                    "session has no capture path for certificate extraction",
-                    None,
-                )
-            })?
-            .to_path_buf();
-
-        let certs = fireshark_tshark::certs::extract_certificates(&tshark_path, &capture_path)
-            .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
 
         let certificates = certs
             .into_iter()
@@ -442,11 +408,14 @@ fn tool_error(error: ToolError) -> ErrorData {
         | error @ ToolError::StreamNotFound { .. } => {
             ErrorData::resource_not_found(error.to_string(), None)
         }
-        error @ ToolError::Session(crate::session::SessionError::LimitReached { .. })
+        error @ ToolError::InvalidFile
+        | error @ ToolError::Session(crate::session::SessionError::LimitReached { .. })
         | error @ ToolError::InvalidProfile { .. } => {
             ErrorData::invalid_params(error.to_string(), None)
         }
-        error @ ToolError::Session(crate::session::SessionError::Analysis(_)) => {
+        error @ ToolError::Worker(_)
+        | error @ ToolError::Tshark(_)
+        | error @ ToolError::Session(crate::session::SessionError::Analysis(_)) => {
             ErrorData::internal_error(error.to_string(), None)
         }
     }
@@ -455,7 +424,7 @@ fn tool_error(error: ToolError) -> ErrorData {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 struct OpenCaptureRequest {
     path: String,
-    /// Analysis backend: "native" (default) or "tshark".
+    /// Only the native backend supports sessions. Omit this field or use "native".
     backend: Option<String>,
     /// Maximum number of packets to load (default 100,000, capped at 1,000,000).
     max_packets: Option<usize>,

@@ -2,26 +2,25 @@
 
 use std::path::Path;
 
-use fireshark_backend::{BackendCapture, BackendKind, compare};
+use fireshark_backend::{BackendKind, compare_stats};
 
+use crate::color::terminal_text;
 use crate::json::{DiffFileJson, DiffJson, HostDiffJson, PortDiffJson, ProtocolDiffJson};
 
 pub fn run(
     path_a: &Path,
     path_b: &Path,
-    backend: &str,
+    backend: BackendKind,
     json: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let kind: BackendKind = backend
-        .parse()
-        .map_err(|e: String| -> Box<dyn std::error::Error> { e.into() })?;
-
-    let a = BackendCapture::open(path_a, kind)?;
-    let b = BackendCapture::open(path_b, kind)?;
-
-    let result = compare(&a, &b);
+    let a = crate::stats::collect(path_a, backend)?;
+    let b = crate::stats::collect(path_b, backend)?;
+    let result = compare_stats(&a, &b);
 
     if json {
+        let host = |(host, count)| HostDiffJson { host, count };
+        let protocol = |(name, count)| ProtocolDiffJson { name, count };
+        let port = |(port, count)| PortDiffJson { port, count };
         let diff = DiffJson {
             file_a: DiffFileJson {
                 path: path_a.display().to_string(),
@@ -33,75 +32,36 @@ pub fn run(
                 packet_count: result.b_packet_count,
                 stream_count: result.b_stream_count,
             },
-            new_hosts: result
-                .new_hosts
-                .iter()
-                .map(|(host, count)| HostDiffJson {
-                    host: host.clone(),
-                    count: *count,
-                })
-                .collect(),
-            missing_hosts: result
-                .missing_hosts
-                .iter()
-                .map(|(host, count)| HostDiffJson {
-                    host: host.clone(),
-                    count: *count,
-                })
-                .collect(),
-            new_protocols: result
-                .new_protocols
-                .iter()
-                .map(|(name, count)| ProtocolDiffJson {
-                    name: name.clone(),
-                    count: *count,
-                })
-                .collect(),
-            new_ports: result
-                .new_ports
-                .iter()
-                .map(|(port, count)| PortDiffJson {
-                    port: *port,
-                    count: *count,
-                })
-                .collect(),
-            missing_protocols: result
-                .missing_protocols
-                .iter()
-                .map(|(name, count)| ProtocolDiffJson {
-                    name: name.clone(),
-                    count: *count,
-                })
-                .collect(),
-            missing_ports: result
-                .missing_ports
-                .iter()
-                .map(|(port, count)| PortDiffJson {
-                    port: *port,
-                    count: *count,
-                })
-                .collect(),
+            new_hosts: result.new_hosts.into_iter().map(host).collect(),
+            missing_hosts: result.missing_hosts.into_iter().map(host).collect(),
+            new_protocols: result.new_protocols.into_iter().map(protocol).collect(),
+            missing_protocols: result.missing_protocols.into_iter().map(protocol).collect(),
+            new_ports: result.new_ports.into_iter().map(port).collect(),
+            missing_ports: result.missing_ports.into_iter().map(port).collect(),
         };
-        println!("{}", serde_json::to_string(&diff).unwrap());
+        crate::json::write_line(&diff)?;
     } else {
-        let file_a_name = path_a
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| path_a.display().to_string());
-        let file_b_name = path_b
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| path_b.display().to_string());
-
+        let filename = |path: &Path| {
+            path.file_name()
+                .unwrap_or(path.as_os_str())
+                .to_string_lossy()
+                .into_owned()
+        };
+        let file_a_name = filename(path_a);
+        let file_b_name = filename(path_b);
         println!("Capture Comparison");
         println!("{}", "\u{2500}".repeat(38));
         println!(
             "  File A: {}  ({} packets, {} streams)",
-            file_a_name, result.a_packet_count, result.a_stream_count
+            terminal_text(&file_a_name),
+            result.a_packet_count,
+            result.a_stream_count
         );
         println!(
             "  File B: {}  ({} packets, {} streams)",
-            file_b_name, result.b_packet_count, result.b_stream_count
+            terminal_text(&file_b_name),
+            result.b_packet_count,
+            result.b_stream_count
         );
         println!();
 
@@ -110,54 +70,24 @@ pub fn run(
         println!("  Packet delta:   {:+}", packet_delta);
         println!("  Stream delta:   {:+}", stream_delta);
 
-        if !result.new_hosts.is_empty() {
-            println!();
-            println!("  New hosts in B (not in A):");
-            for (host, count) in &result.new_hosts {
-                println!("    {host:<16}{count} packets");
-            }
-        }
+        print_counts("New hosts in B (not in A)", &result.new_hosts);
+        print_counts("Missing hosts from A (not in B)", &result.missing_hosts);
+        print_counts("New protocols in B", &result.new_protocols);
+        print_counts("Missing protocols from A", &result.missing_protocols);
+        print_counts("New ports in B", &result.new_ports);
+        print_counts("Missing ports from A", &result.missing_ports);
+    }
+    Ok(())
+}
 
-        if !result.missing_hosts.is_empty() {
-            println!();
-            println!("  Missing hosts from A (not in B):");
-            for (host, count) in &result.missing_hosts {
-                println!("    {host:<16}{count} packets");
-            }
-        }
-
-        if !result.new_protocols.is_empty() {
-            println!();
-            println!("  New protocols in B:");
-            for (name, count) in &result.new_protocols {
-                println!("    {name:<16}{count} packets");
-            }
-        }
-
-        if !result.missing_protocols.is_empty() {
-            println!();
-            println!("  Missing protocols from A (not in B):");
-            for (name, count) in &result.missing_protocols {
-                println!("    {name:<16}{count} packets");
-            }
-        }
-
-        if !result.new_ports.is_empty() {
-            println!();
-            println!("  New ports in B:");
-            for (port, count) in &result.new_ports {
-                println!("    {port:<16}{count} packets");
-            }
-        }
-
-        if !result.missing_ports.is_empty() {
-            println!();
-            println!("  Missing ports from A (not in B):");
-            for (port, count) in &result.missing_ports {
-                println!("    {port:<16}{count} packets");
-            }
+fn print_counts(title: &str, entries: &[(impl std::fmt::Display, usize)]) {
+    if !entries.is_empty() {
+        println!("\n  {title}:");
+        for (item, count) in entries {
+            println!(
+                "    {:<16}{count} packets",
+                terminal_text(&item.to_string())
+            );
         }
     }
-
-    Ok(())
 }

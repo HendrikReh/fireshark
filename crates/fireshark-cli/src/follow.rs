@@ -1,5 +1,6 @@
 //! Follow a single stream by ID, showing its header and all matching packets.
 
+use crate::color::terminal_text;
 use std::path::Path;
 
 use fireshark_backend::reassembly::{Direction, FollowMode};
@@ -7,26 +8,16 @@ use fireshark_core::TrackingPipeline;
 use fireshark_dissectors::decode_packet;
 use fireshark_file::CaptureReader;
 
-use crate::color;
-
 pub fn run(path: &Path, stream_id: u32) -> Result<(), Box<dyn std::error::Error>> {
     let reader = CaptureReader::open(path)?;
     let mut pipeline = TrackingPipeline::new(reader, decode_packet);
 
-    // Collect all decoded frames, skipping errors with a warning.
+    // Retain only the summaries needed after the stream header is known.
     let mut frames = Vec::new();
-    let mut packet_index: usize = 0;
-    for result in pipeline.by_ref() {
-        packet_index += 1;
-        match result {
-            Ok(decoded) => {
-                if decoded.stream_id() == Some(stream_id) {
-                    frames.push((packet_index, decoded));
-                }
-            }
-            Err(e) => {
-                eprintln!("warning: packet {packet_index}: {e}");
-            }
+    for entry in crate::decoded_frames(&mut pipeline) {
+        let (index, decoded) = entry?;
+        if decoded.stream_id() == Some(stream_id) {
+            frames.push((index, decoded.summary()));
         }
     }
 
@@ -48,13 +39,11 @@ pub fn run(path: &Path, stream_id: u32) -> Result<(), Box<dyn std::error::Error>
     // Print stream header.
     let key = &meta.key;
     println!(
-        "Stream {}: {} {}:{} \u{2194} {}:{}",
+        "Stream {}: {} {} \u{2194} {}",
         stream_id,
         key.protocol_name(),
-        key.addr_lo,
-        key.port_lo,
-        key.addr_hi,
-        key.port_hi,
+        std::net::SocketAddr::new(key.addr_lo, key.port_lo),
+        std::net::SocketAddr::new(key.addr_hi, key.port_hi),
     );
 
     let duration = match (meta.first_seen, meta.last_seen) {
@@ -72,17 +61,8 @@ pub fn run(path: &Path, stream_id: u32) -> Result<(), Box<dyn std::error::Error>
     println!("{}", "\u{2500}".repeat(38));
 
     // Print packets belonging to this stream.
-    for (index, decoded) in &frames {
-        let summary = decoded.summary();
-        let line = crate::summary::format_line(
-            *index,
-            summary.timestamp,
-            &summary.protocol,
-            &summary.source,
-            &summary.destination,
-            summary.length,
-        );
-        println!("{}", color::colorize(&summary.protocol, &line));
+    for (index, summary) in frames {
+        crate::summary::print_summary(index, &summary, Some(stream_id), false)?;
     }
 
     Ok(())
@@ -101,57 +81,43 @@ pub fn run_reassembly(
     let (tshark_path, _version) =
         fireshark_tshark::discover().map_err(|e| format!("tshark required for reassembly: {e}"))?;
 
-    if payload {
-        let stream_payload = fireshark_tshark::follow::follow_stream(
-            &tshark_path,
-            path,
-            stream_id,
-            FollowMode::Tcp,
-        )?;
-
+    for (enabled, mode, label) in [
+        (payload, FollowMode::Tcp, "payload"),
+        (http, FollowMode::Http, "HTTP"),
+    ] {
+        if !enabled {
+            continue;
+        }
+        let stream =
+            fireshark_tshark::follow::follow_stream(&tshark_path, path, stream_id, mode.clone())?;
         println!(
             "Stream {}: {} <-> {}",
-            stream_payload.stream_id, stream_payload.client, stream_payload.server
+            stream.stream_id,
+            terminal_text(&stream.client),
+            terminal_text(&stream.server)
         );
         println!("{}", "\u{2500}".repeat(38));
-
-        if stream_payload.segments.is_empty() {
-            println!("(no payload data)");
+        if stream.segments.is_empty() {
+            println!("(no {label} data)");
         }
-        for segment in &stream_payload.segments {
-            let dir_label = match segment.direction {
+        for segment in &stream.segments {
+            let arrow = match segment.direction {
                 Direction::ClientToServer => ">>>",
                 Direction::ServerToClient => "<<<",
             };
-            println!("{dir_label} {} bytes", segment.data.len());
-            print_hex_dump(&segment.data);
-        }
-    }
-
-    if http {
-        let stream_payload = fireshark_tshark::follow::follow_stream(
-            &tshark_path,
-            path,
-            stream_id,
-            FollowMode::Http,
-        )?;
-
-        println!(
-            "Stream {}: {} <-> {}",
-            stream_payload.stream_id, stream_payload.client, stream_payload.server
-        );
-        println!("{}", "\u{2500}".repeat(38));
-
-        if stream_payload.segments.is_empty() {
-            println!("(no HTTP data)");
-        }
-        for segment in &stream_payload.segments {
-            let dir_label = match segment.direction {
-                Direction::ClientToServer => ">>>",
-                Direction::ServerToClient => "<<<",
-            };
-            let text = String::from_utf8_lossy(&segment.data);
-            print!("{dir_label} {text}");
+            match mode {
+                FollowMode::Tcp => {
+                    println!("{arrow} {} bytes", segment.data.len());
+                    print_hex_dump(&segment.data);
+                }
+                FollowMode::Http => {
+                    let text = String::from_utf8_lossy(&segment.data);
+                    println!(
+                        "{arrow} {}",
+                        terminal_text(text.strip_suffix('\n').unwrap_or(&text))
+                    );
+                }
+            }
         }
     }
 
@@ -161,7 +127,10 @@ pub fn run_reassembly(
 /// Print a hex dump of the given bytes, 16 bytes per line.
 fn print_hex_dump(data: &[u8]) {
     for (offset, chunk) in data.chunks(16).enumerate() {
-        let hex: Vec<String> = chunk.iter().map(|b| format!("{b:02x}")).collect();
+        let hex: Vec<_> = chunk
+            .iter()
+            .map(|&b| crate::hexdump::HEX_TABLE[b as usize])
+            .collect();
         let ascii: String = chunk
             .iter()
             .map(|&b| {

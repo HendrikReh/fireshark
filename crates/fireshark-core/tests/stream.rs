@@ -129,9 +129,10 @@ fn stream_metadata_tracks_timestamps() {
     let d3 = decoded_from_bytes_ts(&tcp_bytes, ts3);
 
     let mut tracker = StreamTracker::new();
+    tracker.assign(&d3);
     tracker.assign(&d1);
     tracker.assign(&d2);
-    tracker.assign(&d3);
+    tracker.assign(&decoded_from_bytes(&tcp_bytes));
 
     let meta = tracker.get(0).unwrap();
     assert_eq!(meta.first_seen, Some(ts1));

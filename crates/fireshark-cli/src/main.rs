@@ -8,7 +8,6 @@ mod hexdump;
 mod issues;
 mod json;
 mod render;
-mod search;
 mod stats;
 mod summary;
 
@@ -40,7 +39,7 @@ enum Command {
         filter: Option<String>,
         /// Analysis backend: native (default) or tshark
         #[arg(long = "backend", default_value = "native")]
-        backend: String,
+        backend: BackendKind,
         /// Output as JSONL (one JSON object per line)
         #[arg(long = "json")]
         json: bool,
@@ -53,7 +52,7 @@ enum Command {
         packet: usize,
         /// Analysis backend: native (default) or tshark
         #[arg(long = "backend", default_value = "native")]
-        backend: String,
+        backend: BackendKind,
     },
     /// Show capture statistics: packet count, streams, protocol distribution, top endpoints
     Stats {
@@ -61,7 +60,7 @@ enum Command {
         path: PathBuf,
         /// Analysis backend: native (default) or tshark
         #[arg(long = "backend", default_value = "native")]
-        backend: String,
+        backend: BackendKind,
         /// Output as JSONL (one JSON object per line)
         #[arg(long = "json")]
         json: bool,
@@ -72,7 +71,7 @@ enum Command {
         path: PathBuf,
         /// Analysis backend: native (default) or tshark
         #[arg(long = "backend", default_value = "native")]
-        backend: String,
+        backend: BackendKind,
         /// Output as JSONL (one JSON object per line)
         #[arg(long = "json")]
         json: bool,
@@ -83,7 +82,7 @@ enum Command {
         path: PathBuf,
         /// Analysis backend: native (default) or tshark
         #[arg(long = "backend", default_value = "native")]
-        backend: String,
+        backend: BackendKind,
         /// Maximum number of packets to analyze (default: 100000)
         #[arg(long = "max-packets", default_value = "100000")]
         max_packets: usize,
@@ -102,7 +101,7 @@ enum Command {
         stream: u32,
         /// Analysis backend: native (default) or tshark
         #[arg(long = "backend")]
-        backend: Option<String>,
+        backend: Option<BackendKind>,
         /// Show reassembled payload (requires tshark backend)
         #[arg(long = "payload")]
         payload: bool,
@@ -137,7 +136,7 @@ enum Command {
         filter: Option<String>,
         /// Analysis backend: native (default) or tshark
         #[arg(long = "backend", default_value = "native")]
-        backend: String,
+        backend: BackendKind,
         /// Output as JSONL (one JSON object per line)
         #[arg(long = "json")]
         json: bool,
@@ -158,24 +157,35 @@ enum Command {
         path_b: PathBuf,
         /// Analysis backend: native (default) or tshark
         #[arg(long = "backend", default_value = "native")]
-        backend: String,
+        backend: BackendKind,
         /// Output as JSON
         #[arg(long = "json")]
         json: bool,
     },
 }
 
-/// Parse a backend string into a [`BackendKind`], rejecting unknown values.
-fn parse_backend(backend: &str) -> Result<BackendKind, Box<dyn std::error::Error>> {
-    backend
-        .parse::<BackendKind>()
-        .map_err(|e| -> Box<dyn std::error::Error> { e.into() })
+type DecodeResult = Result<
+    fireshark_core::DecodedFrame,
+    fireshark_core::PipelineError<fireshark_file::CaptureError, fireshark_dissectors::DecodeError>,
+>;
+
+/// An invalid frame source is fatal. A packet that failed to decode can be skipped.
+fn decoded_frames(
+    frames: impl Iterator<Item = DecodeResult>,
+) -> impl Iterator<Item = Result<(usize, fireshark_core::DecodedFrame), fireshark_file::CaptureError>>
+{
+    use fireshark_core::PipelineError;
+    frames.enumerate().filter_map(|(i, result)| match result {
+        Ok(frame) => Some(Ok((i + 1, frame))),
+        Err(PipelineError::Frame(error)) => Some(Err(error)),
+        Err(error @ PipelineError::Decode(_)) => {
+            eprintln!("warning: packet {}: {error}", i + 1);
+            None
+        }
+    })
 }
 
-/// Parse and validate that the backend is native, rejecting both unknown
-/// values and the tshark backend for native-only commands.
-fn require_native(backend: &str, command_name: &str) -> Result<(), Box<dyn std::error::Error>> {
-    let kind = parse_backend(backend)?;
+fn require_native(kind: BackendKind, command_name: &str) -> Result<(), Box<dyn std::error::Error>> {
     if kind != BackendKind::Native {
         return Err(format!("the '{command_name}' command requires the native backend").into());
     }
@@ -191,26 +201,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             filter,
             backend,
             json,
-        } => summary::run(&path, filter.as_deref(), &backend, json)?,
+        } => summary::run(&path, filter.as_deref(), backend, json)?,
         Command::Detail {
             path,
             packet,
             backend,
         } => {
-            require_native(&backend, "detail")?;
+            require_native(backend, "detail")?;
             detail::run(&path, packet)?;
         }
         Command::Stats {
             path,
             backend,
             json,
-        } => stats::run(&path, &backend, json)?,
+        } => stats::run(&path, backend, json)?,
         Command::Issues {
             path,
             backend,
             json,
         } => {
-            require_native(&backend, "issues")?;
+            require_native(backend, "issues")?;
             issues::run(&path, json)?;
         }
         Command::Audit {
@@ -220,7 +230,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             json,
             profile,
         } => {
-            require_native(&backend, "audit")?;
+            require_native(backend, "audit")?;
             audit::run(&path, max_packets, json, profile.as_deref())?;
         }
         Command::Follow {
@@ -230,16 +240,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             payload,
             http,
         } => {
-            // Validate the backend string up front (reject unknown values).
-            let kind = match backend.as_deref() {
-                Some(b) => Some(parse_backend(b)?),
-                None => None,
-            };
-
             if payload || http {
                 // --payload and --http imply tshark. Error only if user
                 // explicitly chose native.
-                if kind == Some(BackendKind::Native) {
+                if backend == Some(BackendKind::Native) {
                     let flag = if payload { "--payload" } else { "--http" };
                     return Err(format!(
                         "{flag} requires the tshark backend; use --backend tshark or omit --backend"
@@ -248,7 +252,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 follow::run_reassembly(&path, stream, payload, http)?;
             } else {
-                if kind.is_some() && kind != Some(BackendKind::Native) {
+                if backend == Some(BackendKind::Tshark) {
                     return Err("the 'follow' command requires the native backend".into());
                 }
                 follow::run(&path, stream)?;
@@ -266,17 +270,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             backend,
             json,
         } => {
-            require_native(&backend, "search")?;
-            let criteria = search::SearchCriteria {
+            require_native(backend, "search")?;
+            let criteria = fireshark_filter::PacketSearch {
                 protocol: protocol.as_deref(),
                 source: source.as_deref(),
                 destination: destination.as_deref(),
                 port,
                 text: text.as_deref(),
-                has_issues,
-                filter: filter.as_deref(),
+                has_issues: has_issues.then_some(true),
             };
-            search::run(&path, &criteria, json)?;
+            summary::run_native(&path, filter.as_deref(), &criteria, json)?;
         }
         Command::Certificates { path, json } => {
             certificates::run(&path, json)?;
@@ -286,7 +289,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             path_b,
             backend,
             json,
-        } => diff::run(&path_a, &path_b, &backend, json)?,
+        } => diff::run(&path_a, &path_b, backend, json)?,
     }
 
     Ok(())

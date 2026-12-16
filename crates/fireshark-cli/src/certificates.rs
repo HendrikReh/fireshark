@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use crate::color::terminal_text;
 use serde::Serialize;
 
 pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn std::error::Error>> {
@@ -25,7 +26,7 @@ pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn std::error::Error>> {
                 san_dns_names: &cert.san_dns_names,
                 organization: cert.organization.as_deref(),
             };
-            println!("{}", serde_json::to_string(&c).unwrap());
+            crate::json::write_line(&c)?;
         }
     } else {
         println!("TLS Certificates");
@@ -38,13 +39,13 @@ pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn std::error::Error>> {
                 cert.packet_index + 1 // display as 1-indexed
             );
             if let Some(cn) = &cert.common_name {
-                println!("    CN:  {cn}");
+                println!("    CN:  {}", terminal_text(cn));
             }
             if !cert.san_dns_names.is_empty() {
-                println!("    SAN: {}", cert.san_dns_names.join(", "));
+                println!("    SAN: {}", terminal_text(&cert.san_dns_names.join(", ")));
             }
             if let Some(org) = &cert.organization {
-                println!("    Org: {org}");
+                println!("    Org: {}", terminal_text(org));
             }
         }
 

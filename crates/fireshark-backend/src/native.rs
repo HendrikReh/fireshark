@@ -1,13 +1,11 @@
 use std::path::Path;
 
-use fireshark_core::{PacketSummary, PipelineError, TrackingPipeline};
+use fireshark_core::{PipelineError, TrackingPipeline};
 use fireshark_dissectors::decode_packet;
 use fireshark_file::CaptureReader;
 
 use crate::backend::{BackendCapabilities, BackendKind};
-use crate::capture::{
-    BackendCapture, BackendError, BackendIssue, BackendLayer, BackendPacket, BackendSummary,
-};
+use crate::capture::{BackendCapture, BackendError, BackendIssue, BackendLayer, BackendPacket};
 
 pub fn open(path: impl AsRef<Path>) -> Result<BackendCapture, BackendError> {
     let reader = CaptureReader::open(path).map_err(|e| BackendError::Open(e.to_string()))?;
@@ -29,14 +27,7 @@ pub fn open(path: impl AsRef<Path>) -> Result<BackendCapture, BackendError> {
             Err(PipelineError::Decode(_)) => continue,
         };
 
-        let summary_data: PacketSummary = decoded.summary();
-        let summary = BackendSummary {
-            protocol: summary_data.protocol,
-            source: summary_data.source,
-            destination: summary_data.destination,
-            length: summary_data.length,
-            timestamp: summary_data.timestamp,
-        };
+        let summary = decoded.summary();
 
         let layers = decoded
             .packet()

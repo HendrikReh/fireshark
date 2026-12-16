@@ -190,7 +190,7 @@ const MAX_POINTER_HOPS: usize = 16;
 /// (not the target — RFC 1035 says the pointer terminates the name in the
 /// original stream).
 fn parse_name(bytes: &[u8], start: usize) -> Option<(String, usize)> {
-    let mut labels: Vec<String> = Vec::new();
+    let mut name = String::new();
     let mut pos = start;
     let mut total_len: usize = 0;
     // Track bytes consumed in the original stream (before any pointer jump).
@@ -208,7 +208,6 @@ fn parse_name(bytes: &[u8], start: usize) -> Option<(String, usize)> {
             // End of name. Use pre-recorded consumed bytes if we followed a
             // pointer (pos may be in a different part of the buffer).
             let c = consumed.unwrap_or_else(|| pos - start + 1);
-            let name = labels.join(".");
             return Some((name, c));
         }
 
@@ -250,8 +249,10 @@ fn parse_name(bytes: &[u8], start: usize) -> Option<(String, usize)> {
             return None;
         }
 
-        let label = String::from_utf8_lossy(&bytes[label_start..label_end]).into_owned();
-        labels.push(label);
+        if !name.is_empty() {
+            name.push('.');
+        }
+        name.push_str(&String::from_utf8_lossy(&bytes[label_start..label_end]));
         pos = label_end;
     }
 

@@ -58,6 +58,18 @@ impl Packet {
         &self.spans
     }
 
+    /// Innermost decoded protocol above Ethernet, as displayed in packet summaries.
+    pub fn protocol(&self) -> &'static str {
+        self.layers
+            .iter()
+            .rev()
+            .find_map(|layer| match layer {
+                Layer::Unknown | Layer::Ethernet(_) => None,
+                other => Some(other.name()),
+            })
+            .unwrap_or("Unknown")
+    }
+
     /// Shorthand: names of all layers in order.
     pub fn layer_names(&self) -> Vec<&'static str> {
         self.layers.iter().map(Layer::name).collect()

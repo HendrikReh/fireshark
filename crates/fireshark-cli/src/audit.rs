@@ -1,4 +1,4 @@
-//! Security audit output using the MCP audit engine.
+//! Security audit output using the shared backend audit engine.
 
 use std::path::Path;
 
@@ -27,22 +27,22 @@ pub fn run(
     let findings = AuditEngine::audit_with_profile(&capture, profile);
 
     if json {
-        for finding in &findings {
+        for finding in findings {
             let evidence_count: usize = finding
                 .evidence
                 .iter()
                 .map(|e| e.packet_indexes.len())
                 .sum();
             let f = FindingJson {
-                id: finding.id.clone(),
-                severity: finding.severity.clone(),
-                category: finding.category.clone(),
-                title: finding.title.clone(),
+                id: finding.id,
+                severity: finding.severity,
+                category: finding.category,
+                title: finding.title,
                 evidence_count,
                 escalated: finding.escalated,
-                notes: finding.notes.clone(),
+                notes: finding.notes,
             };
-            println!("{}", serde_json::to_string(&f).unwrap());
+            crate::json::write_line(&f)?;
         }
         return Ok(());
     }

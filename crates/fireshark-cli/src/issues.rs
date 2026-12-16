@@ -12,52 +12,37 @@ use crate::json::IssueJson;
 pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn std::error::Error>> {
     let reader = CaptureReader::open(path)?;
 
-    let mut frame_index: usize = 0;
-    let mut decoded_packet_count: usize = 0;
-    let mut issues: Vec<(usize, String, usize)> = Vec::new();
-
-    for result in Pipeline::new(reader, decode_packet) {
-        frame_index += 1;
-        let decoded = match result {
-            Ok(d) => d,
-            Err(e) => {
-                eprintln!("warning: packet {frame_index}: {e}");
-                continue;
-            }
-        };
-
-        decoded_packet_count += 1;
-
-        for issue in decoded.packet().issues() {
-            let kind = issue.kind().to_string();
-            issues.push((frame_index, kind, issue.offset()));
-        }
-    }
-
-    if json {
-        for (packet_num, kind, offset) in &issues {
-            let issue = IssueJson {
-                packet_index: *packet_num,
-                kind: kind.clone(),
-                offset: *offset,
-            };
-            println!("{}", serde_json::to_string(&issue).unwrap());
-        }
-    } else {
+    let mut decoded_packet_count = 0usize;
+    let mut count = 0usize;
+    if !json {
         println!("Decode Issues");
         println!("{}", "\u{2500}".repeat(38));
-
-        for (packet_num, kind, offset) in &issues {
-            let kind_colored = match kind.as_str() {
-                "Malformed" => kind.red().to_string(),
-                _ => kind.yellow().to_string(),
-            };
-            println!("  Packet {packet_num:<5} {kind_colored:<10} at offset {offset}");
+    }
+    for result in crate::decoded_frames(Pipeline::new(reader, decode_packet)) {
+        let (packet_index, decoded) = result?;
+        decoded_packet_count += 1;
+        for issue in decoded.packet().issues() {
+            count += 1;
+            let kind = issue.kind().to_string();
+            let offset = issue.offset();
+            if json {
+                crate::json::write_line(&IssueJson {
+                    packet_index,
+                    kind,
+                    offset,
+                })?;
+            } else {
+                let colored = match issue.kind() {
+                    fireshark_core::DecodeIssueKind::Malformed => kind.red(),
+                    _ => kind.yellow(),
+                };
+                println!("  Packet {packet_index:<5} {colored:<10} at offset {offset}");
+            }
         }
-
-        println!();
-        println!("{} issues in {decoded_packet_count} packets", issues.len());
     }
 
+    if !json {
+        println!("\n{count} issues in {decoded_packet_count} packets");
+    }
     Ok(())
 }

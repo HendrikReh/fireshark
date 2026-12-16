@@ -4,6 +4,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use fireshark_core::{DecodedFrame, Layer};
 
 use crate::ast::{AddrValue, CmpOp, Expr, Protocol, ShorthandKind, Value};
+use crate::contains_ignore_ascii_case;
 use crate::fields::{FieldValue, resolve_field};
 
 /// Evaluate a display filter expression against a decoded frame.
@@ -48,67 +49,20 @@ fn compare_field(field: &str, op: &CmpOp, value: &Value, decoded: &DecodedFrame)
 }
 
 fn evaluate_shorthand(kind: &ShorthandKind, decoded: &DecodedFrame) -> bool {
+    let matches = |field, addr| {
+        matches!(resolve_field(field, decoded),
+        Some(FieldValue::Address(ip)) if addr_matches(&ip, addr))
+    };
     match kind {
-        ShorthandKind::Port(n) => shorthand_port(*n, decoded),
-        ShorthandKind::Src(addr) => shorthand_src(addr, decoded),
-        ShorthandKind::Dst(addr) => shorthand_dst(addr, decoded),
-        ShorthandKind::Host(addr) => shorthand_src(addr, decoded) || shorthand_dst(addr, decoded),
+        ShorthandKind::Src(addr) => matches("ip.src", addr),
+        ShorthandKind::Dst(addr) => matches("ip.dst", addr),
+        ShorthandKind::Host(addr) => matches("ip.src", addr) || matches("ip.dst", addr),
+        ShorthandKind::Port(port) => decoded.packet().layers().iter().any(|layer| match layer {
+            Layer::Tcp(tcp) => tcp.source_port == *port || tcp.destination_port == *port,
+            Layer::Udp(udp) => udp.source_port == *port || udp.destination_port == *port,
+            _ => false,
+        }),
     }
-}
-
-fn shorthand_port(port: u16, decoded: &DecodedFrame) -> bool {
-    for layer in decoded.packet().layers() {
-        match layer {
-            Layer::Tcp(l) => {
-                if l.source_port == port || l.destination_port == port {
-                    return true;
-                }
-            }
-            Layer::Udp(l) => {
-                if l.source_port == port || l.destination_port == port {
-                    return true;
-                }
-            }
-            _ => {}
-        }
-    }
-    false
-}
-
-fn shorthand_src(addr: &AddrValue, decoded: &DecodedFrame) -> bool {
-    match resolve_ip_src(decoded) {
-        Some(resolved) => addr_matches(&resolved, addr),
-        None => false,
-    }
-}
-
-fn shorthand_dst(addr: &AddrValue, decoded: &DecodedFrame) -> bool {
-    match resolve_ip_dst(decoded) {
-        Some(resolved) => addr_matches(&resolved, addr),
-        None => false,
-    }
-}
-
-fn resolve_ip_src(decoded: &DecodedFrame) -> Option<IpAddr> {
-    for layer in decoded.packet().layers() {
-        match layer {
-            Layer::Ipv4(l) => return Some(IpAddr::V4(l.source)),
-            Layer::Ipv6(l) => return Some(IpAddr::V6(l.source)),
-            _ => {}
-        }
-    }
-    None
-}
-
-fn resolve_ip_dst(decoded: &DecodedFrame) -> Option<IpAddr> {
-    for layer in decoded.packet().layers() {
-        match layer {
-            Layer::Ipv4(l) => return Some(IpAddr::V4(l.destination)),
-            Layer::Ipv6(l) => return Some(IpAddr::V6(l.destination)),
-            _ => {}
-        }
-    }
-    None
 }
 
 fn addr_matches(ip: &IpAddr, addr: &AddrValue) -> bool {
@@ -163,35 +117,24 @@ fn compare_values(left: &FieldValue<'_>, op: &CmpOp, right: &Value) -> bool {
             _ => false,
         },
         (FieldValue::PortPair(src, dst), Value::Integer(n)) => {
-            let s = u64::from(*src);
-            let d = u64::from(*dst);
-            match op {
-                CmpOp::Eq => s == *n || d == *n,
-                CmpOp::Neq => s != *n && d != *n,
-                CmpOp::Gt => s > *n || d > *n,
-                CmpOp::Lt => s < *n || d < *n,
-                CmpOp::Gte => s >= *n || d >= *n,
-                CmpOp::Lte => s <= *n || d <= *n,
-                _ => false,
+            let matches = |port| compare_integers(u64::from(port), op, *n);
+            if *op == CmpOp::Neq {
+                matches(*src) && matches(*dst)
+            } else {
+                matches(*src) || matches(*dst)
             }
         }
         // String exact equality/inequality
         (FieldValue::Str(s), Value::Str(v)) => match op {
             CmpOp::Eq => s == v,
             CmpOp::Neq => s != v,
-            CmpOp::Contains => s.to_ascii_lowercase().contains(&v.to_ascii_lowercase()),
-            _ => false,
-        },
-        // String contains (case-insensitive) on Str field
-        (FieldValue::Str(s), Value::Regex(re)) => match op {
-            CmpOp::Matches => re.compiled.is_match(s),
+            CmpOp::Contains => contains_ignore_ascii_case(s, v),
             _ => false,
         },
         // Fallback: convert any field value to string for contains/matches
         (field_val, Value::Str(needle)) if *op == CmpOp::Contains => {
             let s = field_value_to_string(field_val);
-            s.to_ascii_lowercase()
-                .contains(&needle.to_ascii_lowercase())
+            contains_ignore_ascii_case(&s, needle)
         }
         (field_val, Value::Regex(re)) if *op == CmpOp::Matches => {
             let s = field_value_to_string(field_val);
@@ -625,8 +568,10 @@ mod tests {
             "../../../fixtures/bytes/ethernet_ipv6_icmp.bin"
         ));
         // ip.src should resolve for IPv6 packets too
-        let src = resolve_ip_src(&decoded);
-        assert!(src.is_some());
+        assert!(matches!(
+            resolve_field("ip.src", &decoded),
+            Some(FieldValue::Address(IpAddr::V6(_)))
+        ));
     }
 
     #[test]

@@ -3,8 +3,7 @@
 ![A great white shark leaping through waves and flames beside the Fireshark wordmark](docs/assets/fireshark-banner.png)
 
 [![Version](https://img.shields.io/badge/version-0.10.0-blue)]()
-[![Rust](https://img.shields.io/badge/rust-1.85%2B-orange?logo=rust)](https://www.rust-lang.org/)
-[![Tests](https://img.shields.io/badge/tests-508%20passing-brightgreen)]()
+[![Rust](https://img.shields.io/badge/rust-1.89%2B-orange?logo=rust)](https://www.rust-lang.org/)
 [![Status](https://img.shields.io/badge/phase-walk-blue)]()
 
 Packet analyzer built for LLMs and humans. Rust-native protocol dissection with an MCP server for AI-driven security audits and a color-coded CLI for direct analysis.
@@ -26,7 +25,7 @@ Packet analyzer built for LLMs and humans. Rust-native protocol dissection with 
 
 ## Elevator Pitch
 
-Fireshark gives an LLM the same analytical toolkit a human analyst gets from Wireshark — packet queries, protocol decoding, display filters, stream tracking, stream reassembly, certificate extraction, finding escalation, and security audit heuristics — through structured MCP tool calls. For humans, it's a fast, color-coded CLI with 9 commands that decodes 11 protocols, follows TCP/UDP conversations with payload reassembly, runs 8 automated security checks, validates checksums (IPv4 and IPv6), and exports results as JSON. Everything is library-first: one Rust workspace, 8 crates, 508 tests, zero unsafe code.
+Fireshark gives an LLM the same analytical toolkit a human analyst gets from Wireshark — packet queries, protocol decoding, display filters, stream tracking, stream reassembly, certificate extraction, finding escalation, and security audit heuristics — through structured MCP tool calls. For humans, it's a fast, color-coded CLI with 9 commands that decodes 11 protocols, follows TCP/UDP conversations with payload reassembly, runs 8 automated security checks, validates checksums (IPv4 and IPv6), and exports results as JSON. The eight crates share one Rust workspace and use no unsafe code.
 
 ## Why native dissectors when tshark exists?
 
@@ -107,7 +106,7 @@ tshark --version   # must be >= 3.0.0
 
 | Dependency | Version | Required | Purpose |
 |-----------|---------|----------|---------|
-| [Rust](https://www.rust-lang.org/) | 1.85+ (edition 2024) | Yes | Compiler toolchain |
+| [Rust](https://www.rust-lang.org/) | 1.89+ (edition 2024) | Yes | Compiler toolchain |
 | [cargo](https://doc.rust-lang.org/cargo/) | (bundled with Rust) | Yes | Build system and package manager |
 | [just](https://github.com/casey/just) | any | Yes | Task runner (`just check`, `just test`, etc.) |
 | [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) | any | Only for fuzzing | Fuzz testing targets |
@@ -396,12 +395,15 @@ A typical analysis session through MCP:
 
 | Surface | Packet limit | Behavior |
 |---------|-------------|----------|
-| `summary`, `detail`, `stats`, `issues`, `follow`, `search` | None -- streaming | Processes any capture size |
-| `audit` | 100,000 (configurable via `--max-packets`) | Rejects capture if exceeded |
-| MCP tools | 100,000 (configurable via `max_packets` parameter in `open_capture`) | Rejects capture if exceeded |
-| tshark backend | None | Loads whatever tshark outputs |
+| `summary`, `detail`, `stats`, `issues`, `follow`, `search`, `diff` | No fixed packet count | Native processing reads frames incrementally. Memory grows with the streams, endpoints or matching summaries a command retains. |
+| `audit` | 100,000 by default | Set `--max-packets` to change the limit. |
+| MCP sessions | 100,000 by default, up to 1,000,000 | Set `max_packets` in `open_capture`. |
 
-The streaming CLI commands (`summary`, `detail`, `stats`, `issues`, `follow`) iterate packets one at a time and have no memory limit. The `audit` command and MCP tools load all packets into memory for indexing and cross-referencing, so they enforce a configurable packet limit (default 100,000).
+Audits and MCP sessions keep decoded packets in memory and reject captures over their packet limit. Packet size also affects memory use. Each pcapng section can declare up to 65,535 interfaces.
+
+Display filters allow up to 64 KiB of input, 128 `and` or `or` operators in total and 128 levels of nesting. Each compiled regular expression has a 1 MiB size limit.
+
+Fireshark buffers tshark output. Each invocation has a 256 MiB limit on standard output and a 1 MiB limit on standard error. Capture processing times out after 300 seconds and version checks after 5 seconds.
 
 To analyze larger captures:
 

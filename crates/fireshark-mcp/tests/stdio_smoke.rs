@@ -11,10 +11,8 @@ async fn stdio_server_handles_open_capture_tool() {
     let client = ().serve(transport).await.unwrap();
 
     let result = client
-        .call_tool(CallToolRequestParams {
-            meta: None,
-            name: "open_capture".into(),
-            arguments: Some(
+        .call_tool(
+            CallToolRequestParams::new("open_capture").with_arguments(
                 serde_json::json!({
                     "path": fixture.to_string_lossy(),
                 })
@@ -22,8 +20,7 @@ async fn stdio_server_handles_open_capture_tool() {
                 .unwrap()
                 .clone(),
             ),
-            task: None,
-        })
+        )
         .await
         .unwrap();
 
@@ -34,10 +31,8 @@ async fn stdio_server_handles_open_capture_tool() {
         .unwrap();
 
     let packets = client
-        .call_tool(CallToolRequestParams {
-            meta: None,
-            name: "list_packets".into(),
-            arguments: Some(
+        .call_tool(
+            CallToolRequestParams::new("list_packets").with_arguments(
                 serde_json::json!({
                     "session_id": session_id,
                     "offset": 0,
@@ -47,8 +42,7 @@ async fn stdio_server_handles_open_capture_tool() {
                 .unwrap()
                 .clone(),
             ),
-            task: None,
-        })
+        )
         .await
         .unwrap();
 
@@ -63,10 +57,8 @@ async fn stdio_server_handles_open_capture_tool() {
     );
 
     let findings = client
-        .call_tool(CallToolRequestParams {
-            meta: None,
-            name: "audit_capture".into(),
-            arguments: Some(
+        .call_tool(
+            CallToolRequestParams::new("audit_capture").with_arguments(
                 serde_json::json!({
                     "session_id": session_id,
                 })
@@ -74,8 +66,7 @@ async fn stdio_server_handles_open_capture_tool() {
                 .unwrap()
                 .clone(),
             ),
-            task: None,
-        })
+        )
         .await
         .unwrap();
 

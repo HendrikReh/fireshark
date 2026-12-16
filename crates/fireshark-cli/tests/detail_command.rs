@@ -157,3 +157,24 @@ fn detail_command_rejects_tshark_backend() {
         .failure()
         .stderr(contains("requires the native backend"));
 }
+
+#[test]
+fn captured_control_bytes_are_visible_as_text() {
+    let mut bytes =
+        include_bytes!("../../../fixtures/bytes/ethernet_ipv4_tcp_tls_client_hello.bin").to_vec();
+    let start = bytes.windows(11).position(|s| s == b"example.com").unwrap();
+    bytes[start] = 0x1b;
+    let capture = support::write_single_packet_pcap(&bytes);
+    let output = Command::cargo_bin("fireshark")
+        .unwrap()
+        .arg("detail")
+        .arg(capture.path())
+        .arg("1")
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains(r"SNI: \u{1b}xample.com"));
+    assert!(!text.contains('\x1b'));
+}

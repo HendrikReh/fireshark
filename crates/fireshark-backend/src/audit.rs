@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use fireshark_core::Layer;
 
@@ -47,10 +47,8 @@ const NXDOMAIN_THRESHOLD: usize = 20;
 const RST_STORM_THRESHOLD: u16 = 3;
 const HALF_OPEN_PACKET_THRESHOLD: usize = 10;
 const SYN_FLAG: u8 = 0x02;
-const ACK_FLAG: u8 = 0x10;
 const FIN_FLAG: u8 = 0x01;
 const RST_FLAG: u8 = 0x04;
-const SYN_ACK_FLAGS: u8 = SYN_FLAG | ACK_FLAG;
 
 /// Valid profile names that can be passed to `audit_with_profile`.
 pub const VALID_PROFILES: &[&str] = &["security", "dns", "quality"];
@@ -81,8 +79,9 @@ impl AuditEngine {
         // Security profile: scan activity, suspicious ports, cleartext, connection anomalies
         if run_all || p == "security" {
             findings.extend(audit_scan_activity(capture));
-            findings.extend(audit_suspicious_ports(capture));
-            findings.extend(audit_cleartext_credentials(capture));
+            let ports = port_evidence(capture);
+            findings.extend(audit_suspicious_ports(&ports));
+            findings.extend(audit_cleartext_credentials(&ports));
             findings.extend(audit_connection_anomalies(capture));
         }
 
@@ -98,6 +97,19 @@ impl AuditEngine {
     }
 }
 
+/// Keep the total accurate even after the evidence sample is full.
+fn count_with_evidence(indexes: impl Iterator<Item = usize>) -> (usize, Vec<usize>) {
+    let mut sample = Vec::new();
+    let count = indexes
+        .inspect(|&i| {
+            if sample.len() < MAX_EVIDENCE_PACKETS {
+                sample.push(i);
+            }
+        })
+        .count();
+    (count, sample)
+}
+
 fn audit_decode_issues(capture: &AnalyzedCapture) -> Option<Finding> {
     let all_affected = capture
         .packets()
@@ -105,9 +117,7 @@ fn audit_decode_issues(capture: &AnalyzedCapture) -> Option<Finding> {
         .enumerate()
         .filter_map(|(index, packet)| (!packet.packet().issues().is_empty()).then_some(index));
 
-    let affected_count = all_affected.clone().count();
-
-    let packet_indexes = all_affected.take(MAX_EVIDENCE_PACKETS).collect::<Vec<_>>();
+    let (affected_count, packet_indexes) = count_with_evidence(all_affected);
 
     finding_for_ratio(
         RatioFindingSpec {
@@ -129,13 +139,9 @@ fn audit_unknown_traffic(capture: &AnalyzedCapture) -> Option<Finding> {
         .packets()
         .iter()
         .enumerate()
-        .filter_map(|(index, packet)| {
-            (packet.summary().protocol.eq_ignore_ascii_case("unknown")).then_some(index)
-        });
+        .filter_map(|(index, packet)| (packet.packet().protocol() == "Unknown").then_some(index));
 
-    let affected_count = all_affected.clone().count();
-
-    let packet_indexes = all_affected.take(MAX_EVIDENCE_PACKETS).collect::<Vec<_>>();
+    let (affected_count, packet_indexes) = count_with_evidence(all_affected);
 
     finding_for_ratio(
         RatioFindingSpec {
@@ -226,8 +232,7 @@ fn scan_activity_evidence(targets: &BTreeMap<String, Vec<usize>>) -> Vec<usize> 
     packet_indexes
 }
 
-fn audit_suspicious_ports(capture: &AnalyzedCapture) -> Vec<Finding> {
-    let suspicious_ports = BTreeSet::from(SUSPICIOUS_PORTS);
+fn port_evidence(capture: &AnalyzedCapture) -> BTreeMap<u16, Vec<usize>> {
     let mut ports = BTreeMap::<u16, Vec<usize>>::new();
 
     for (index, packet) in capture.packets().iter().enumerate() {
@@ -235,7 +240,9 @@ fn audit_suspicious_ports(capture: &AnalyzedCapture) -> Vec<Finding> {
             continue;
         };
 
-        if suspicious_ports.contains(&destination_port) {
+        if SUSPICIOUS_PORTS.contains(&destination_port)
+            || CLEARTEXT_PORTS.iter().any(|&(p, _)| p == destination_port)
+        {
             let indexes = ports.entry(destination_port).or_default();
             if indexes.len() < MAX_EVIDENCE_PACKETS {
                 indexes.push(index);
@@ -244,7 +251,11 @@ fn audit_suspicious_ports(capture: &AnalyzedCapture) -> Vec<Finding> {
     }
 
     ports
-        .into_iter()
+}
+
+fn audit_suspicious_ports(ports: &BTreeMap<u16, Vec<usize>>) -> Vec<Finding> {
+    ports.iter()
+        .filter(|(port, _)| SUSPICIOUS_PORTS.contains(port))
         .map(|(port, packet_indexes)| Finding {
             id: format!("suspicious-port-{port}"),
             severity: String::from("medium"),
@@ -254,7 +265,7 @@ fn audit_suspicious_ports(capture: &AnalyzedCapture) -> Vec<Finding> {
                 "The capture includes packets targeting destination port {port}, which commonly appears in audit findings."
             ),
             evidence: vec![FindingEvidence {
-                packet_indexes,
+                packet_indexes: packet_indexes.clone(),
                 description: format!("Packets targeted destination port {port}."),
             }],
             escalated: false,
@@ -263,27 +274,11 @@ fn audit_suspicious_ports(capture: &AnalyzedCapture) -> Vec<Finding> {
         .collect()
 }
 
-fn audit_cleartext_credentials(capture: &AnalyzedCapture) -> Vec<Finding> {
-    let cleartext_ports = BTreeMap::from(CLEARTEXT_PORTS);
-    let mut ports = BTreeMap::<u16, Vec<usize>>::new();
-
-    for (index, packet) in capture.packets().iter().enumerate() {
-        let Some((_, destination_port)) = packet.packet().transport_ports() else {
-            continue;
-        };
-
-        if cleartext_ports.contains_key(&destination_port) {
-            let indexes = ports.entry(destination_port).or_default();
-            if indexes.len() < MAX_EVIDENCE_PACKETS {
-                indexes.push(index);
-            }
-        }
-    }
-
-    ports
+fn audit_cleartext_credentials(ports: &BTreeMap<u16, Vec<usize>>) -> Vec<Finding> {
+    CLEARTEXT_PORTS
         .into_iter()
-        .map(|(port, packet_indexes)| {
-            let name = cleartext_ports[&port];
+        .filter_map(|(port, name)| ports.get(&port).map(|indexes| (port, name, indexes)))
+        .map(|(port, name, packet_indexes)| {
             let lower_name = name.to_lowercase();
             Finding {
                 id: format!("cleartext-{lower_name}"),
@@ -296,7 +291,7 @@ fn audit_cleartext_credentials(capture: &AnalyzedCapture) -> Vec<Finding> {
                      by anyone with network access."
                 ),
                 evidence: vec![FindingEvidence {
-                    packet_indexes,
+                    packet_indexes: packet_indexes.clone(),
                     description: format!("Packets targeted {name} destination port {port}."),
                 }],
                 escalated: false,
@@ -307,8 +302,9 @@ fn audit_cleartext_credentials(capture: &AnalyzedCapture) -> Vec<Finding> {
 }
 
 fn audit_dns_tunneling(capture: &AnalyzedCapture) -> Vec<Finding> {
-    struct SourceStats {
-        unique_names: HashSet<String>,
+    #[derive(Default)]
+    struct SourceStats<'a> {
+        unique_names: HashSet<&'a str>,
         long_label_count: usize,
         txt_query_count: usize,
         packet_indexes: Vec<usize>,
@@ -317,45 +313,35 @@ fn audit_dns_tunneling(capture: &AnalyzedCapture) -> Vec<Finding> {
     let mut sources: BTreeMap<String, SourceStats> = BTreeMap::new();
 
     for (index, packet) in capture.packets().iter().enumerate() {
-        let has_dns = packet
+        let Some(dns) = packet
             .packet()
             .layers()
             .iter()
-            .any(|l| matches!(l, Layer::Dns(_)));
-        if !has_dns {
+            .find_map(|layer| match layer {
+                Layer::Dns(dns) if !dns.is_response => Some(dns),
+                _ => None,
+            })
+        else {
             continue;
-        }
-
+        };
         let Some(source) = source_host(packet.packet().layers()) else {
             continue;
         };
-
-        let stats = sources.entry(source).or_insert_with(|| SourceStats {
-            unique_names: HashSet::new(),
-            long_label_count: 0,
-            txt_query_count: 0,
-            packet_indexes: Vec::new(),
-        });
-
+        let stats = sources.entry(source).or_default();
         if stats.packet_indexes.len() < MAX_EVIDENCE_PACKETS {
             stats.packet_indexes.push(index);
         }
-
-        for layer in packet.packet().layers() {
-            if let Layer::Dns(dns) = layer {
-                if let Some(ref name) = dns.query_name {
-                    stats.unique_names.insert(name.clone());
-                    if name
-                        .split('.')
-                        .any(|segment| segment.len() > DNS_TUNNEL_LONG_LABEL_LEN)
-                    {
-                        stats.long_label_count += 1;
-                    }
-                }
-                if dns.query_type == Some(16) {
-                    stats.txt_query_count += 1;
-                }
+        if let Some(name) = dns.query_name.as_deref() {
+            stats.unique_names.insert(name);
+            if name
+                .split('.')
+                .any(|segment| segment.len() > DNS_TUNNEL_LONG_LABEL_LEN)
+            {
+                stats.long_label_count += 1;
             }
+        }
+        if dns.query_type == Some(16) {
+            stats.txt_query_count += 1;
         }
     }
 
@@ -409,25 +395,16 @@ fn audit_dns_tunneling(capture: &AnalyzedCapture) -> Vec<Finding> {
 }
 
 fn audit_nxdomain_storm(capture: &AnalyzedCapture) -> Option<Finding> {
-    let mut nxdomain_count = 0usize;
-    let packet_indexes: Vec<usize> = capture
+    let responses = capture
         .packets()
         .iter()
         .enumerate()
         .filter_map(|(index, packet)| {
-            let dns = packet.packet().layers().iter().find_map(|l| match l {
-                Layer::Dns(d) => Some(d),
-                _ => None,
-            })?;
-            if dns.is_response && dns.rcode == NXDOMAIN_RCODE {
-                nxdomain_count += 1;
-                Some(index)
-            } else {
-                None
-            }
-        })
-        .take(MAX_EVIDENCE_PACKETS)
-        .collect();
+            packet.packet().layers().iter().any(|layer| {
+            matches!(layer, Layer::Dns(dns) if dns.is_response && dns.rcode == NXDOMAIN_RCODE)
+        }).then_some(index)
+        });
+    let (nxdomain_count, packet_indexes) = count_with_evidence(responses);
 
     if nxdomain_count < NXDOMAIN_THRESHOLD {
         return None;
@@ -459,6 +436,7 @@ fn audit_nxdomain_storm(capture: &AnalyzedCapture) -> Option<Finding> {
 fn audit_connection_anomalies(capture: &AnalyzedCapture) -> Vec<Finding> {
     let mut findings = Vec::new();
 
+    let mut ranges = HashMap::new();
     for meta in capture.streams() {
         // Only inspect TCP streams (protocol 6).
         if meta.key.protocol != 6 {
@@ -466,12 +444,12 @@ fn audit_connection_anomalies(capture: &AnalyzedCapture) -> Vec<Finding> {
         }
 
         let id = meta.id;
-        let endpoint_a = format!("{}:{}", meta.key.addr_lo, meta.key.port_lo);
-        let endpoint_b = format!("{}:{}", meta.key.addr_hi, meta.key.port_hi);
+        let start = findings.len();
 
         // Incomplete handshake: SYN seen but no SYN+ACK packet observed.
         if meta.tcp_flags_seen & SYN_FLAG != 0 && !meta.syn_ack_seen {
-            let packet_indexes = stream_evidence_indexes(capture, id);
+            let endpoint_a = std::net::SocketAddr::new(meta.key.addr_lo, meta.key.port_lo);
+            let endpoint_b = std::net::SocketAddr::new(meta.key.addr_hi, meta.key.port_hi);
             findings.push(Finding {
                 id: format!("incomplete-handshake-{id}"),
                 severity: String::from("medium"),
@@ -484,7 +462,7 @@ fn audit_connection_anomalies(capture: &AnalyzedCapture) -> Vec<Finding> {
                      indicating an incomplete TCP handshake."
                 ),
                 evidence: vec![FindingEvidence {
-                    packet_indexes,
+                    packet_indexes: Vec::new(),
                     description: format!("Packets from stream {id} with incomplete handshake."),
                 }],
                 escalated: false,
@@ -494,7 +472,6 @@ fn audit_connection_anomalies(capture: &AnalyzedCapture) -> Vec<Finding> {
 
         // RST storm: many RST packets on the same stream.
         if meta.rst_count >= RST_STORM_THRESHOLD {
-            let packet_indexes = stream_evidence_indexes(capture, id);
             findings.push(Finding {
                 id: format!("rst-storm-{id}"),
                 severity: String::from("medium"),
@@ -506,7 +483,7 @@ fn audit_connection_anomalies(capture: &AnalyzedCapture) -> Vec<Finding> {
                     meta.rst_count
                 ),
                 evidence: vec![FindingEvidence {
-                    packet_indexes,
+                    packet_indexes: Vec::new(),
                     description: format!("Packets from stream {id} exhibiting RST storm behavior."),
                 }],
                 escalated: false,
@@ -516,12 +493,11 @@ fn audit_connection_anomalies(capture: &AnalyzedCapture) -> Vec<Finding> {
 
         // Half-open: handshake completed (SYN+ACK seen) but no FIN or RST,
         // with a significant number of packets.
-        if meta.tcp_flags_seen & SYN_ACK_FLAGS == SYN_ACK_FLAGS
+        if meta.syn_ack_seen
             && meta.tcp_flags_seen & FIN_FLAG == 0
             && meta.tcp_flags_seen & RST_FLAG == 0
             && meta.packet_count >= HALF_OPEN_PACKET_THRESHOLD
         {
-            let packet_indexes = stream_evidence_indexes(capture, id);
             findings.push(Finding {
                 id: format!("half-open-{id}"),
                 severity: String::from("low"),
@@ -536,27 +512,34 @@ fn audit_connection_anomalies(capture: &AnalyzedCapture) -> Vec<Finding> {
                     meta.packet_count
                 ),
                 evidence: vec![FindingEvidence {
-                    packet_indexes,
+                    packet_indexes: Vec::new(),
                     description: format!("Packets from stream {id} with no connection teardown."),
                 }],
                 escalated: false,
                 notes: None,
             });
         }
+        if findings.len() > start {
+            ranges.insert(id, start..findings.len());
+        }
     }
 
+    // Findings for a stream are contiguous. Fill their samples in a single pass.
+    if !ranges.is_empty() {
+        for (index, packet) in capture.packets().iter().enumerate() {
+            let Some(range) = packet.stream_id().and_then(|id| ranges.get(&id)) else {
+                continue;
+            };
+            for finding in &mut findings[range.clone()] {
+                for evidence in &mut finding.evidence {
+                    if evidence.packet_indexes.len() < MAX_EVIDENCE_PACKETS {
+                        evidence.packet_indexes.push(index);
+                    }
+                }
+            }
+        }
+    }
     findings
-}
-
-fn stream_evidence_indexes(capture: &AnalyzedCapture, stream_id: u32) -> Vec<usize> {
-    capture
-        .packets()
-        .iter()
-        .enumerate()
-        .filter(|(_, pkt)| pkt.stream_id() == Some(stream_id))
-        .map(|(i, _)| i)
-        .take(MAX_EVIDENCE_PACKETS)
-        .collect()
 }
 
 struct RatioFindingSpec {

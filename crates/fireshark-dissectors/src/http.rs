@@ -28,15 +28,6 @@ pub fn is_http_signature(bytes: &[u8]) -> bool {
     HTTP_METHODS.iter().any(|m| bytes.starts_with(m))
 }
 
-/// Parsed first-line fields for either a request or response.
-struct FirstLine {
-    method: Option<String>,
-    uri: Option<String>,
-    version: Option<String>,
-    status_code: Option<u16>,
-    reason: Option<String>,
-}
-
 pub fn parse(bytes: &[u8], offset: usize) -> Result<Layer, DecodeError> {
     if bytes.len() < MIN_PAYLOAD_LEN {
         return Err(DecodeError::Truncated {
@@ -45,98 +36,64 @@ pub fn parse(bytes: &[u8], offset: usize) -> Result<Layer, DecodeError> {
         });
     }
 
-    let text = lossy_ascii(bytes);
-
-    let is_response = text.starts_with("HTTP/");
-    let first = if is_response {
-        parse_status_line(&text)
+    // Stop reading at the first blank line. The body may contain arbitrary binary data.
+    let mut lines = bytes
+        .split(|&byte| byte == b'\n')
+        .map(|line| line.strip_suffix(b"\r").unwrap_or(line));
+    let first = lines.next().unwrap_or_default();
+    let mut parts = first.splitn(3, |&byte| byte == b' ');
+    let is_request = !first.starts_with(b"HTTP/");
+    let (method, uri, version, status_code, reason) = if is_request {
+        (
+            parts.next().map(lossy_ascii),
+            parts.next().map(lossy_ascii),
+            parts.next().map(lossy_ascii),
+            None,
+            None,
+        )
     } else {
-        parse_request_line(&text)
+        let version = parts.next().map(lossy_ascii);
+        let status = parts.next().and_then(parse_number);
+        (None, None, version, status, parts.next().map(lossy_ascii))
     };
 
-    let (host, content_type, content_length) = extract_headers(&text);
-
-    Ok(Layer::Http(HttpLayer {
-        is_request: !is_response,
-        method: first.method,
-        uri: first.uri,
-        version: first.version.unwrap_or_else(|| String::from("HTTP/1.0")),
-        status_code: first.status_code,
-        reason: first.reason,
-        host,
-        content_type,
-        content_length,
-    }))
+    let mut layer = HttpLayer {
+        is_request,
+        method,
+        uri,
+        version: version.unwrap_or_else(|| "HTTP/1.0".into()),
+        status_code,
+        reason,
+        host: None,
+        content_type: None,
+        content_length: None,
+    };
+    for line in lines.take_while(|line| !line.is_empty()) {
+        let Some(colon) = line.iter().position(|&b| b == b':') else {
+            continue;
+        };
+        let name = line[..colon].trim_ascii();
+        let value = line[colon + 1..].trim_ascii();
+        if name.eq_ignore_ascii_case(b"host") {
+            layer.host = Some(lossy_ascii(value));
+        } else if name.eq_ignore_ascii_case(b"content-type") {
+            layer.content_type = Some(lossy_ascii(value));
+        } else if name.eq_ignore_ascii_case(b"content-length") {
+            layer.content_length = parse_number(value);
+        }
+    }
+    Ok(Layer::Http(layer))
 }
 
-/// Convert bytes to an ASCII-lossy string (non-ASCII bytes become '?').
+fn parse_number<T: std::str::FromStr>(bytes: &[u8]) -> Option<T> {
+    std::str::from_utf8(bytes).ok()?.parse().ok()
+}
+
 fn lossy_ascii(bytes: &[u8]) -> String {
     bytes
         .iter()
         .map(|&b| if b.is_ascii() { b as char } else { '?' })
         .collect()
-}
-
-/// Parse `METHOD SP URI SP VERSION\r\n`.
-fn parse_request_line(text: &str) -> FirstLine {
-    let first_line = text.lines().next().unwrap_or("");
-    let first_line = first_line.trim_end_matches('\r');
-    let mut parts = first_line.splitn(3, ' ');
-    FirstLine {
-        method: parts.next().map(String::from),
-        uri: parts.next().map(String::from),
-        version: parts.next().map(String::from),
-        status_code: None,
-        reason: None,
-    }
-}
-
-/// Parse `VERSION SP STATUS SP REASON\r\n`.
-fn parse_status_line(text: &str) -> FirstLine {
-    let first_line = text.lines().next().unwrap_or("");
-    let first_line = first_line.trim_end_matches('\r');
-    let mut parts = first_line.splitn(3, ' ');
-    FirstLine {
-        method: None,
-        uri: None,
-        version: parts.next().map(String::from),
-        status_code: parts.next().and_then(|s| s.parse::<u16>().ok()),
-        reason: parts.next().map(String::from),
-    }
-}
-
-/// Scan headers after the first line, extracting Host, Content-Type, and
-/// Content-Length.  Stops at `\r\n\r\n` or end of input.
-fn extract_headers(text: &str) -> (Option<String>, Option<String>, Option<u64>) {
-    let mut host = None;
-    let mut content_type = None;
-    let mut content_length = None;
-
-    // Skip the first line (request/status line).
-    let header_start = match text.find('\n') {
-        Some(pos) => pos + 1,
-        None => return (host, content_type, content_length),
-    };
-
-    for line in text[header_start..].lines() {
-        let line = line.trim_end_matches('\r');
-        if line.is_empty() {
-            break; // end of headers
-        }
-        if let Some(colon_pos) = line.find(':') {
-            let name = line[..colon_pos].trim();
-            let value = line[colon_pos + 1..].trim();
-            if name.eq_ignore_ascii_case("host") {
-                host = Some(value.to_string());
-            } else if name.eq_ignore_ascii_case("content-type") {
-                content_type = Some(value.to_string());
-            } else if name.eq_ignore_ascii_case("content-length") {
-                content_length = value.parse::<u64>().ok();
-            }
-        }
-    }
-
-    (host, content_type, content_length)
 }
 
 #[cfg(test)]
@@ -232,5 +189,15 @@ mod tests {
             }
             other => panic!("expected Http layer, got: {other:?}"),
         }
+    }
+
+    #[test]
+    fn ignores_headers_in_the_body() {
+        let Layer::Http(http) =
+            parse(b"GET / HTTP/1.1\r\nHost: test\r\n\r\nHost: other\n\xff", 0).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(http.host.as_deref(), Some("test"));
     }
 }
