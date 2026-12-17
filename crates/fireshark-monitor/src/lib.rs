@@ -1,4 +1,19 @@
 //! Explicitly authorized monitoring. The capture helper owns the only live handle.
+// The expression is evaluated once with no clock reads in normal builds.
+macro_rules! writer_span {
+    ($field:ident, $work:expr) => {
+        writer_span!(|p| &mut p.$field, $work)
+    };
+    ($selector:expr, $work:expr) => {{
+        #[cfg(feature = "replay-profile")]
+        let start = crate::profile::Start::now();
+        let result = $work;
+        #[cfg(feature = "replay-profile")]
+        start.finish($selector);
+        result
+    }};
+}
+
 mod crypto;
 pub mod flows;
 mod input;

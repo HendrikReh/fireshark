@@ -7,7 +7,11 @@ use std::ffi::{c_int, c_void};
 use std::sync::OnceLock;
 
 const NAME: &std::ffi::CStr = c"fireshark-journal";
-const LIMIT: usize = 64 * 1024;
+// The bundled Unix seekAndWriteFd masks its length with 0x1ffff.
+// Keep a whole number of 4 KiB pages below that boundary.
+const LIMIT: usize = 31 * 4096;
+const NATIVE_MAX: usize = 0x1ffff;
+const _: () = assert!(LIMIT <= NATIVE_MAX);
 
 #[cfg(test)]
 mod tests;
@@ -169,11 +173,18 @@ unsafe fn drain(file: *mut File) -> c_int {
         }
         #[cfg(test)]
         crate::packets::profile::write((*j).database, bytes.len());
-        let rc = write(
-            file,
-            bytes.as_ptr().cast(),
-            bytes.len() as c_int,
-            (*j).offset,
+        let rc = writer_span!(
+            |p| if (*j).database {
+                &mut p.database_write
+            } else {
+                &mut p.journal_write
+            },
+            write(
+                file,
+                bytes.as_ptr().cast(),
+                bytes.len() as c_int,
+                (*j).offset
+            )
         );
         if rc == SQLITE_OK {
             bytes.clear();
@@ -185,8 +196,12 @@ unsafe fn drain(file: *mut File) -> c_int {
     }
 }
 
+fn valid_write(len: c_int, offset: i64) -> bool {
+    len > 0 && len as usize <= NATIVE_MAX && offset >= 0
+}
+
 unsafe extern "C" fn write(file: *mut File, src: *const c_void, len: c_int, offset: i64) -> c_int {
-    if len <= 0 || offset < 0 {
+    if !valid_write(len, offset) {
         return ffi::SQLITE_IOERR_WRITE;
     }
     unsafe {
@@ -213,7 +228,14 @@ unsafe extern "C" fn write(file: *mut File, src: *const c_void, len: c_int, offs
             };
             #[cfg(test)]
             crate::packets::profile::write((*j).database, len as usize);
-            return write(file, src, len, offset);
+            return writer_span!(
+                |p| if (*j).database {
+                    &mut p.database_write
+                } else {
+                    &mut p.journal_write
+                },
+                write(file, src, len, offset)
+            );
         }
         if (*j).bytes.is_empty() {
             (*j).offset = offset;
@@ -238,6 +260,10 @@ macro_rules! forward {
                 if stringify!($method) == "xSync" {
                     crate::packets::profile::sync((*j).database);
                     if (*j).database && tests::fail_sync() { return ffi::SQLITE_IOERR_FSYNC; }
+                }
+                #[cfg(feature = "replay-profile")]
+                if stringify!($method) == "xSync" {
+                    return writer_span!(|p| if (*j).database { &mut p.database_sync } else { &mut p.journal_sync }, call(file, $($arg),*));
                 }
                 call(file, $($arg),*)
             }

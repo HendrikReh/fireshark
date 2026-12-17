@@ -152,10 +152,10 @@ impl Store {
             };
             let minimum = retry.as_ref().map_or(0, |(count, _)| *count);
             while removed < minimum || (reuse > 0 && pages(&tx, "PRAGMA freelist_count")? < reuse) {
-                if tx.execute(
+                if writer_span!(eviction, tx.execute(
                     "DELETE FROM records WHERE id=(SELECT id FROM evictable ORDER BY id LIMIT 1)",
                     [],
-                )? == 0
+                ))? == 0
                 {
                     if let Some((_, e)) = retry {
                         return Err(e);
@@ -229,7 +229,7 @@ fn insert(
     crate::packets::profile::before_commit();
     #[cfg(unix)]
     if packets {
-        return journal::commit(tx);
+        return writer_span!(commit, journal::commit(tx));
     }
     tx.commit()
 }

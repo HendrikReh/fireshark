@@ -123,6 +123,8 @@ struct Job {
 pub(crate) struct Writer {
     sender: SyncSender<Job>,
     spares: std::sync::mpsc::Receiver<Batch>,
+    #[cfg(feature = "replay-profile")]
+    probe: profile::Queue,
     task: JoinHandle<Result<PacketStats>>,
     snapshot: Arc<Mutex<PacketStats>>,
     batch: Batch,
@@ -135,8 +137,14 @@ impl Writer {
         let (recycle, spares) = sync_channel(SPARES);
         let snapshot = Arc::new(Mutex::new(stats.clone()));
         let report = snapshot.clone();
+        #[cfg(feature = "replay-profile")]
+        let probe = profile::Queue::default();
+        #[cfg(feature = "replay-profile")]
+        let dequeued = probe.dequeued.clone();
         let task = std::thread::spawn(move || {
             for mut job in rx {
+                #[cfg(feature = "replay-profile")]
+                dequeued.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 if let Some((first, last, n)) = job.lost {
                     stats.writer_queue_loss += n;
                     stats.storage_loss += n;
@@ -147,9 +155,13 @@ impl Writer {
                     stats.largest_batch_frames =
                         stats.largest_batch_frames.max(job.batch.frames.len());
                     stats.largest_batch_bytes = stats.largest_batch_bytes.max(job.batch.bytes());
+                    #[cfg(feature = "replay-profile")]
+                    let batch = profile::Start::now();
                     for (header, bytes) in job.batch.packets() {
                         recorder.record(header, bytes, &mut stats)?;
                     }
+                    #[cfg(feature = "replay-profile")]
+                    batch.finish(|p| &mut p.batch);
                     job.batch.reset();
                     let _ = recycle.try_send(job.batch);
                 }
@@ -161,12 +173,18 @@ impl Writer {
                 }
             }
             recorder.flush(&mut stats)?;
+            #[cfg(feature = "replay-profile")]
+            {
+                stats.writer_profile = Some(Box::new(profile::WriterProfile::take()));
+            }
             Ok(stats)
         });
         Self {
             sender,
             spares,
             task,
+            #[cfg(feature = "replay-profile")]
+            probe,
             snapshot,
             batch: Batch::default(),
             lost: None,
@@ -200,9 +218,18 @@ impl Writer {
     fn dispatch(&mut self, checkpoint: Option<Checkpoint>) -> Result<()> {
         let job = self.job(checkpoint);
         match self.sender.try_send(job) {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                #[cfg(feature = "replay-profile")]
+                self.probe.sent();
+                Ok(())
+            }
             Err(TrySendError::Disconnected(_)) => Err(Error::Invalid("packet writer stopped")),
             Err(TrySendError::Full(mut job)) => {
+                #[cfg(feature = "replay-profile")]
+                {
+                    self.probe.full += 1;
+                    self.probe.peak = QUEUE_SLOTS - SPARES;
+                }
                 self.lost = job.lost;
                 if let (Some(first), Some(last)) =
                     (job.batch.frames.first(), job.batch.frames.last())
@@ -243,12 +270,25 @@ impl Writer {
             queue,
             kernel,
         }));
+        #[cfg(feature = "replay-profile")]
+        let drain = Instant::now();
         // Preserve the original storage error when the receiver has failed.
         let _ = self.sender.send(job);
         drop(self.sender);
-        self.task
+        let result = self
+            .task
             .join()
-            .map_err(|_| Error::Invalid("packet writer failed"))?
+            .map_err(|_| Error::Invalid("packet writer failed"))?;
+        #[cfg(feature = "replay-profile")]
+        let result = result.map(|mut stats| {
+            if let Some(p) = stats.writer_profile.as_mut() {
+                p.peak_queued = self.probe.peak;
+                p.full = self.probe.full;
+                p.drain_ns = drain.elapsed().as_nanos() as u64;
+            }
+            stats
+        });
+        result
     }
 }
 
@@ -276,6 +316,8 @@ mod tests {
         let writer = Writer {
             sender,
             spares: sync_channel(0).1,
+            #[cfg(feature = "replay-profile")]
+            probe: profile::Queue::default(),
             task: std::thread::spawn(|| Ok(PacketStats::default())),
             snapshot: Arc::new(Mutex::new(PacketStats::default())),
             batch: Batch::default(),
@@ -306,6 +348,11 @@ mod tests {
             let end = queued + 2 * per_batch;
             for ts in 0..=end {
                 writer.push(&f, ts as u64).unwrap();
+            }
+            #[cfg(feature = "replay-profile")]
+            {
+                assert_eq!(writer.probe.full, 2);
+                assert_eq!(writer.probe.peak, slots);
             }
             let mut retained = 0;
             let mut reserved = 0;

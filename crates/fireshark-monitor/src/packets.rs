@@ -29,6 +29,9 @@ pub struct PacketPolicy {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 pub struct PacketStats {
+    #[cfg(feature = "replay-profile")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writer_profile: Option<Box<crate::profile::WriterProfile>>,
     pub segments: u64,
     pub stored_frames: u64,
     pub expired_segments: u64,
@@ -339,7 +342,7 @@ impl Recorder {
                 || (b.writer.get_ref().len() - crypto::PREFIX + data.len() + 36) as u64
                     > self.policy.segment_bytes)
         {
-            self.flush(stats)?;
+            writer_span!(rotation, self.flush(stats))?;
         }
         if self.batch.is_none() {
             self.batch = Some(Batch::start(
@@ -426,11 +429,14 @@ impl Recorder {
             frames: batch.frames,
             data: &[],
         };
-        self.key.seal(&row, &mut self.buffer)?;
+        writer_span!(seal, self.key.seal(&row, &mut self.buffer))?;
         #[cfg(test)]
         profile::sealed();
         row.data = &self.buffer;
-        match self.store.append(&[row], &mut stats.expired_segments) {
+        match writer_span!(
+            store,
+            self.store.append(&[row], &mut stats.expired_segments)
+        ) {
             Ok(()) => {
                 stats.stored_frames += batch.frames;
                 stats.segments += 1;

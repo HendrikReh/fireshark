@@ -88,7 +88,9 @@ fn large_replacement_combines_journal_writes_without_skipping_syncs() {
         .unwrap();
     let io = IO.take();
     assert!(io.bytes >= 1 << 20);
-    assert!(io.writes >= io.bytes.div_ceil(64 << 10));
+    assert!((65537..=31 * 4096).contains(&io.max_write));
+    assert!(io.writes >= io.bytes.div_ceil(31 * 4096));
+    assert!(io.writes < io.bytes.div_ceil(64 << 10));
     assert!(io.requests > 10 * io.writes);
     assert!(io.syncs >= 2);
 }
@@ -123,10 +125,11 @@ fn packet_commit_groups_pages_before_sync_and_preserves_every_byte() {
         let db = DATABASE_IO.take();
         assert_eq!(expired, 0);
         assert!(db.bytes >= size as u64);
-        assert!(db.max_write <= 64 << 10);
+        assert!(db.max_write <= 31 * 4096);
         assert!(db.syncs >= 1);
         if size >= 1 << 20 {
-            assert!(db.requests > 8 * db.writes);
+            assert!(db.max_write > 64 << 10);
+            assert!(db.requests > 12 * db.writes);
         }
         let other = rusqlite::Connection::open(grant.directory.join("packets.sqlite")).unwrap();
         let actual: Vec<u8> = other

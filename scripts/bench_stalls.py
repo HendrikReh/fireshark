@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import platform
 import tempfile
+import time
 from threading import Barrier, Event
 
 from bench_monitor import ROOT, corpus, trial
@@ -42,12 +43,51 @@ def contention(source, count):
                 task.result()
 
 
-def observe(pool, cli, root, source, mode, size, frames, workers):
-    jobs = [pool.submit(trial, cli, root, source, mode, frames, 1000) for _ in range(workers)]
+@contextmanager
+def write_pressure(root, count):
+    """Bound each competing stream to 16 MiB on the same volume and 128 MiB/s."""
+    completed = [0] * count
+    if not count:
+        yield completed
+        return
+    stop = Event()
+    ready = Barrier(count + 1, timeout=10)
+    chunk = 64 << 10
+    period = chunk / (128 << 20)
+
+    def write_fixture(index):
+        block = hashlib.shake_256(f"offline writer {index}".encode()).digest(chunk)
+        pages = [block[i:i + 4096] for i in range(0, chunk, 4096)]
+        with tempfile.TemporaryFile(dir=root, buffering=0) as f:
+            ready.wait()
+            while not stop.is_set():
+                start = time.monotonic()
+                if completed[index] % (16 << 20) == 0:
+                    f.seek(0)
+                for page in pages:
+                    if f.write(page) != len(page):
+                        raise OSError("short pressure write")
+                os.fsync(f.fileno())
+                completed[index] += chunk
+                stop.wait(max(0, period - (time.monotonic() - start)))
+
+    with ThreadPoolExecutor(count) as background:
+        jobs = [background.submit(write_fixture, i) for i in range(count)]
+        try:
+            ready.wait()
+            yield completed
+        finally:
+            stop.set()
+            for job in jobs:
+                job.result()
+
+
+def observe(pool, cli, root, source, mode, size, frames, workers, rate):
+    jobs = [pool.submit(trial, cli, root, source, mode, frames, rate) for _ in range(workers)]
     for worker, job in enumerate(jobs, 1):
         result = job.result()
         timing = result["pacing"]
-        if timing["scheduled_ns"] != frames * size * 8 or result["decode_failures"]:
+        if timing["scheduled_ns"] != frames * size * 8000 // rate or result["decode_failures"]:
             raise RuntimeError("unexpected wire schedule or decode failure")
         if timing.get("checkpoint_drops", 0) > result["queue_loss"]:
             raise RuntimeError("checkpoint drops exceed total input loss")
@@ -56,8 +96,12 @@ def observe(pool, cli, root, source, mode, size, frames, workers):
         if timing.get("inline_frames", 0) > result["processed"]:
             raise RuntimeError("inline frames exceed processed frames")
         packets = result["packets"] or {}
+        if packets.get("storage_loss", 0) != packets.get("writer_queue_loss", 0):
+            raise RuntimeError("unexpected storage loss outside the writer queue")
         usage = result["counters"]
-        yield dict(worker=worker, size=size, frames=frames, mode=mode,
+        profile = packets.get("writer_profile")
+        yield dict(**({"writer_profile": profile} if profile else {}),
+                   worker=worker, size=size, frames=frames, mode=mode,
                    input_loss=result["queue_loss"], writer_loss=packets.get("writer_queue_loss", 0),
                    storage_loss=packets.get("storage_loss", 0), stored=packets.get("stored_frames"),
                    ring_bytes=result["ring_bytes"], peak_bytes=usage["peak_footprint_bytes"],
@@ -77,8 +121,14 @@ def main():
     parser.add_argument("--size", type=int, choices=(64, 512), help="run a single frame size")
     parser.add_argument("--load-workers", type=int, default=0,
                         help="additional CPU threads hashing fixture bytes in memory")
+    parser.add_argument("--write-workers", type=int, default=0, choices=range(5),
+                        help="additional bounded, synced streams on the fixture volume")
+    parser.add_argument("--work-dir", type=Path, help="parent for temporary fixtures and databases")
+    parser.add_argument("--rate-mbps", type=int, default=1000, help="paced rate for each replay worker")
     parser.add_argument("--short", action="store_true", help="use the original intermittent-loss workloads")
     args = parser.parse_args()
+    if not 1 <= args.rate_mbps <= 100000:
+        parser.error("--rate-mbps must be 1..100000")
     if not 1 <= args.repeats <= 100:
         parser.error("--repeats must be between 1 and 100")
     if not 0 <= args.load_workers < (os.cpu_count() or 1):
@@ -90,19 +140,24 @@ def main():
         workloads = [(size, count) for size, count in workloads if size == args.size]
     digests = {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in builds}
     print(json.dumps(dict(kind="offline_fixture", platform=platform.platform(), binary_sha256=digests,
-                          workers=args.workers, repeats=args.repeats, rate_mbps=1000,
-                          load_workers=args.load_workers, logical_cpus=os.cpu_count())), flush=True)
-    with tempfile.TemporaryDirectory(dir=builds[1][1].parent) as tmp, ThreadPoolExecutor(args.workers) as pool:
+                          workers=args.workers, repeats=args.repeats, rate_mbps=args.rate_mbps,
+                          load_workers=args.load_workers, write_workers=args.write_workers, logical_cpus=os.cpu_count())), flush=True)
+    with tempfile.TemporaryDirectory(dir=args.work_dir or builds[1][1].parent) as tmp, ThreadPoolExecutor(args.workers) as pool:
         root = Path(tmp)
         source = root / "input.pcap"
         for size, frames in workloads:
             corpus(source, size, frames)
-            with contention(source, args.load_workers):
+            with contention(source, args.load_workers), write_pressure(root, args.write_workers) as writes:
                 for i in range(args.repeats):
                     for mode in modes:
                         for build, cli in (reversed(builds) if i % 2 else builds):
-                            for row in observe(pool, cli, root, source, mode, size, frames, args.workers):
-                                print(json.dumps(dict(build=build, run=i + 1, **row)), flush=True)
+                            start = time.monotonic_ns()
+                            before = sum(writes)
+                            rows = list(observe(pool, cli, root, source, mode, size, frames, args.workers, args.rate_mbps))
+                            pressure = dict(competing_bytes=sum(writes) - before,
+                                            group_ns=time.monotonic_ns() - start)
+                            for row in rows:
+                                print(json.dumps(dict(build=build, run=i + 1, **pressure, **row)), flush=True)
 
 
 if __name__ == "__main__":

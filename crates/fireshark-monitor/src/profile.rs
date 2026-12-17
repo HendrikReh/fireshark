@@ -86,6 +86,62 @@ fn thread_cpu_ns() -> Option<u64> {
     None
 }
 
+/// Aggregate only on the writer thread. Commit, eviction and native
+/// I/O are nested in store time. No frame data or per-job logs escape.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct WriterProfile {
+    pub batch: Stage,
+    pub rotation: Stage,
+    pub seal: Stage,
+    pub encrypt: Stage,
+    pub digest: Stage,
+    pub store: Stage,
+    pub eviction: Stage,
+    pub commit: Stage,
+    pub journal_write: Stage,
+    pub database_write: Stage,
+    pub journal_sync: Stage,
+    pub database_sync: Stage,
+    pub peak_queued: usize,
+    pub full: u64,
+    pub drain_ns: u64,
+}
+
+thread_local! {
+    static WRITER: std::cell::RefCell<WriterProfile> = std::cell::RefCell::default();
+}
+
+impl WriterProfile {
+    pub(super) fn take() -> Self {
+        WRITER.take()
+    }
+}
+
+impl Start {
+    pub(super) fn finish(self, field: impl FnOnce(&mut WriterProfile) -> &mut Stage) {
+        let elapsed = self.wall.elapsed();
+        WRITER.with_borrow_mut(|stats| field(stats).record(self, elapsed));
+    }
+}
+
+// Sample outstanding jobs after a successful send. A simultaneous dequeue
+// can lower a sample. A failed try_send observes a full queue directly.
+#[derive(Default)]
+pub(super) struct Queue {
+    pub dequeued: Arc<std::sync::atomic::AtomicUsize>,
+    sent: usize,
+    pub peak: usize,
+    pub full: u64,
+}
+
+impl Queue {
+    pub fn sent(&mut self) {
+        self.sent += 1;
+        let received = self.dequeued.load(std::sync::atomic::Ordering::Relaxed);
+        self.peak = self.peak.max(self.sent - received);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

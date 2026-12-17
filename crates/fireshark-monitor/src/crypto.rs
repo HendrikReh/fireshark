@@ -93,15 +93,23 @@ impl Key {
         let section = body
             .get_mut(PREFIX..)
             .ok_or(Error::Invalid("missing section prefix"))?;
-        let tag = self
-            .key
-            .seal_in_place_separate_tag(Nonce::assume_unique_for_key(nonce), context(r), section)
-            .map_err(|_| Error::Invalid("packet encryption failed"))?;
+        let tag = writer_span!(
+            encrypt,
+            self.key.seal_in_place_separate_tag(
+                Nonce::assume_unique_for_key(nonce),
+                context(r),
+                section
+            )
+        )
+        .map_err(|_| Error::Invalid("packet encryption failed"))?;
         #[cfg(test)]
         crate::packets::profile::encrypted();
         body[32..PREFIX].copy_from_slice(&nonce);
         body.extend_from_slice(tag.as_ref());
-        let hash = ring::digest::digest(&ring::digest::SHA256, &body[32..]);
+        let hash = writer_span!(
+            digest,
+            ring::digest::digest(&ring::digest::SHA256, &body[32..])
+        );
         body[..32].copy_from_slice(hash.as_ref());
         Ok(())
     }

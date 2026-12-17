@@ -258,3 +258,12 @@ fn failed_database_write_preserves_old_segments() {
 fn failed_database_sync_preserves_old_segments() {
     failed_replacement(true);
 }
+
+#[test]
+fn rejects_lengths_the_unix_backend_cannot_represent() {
+    assert!(valid_write(LIMIT as c_int, 0));
+    assert!(valid_write(131071, 4096));
+    assert!(!valid_write(131072, 0));
+    assert!(!valid_write(0, 0));
+    assert!(!valid_write(4096, -1));
+}
