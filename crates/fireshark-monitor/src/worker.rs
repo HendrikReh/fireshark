@@ -126,10 +126,15 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
         Source::Live { .. } => (0, 0),
     };
     let paced = rate != 0;
+    let lookup = match grant.source {
+        Source::Replay { .. } if paced => flows::Lookup::Compact,
+        Source::Replay { .. } if grant.packets.is_some() => flows::Lookup::ByBatch,
+        _ => flows::Lookup::Full,
+    };
     let flows = grant
         .flows
         .as_ref()
-        .map(|p| flows::Flows::new(p, dir, paced))
+        .map(|p| flows::Flows::new(p, dir, lookup))
         .transpose()?;
     let id = format!("{}-{}", now_ms(), std::process::id());
     let mut packet_stats = packets::PacketStats::default();

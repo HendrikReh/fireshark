@@ -46,9 +46,8 @@ struct Key {
     matched: Match,
 }
 
-// Paced replay shares the decoder lock with the reader. Shorten that
-// critical section for unattributed IPv4 traffic. Dedicated decoders
-// keep the existing lookup to avoid outrunning the recording writer.
+// A replay can spend more time hashing flow keys than reading short
+// frames. Pack unattributed IPv4 tuples without changing their identity.
 #[derive(Hash, PartialEq, Eq)]
 enum PendingKey {
     Full(Key),
@@ -60,10 +59,10 @@ enum PendingKey {
 }
 
 impl Key {
-    fn pending(self, paced: bool) -> PendingKey {
+    fn pending(self, compact: bool) -> PendingKey {
         use std::net::IpAddr;
         let s = &self.stream;
-        if paced
+        if compact
             && let (IpAddr::V4(lo), IpAddr::V4(hi)) = (s.addr_lo, s.addr_hi)
             && self.flow_id.is_none()
             && matches!(self.process, ProcessReference::Missing)
@@ -141,9 +140,16 @@ fn timestamp_ns(frame: &Frame) -> Option<u64> {
     frame.timestamp().and_then(|d| d.as_nanos().try_into().ok())
 }
 
+pub(crate) enum Lookup {
+    Full,
+    Compact,
+    ByBatch,
+}
+
 pub(crate) struct Flows {
     store: Arc<std::sync::Mutex<Store>>,
-    paced: bool,
+    lookup: Lookup,
+    compact: bool,
     pending: HashMap<PendingKey, Flow>,
     reports: Vec<Report>,
     since: u64,
@@ -228,12 +234,13 @@ impl Grant {
 }
 
 impl Flows {
-    pub fn new(policy: &FlowPolicy, dir: &Path, paced: bool) -> Result<Self> {
+    pub fn new(policy: &FlowPolicy, dir: &Path, lookup: Lookup) -> Result<Self> {
         let reports = policy.load_reports()?;
         let store = policy.open(dir, true)?;
         Ok(Self {
             store: Arc::new(std::sync::Mutex::new(store)),
-            paced,
+            lookup,
+            compact: false,
             pending: HashMap::new(),
             reports,
             since: now_ms(),
@@ -339,7 +346,18 @@ impl Flows {
                 (label, Some(r))
             }
         };
-        let key = key.pending(self.paced);
+        // Choose once per interval. Switching representations mid-map
+        // would split one flow when successive packets differ in size.
+        // On unpaced recordings keep the full key for byte-limited batches
+        // where faster handoff can overwhelm the packet writer.
+        if self.pending.is_empty() {
+            self.compact = match self.lookup {
+                Lookup::Full => false,
+                Lookup::Compact => true,
+                Lookup::ByBatch => frame.data().len() <= writer::FULL_BATCH_PAYLOAD,
+            };
+        }
+        let key = key.pending(self.compact);
         let row = self.pending.entry(key).or_insert_with(|| Flow {
             run: run.to_owned(),
             section: o.section_id,
@@ -517,6 +535,44 @@ mod tests {
     }
 
     #[test]
+    fn short_and_large_frames_share_one_flow_in_either_order() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("monitor");
+        private_dir(&dir, true).unwrap();
+        let policy = FlowPolicy {
+            max_bytes: 131072,
+            max_age_secs: 60,
+            reports: None,
+        };
+        let mut flows = Flows::new(&policy, &dir, Lookup::ByBatch).unwrap();
+        let mut stats = FlowStats::default();
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/smoke/apple-history.pcapng");
+        let seed = fireshark_file::CaptureReader::open(path)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap();
+        let packet = fireshark_dissectors::decode_frame(&seed).unwrap();
+        let mut origin = seed.origin().unwrap().clone();
+        origin.metadata = Default::default();
+        for (first, second) in [(64, 1500), (1500, 64)] {
+            for len in [first, second] {
+                let frame = Frame::builder()
+                    .origin(origin.clone())
+                    .data(vec![0; len])
+                    .build()
+                    .unwrap();
+                flows.observe(&frame, &packet, "run", &mut stats).unwrap();
+            }
+            assert_eq!(flows.compact, first == 64);
+            assert_eq!(flows.pending.len(), 1);
+            flows.flush(now_ms(), &mut stats).unwrap();
+        }
+        assert_eq!((stats.frames, stats.rows), (4, 2));
+    }
+
+    #[test]
     fn buffered_observations_stay_in_the_next_interval_during_a_checkpoint() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("monitor");
@@ -526,7 +582,7 @@ mod tests {
             max_age_secs: 60,
             reports: None,
         };
-        let mut flows = Flows::new(&policy, &dir, true).unwrap();
+        let mut flows = Flows::new(&policy, &dir, Lookup::Compact).unwrap();
         let mut stats = FlowStats::default();
         let path =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/smoke/apple-history.pcapng");
@@ -583,7 +639,7 @@ mod tests {
         };
         let path = dir.path().join("monitor");
         private_dir(&path, true).unwrap();
-        let mut flows = Flows::new(&policy, &path, true).unwrap();
+        let mut flows = Flows::new(&policy, &path, Lookup::Compact).unwrap();
         flows.previous = Some(2_000_000_000);
         let sample = |s| {
             (

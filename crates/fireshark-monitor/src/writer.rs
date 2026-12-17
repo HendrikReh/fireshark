@@ -19,6 +19,9 @@ const MAX_FRAMES: usize = 512;
 const SLOT_OVERHEAD: usize = 72;
 const _: () = assert!(std::mem::size_of::<Snapshot>() <= SLOT_OVERHEAD);
 
+// A batch at this size fills its frame slots before its byte allowance.
+pub(super) const FULL_BATCH_PAYLOAD: usize = BATCH_BYTES / MAX_FRAMES - SLOT_OVERHEAD;
+
 #[derive(Default)]
 struct Batch {
     frames: Vec<Snapshot>,
