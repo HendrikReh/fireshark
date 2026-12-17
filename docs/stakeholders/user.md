@@ -202,6 +202,33 @@ and stderr for record numbers. MCP reports counts by unsupported link type
 when opening or describing a capture. A malformed record boundary stops
 the reader because subsequent record positions cannot be trusted.
 
+### Index large captures
+
+Keep your original pcap and pcapng segments immutable. Give each segment once,
+in a stable order. The first file is segment 0. Frame numbers start at 1 in
+each file. Use the same input order when rebuilding to preserve those IDs.
+
+```bash
+fireshark index build trace.sqlite fixtures/smoke/apple-history.pcapng fixtures/smoke/mixed-interfaces.pcapng
+fireshark index verify trace.sqlite
+fireshark index detail trace.sqlite 0 5 fixtures/smoke/apple-history.pcapng
+fireshark index audit trace.sqlite 0 --profile security --limit 25
+```
+
+Detail seeks to one frame and supports `--json`. Supply the original capture
+path for that segment. An audit page includes a `next_offset` when more
+results exist. Pass it to `--offset`. The ordinary `audit` command now uses a
+temporary index, cleaned up on exit, and keeps its `--max-packets` guard.
+
+An index contains sensitive metadata including paths, endpoints, process
+identities and DNS names. Store it privately, keep only trusted local indexes,
+and delete it when finished. Packet bytes stay in the originals. A file
+identity, size or timestamp change invalidates a segment. Run `index verify`
+for a full source SHA-256 comparison and SQLite integrity check. Rebuild with
+`index build --rebuild` and the complete source list. A failed import leaves
+the previous generation in place. The index is derived data. Use a case
+manifest for independent evidence handoff.
+
 ### Investigate a process on macOS
 
 Use an existing Apple pcapng trace. The [synthetic example](../../fixtures/smoke/apple-history.pcapng)

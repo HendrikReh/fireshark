@@ -15,6 +15,7 @@ mod capture;
 pub mod case;
 pub mod compare;
 pub mod history;
+pub mod index;
 mod native;
 pub mod reassembly;
 mod tshark;

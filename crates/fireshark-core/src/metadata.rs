@@ -1,7 +1,7 @@
 //! Observations recorded by a capture producer, independent of application inference.
 use std::sync::Arc;
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ProcessInfo {
     pub record_offset: u64,
     pub pid: u32,
@@ -11,7 +11,7 @@ pub struct ProcessInfo {
 }
 
 /// A PID alone is not a process instance. Indexes are local to a pcapng section.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub enum ProcessReference {
     #[default]
     Missing,
@@ -24,7 +24,9 @@ pub enum ProcessReference {
     },
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[derive(
+    serde::Serialize, serde::Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq, Hash,
+)]
 pub enum PacketDirection {
     #[default]
     Unknown,
@@ -32,7 +34,7 @@ pub enum PacketDirection {
     Outbound,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct PacketMetadata {
     pub process: ProcessReference,
     pub effective_process: ProcessReference,

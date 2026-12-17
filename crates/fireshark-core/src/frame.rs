@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 /// Section-local capture interface. The numeric value is the file LINKTYPE.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Hash, Debug, Clone, PartialEq, Eq)]
 pub struct CaptureInterface {
     pub link_type: u32,
     pub name: Option<std::sync::Arc<str>>,
@@ -11,7 +11,7 @@ pub struct CaptureInterface {
 }
 
 /// Source coordinates assigned before decoding. Sections and interfaces are zero-based.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Hash, Debug, Clone, PartialEq, Eq)]
 pub struct FrameOrigin {
     pub source: std::sync::Arc<str>,
     pub frame_number: u64,
@@ -24,7 +24,7 @@ pub struct FrameOrigin {
 }
 
 /// Exact capture clock. The high bit of the resolution selects base 2 instead of 10.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Hash, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CaptureTimestamp {
     pub ticks: u64,
     pub resolution: u8,

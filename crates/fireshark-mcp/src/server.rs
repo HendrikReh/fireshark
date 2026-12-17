@@ -1,5 +1,6 @@
 use fireshark_backend::case::{CaseManifest, CaseQuery, CaseVerification};
 use fireshark_backend::history::{History, HistoryQuery, history};
+use fireshark_backend::index::{AuditPage, Index, Segment};
 use rmcp::{
     ErrorData, Json, ServerHandler, ServiceExt,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
@@ -9,6 +10,7 @@ use rmcp::{
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 
 use crate::model::{
     CaptureComparisonView, CaptureDescriptionView, CaptureSummaryView, CertificateListView,
@@ -70,6 +72,66 @@ impl Default for FiresharkMcpServer {
 
 #[tool_router(router = tool_router)]
 impl FiresharkMcpServer {
+    #[tool(
+        description = "Create a new private SQLite index for immutable offline segments in the supplied order. Requires an explicit new output path and never overwrites existing files."
+    )]
+    async fn build_index(
+        &self,
+        Parameters(r): Parameters<BuildIndex>,
+    ) -> McpResult<IndexDirectory> {
+        indexed(move || {
+            Ok(IndexDirectory {
+                segments: Index::build(&r.index, &r.sources, false)?
+                    .segments()
+                    .to_vec(),
+            })
+        })
+        .await
+    }
+
+    #[tool(description = "Verify a local index against the original SHA-256 of every segment.")]
+    async fn verify_index(
+        &self,
+        Parameters(r): Parameters<IndexPath>,
+    ) -> McpResult<IndexDirectory> {
+        indexed(move || {
+            let db = Index::open(&r.index)?;
+            db.verify()?;
+            Ok(IndexDirectory {
+                segments: db.segments().to_vec(),
+            })
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Seek and decode one indexed frame. Provide the original capture path, zero-based segment and one-based frame."
+    )]
+    async fn index_packet(
+        &self,
+        Parameters(r): Parameters<IndexPacket>,
+    ) -> McpResult<PacketDetailView> {
+        indexed(move || {
+            let (i, p) = Index::open(&r.index)?.decode(r.segment, r.frame, &r.source)?;
+            Ok(PacketDetailView::from_frame(i, &p))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Audit one indexed segment without an in-memory capture session. Offset defaults to 0 and limit to 100."
+    )]
+    async fn audit_index(&self, Parameters(r): Parameters<IndexAudit>) -> McpResult<AuditPage> {
+        indexed(move || {
+            Index::open(&r.index)?.audit_page(
+                r.segment,
+                r.profile.as_deref(),
+                r.offset.unwrap_or_default(),
+                r.limit.unwrap_or(100),
+            )
+        })
+        .await
+    }
     #[tool(description = "Open a packet capture file and create an analysis session")]
     async fn open_capture(
         &self,
@@ -486,6 +548,45 @@ impl FiresharkMcpServer {
 
         Ok(Json(CertificateListView { certificates }))
     }
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct BuildIndex {
+    index: PathBuf,
+    sources: Vec<PathBuf>,
+}
+#[derive(Deserialize, JsonSchema)]
+struct IndexPath {
+    index: PathBuf,
+}
+#[derive(Deserialize, JsonSchema)]
+struct IndexPacket {
+    index: PathBuf,
+    segment: u32,
+    frame: u64,
+    source: PathBuf,
+}
+#[derive(Deserialize, JsonSchema)]
+struct IndexAudit {
+    index: PathBuf,
+    segment: u32,
+    profile: Option<String>,
+    offset: Option<usize>,
+    limit: Option<usize>,
+}
+#[derive(Serialize, JsonSchema)]
+struct IndexDirectory {
+    segments: Vec<Segment>,
+}
+
+async fn indexed<T: Send + 'static>(
+    f: impl FnOnce() -> fireshark_backend::index::Result<T> + Send + 'static,
+) -> McpResult<T> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
+        .map(Json)
+        .map_err(|e| ErrorData::invalid_params(e.to_string(), None))
 }
 
 pub async fn run_stdio() -> Result<(), Box<dyn std::error::Error>> {

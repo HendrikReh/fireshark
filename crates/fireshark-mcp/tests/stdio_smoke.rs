@@ -14,6 +14,58 @@ fn request(name: &'static str, args: serde_json::Value) -> CallToolRequestParams
 }
 
 #[tokio::test]
+async fn index_operations_work_without_opening_a_packet_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("index");
+    let source = support::repo_root().join("fixtures/smoke/apple-processes.pcapng");
+    let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
+    let client = ().serve(transport).await.unwrap();
+    let build = client
+        .call_tool(request(
+            "build_index",
+            serde_json::json!({"index":db,"sources":[source]}),
+        ))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    let verify = client
+        .call_tool(request("verify_index", serde_json::json!({"index":db})))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(build, verify);
+    assert_eq!(build["segments"][0]["frames"], 4);
+    let audit = client
+        .call_tool(request(
+            "audit_index",
+            serde_json::json!({"index":db,"segment":0,"limit":1}),
+        ))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(audit["next_offset"], 1);
+    assert_eq!(
+        audit["findings"][0]["frame_numbers"],
+        serde_json::json!([1, 2, 3])
+    );
+    let detail = client
+        .call_tool(request(
+            "index_packet",
+            serde_json::json!({"index":db,"source":source,"segment":0,"frame":4}),
+        ))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(detail["stream_id"], 1);
+    assert_eq!(detail["frame"]["process"]["name"], "NewProcess");
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
 async fn process_history_links_an_app_to_its_original_frames() {
     let path = support::repo_root().join("fixtures/smoke/apple-history.pcapng");
     let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();

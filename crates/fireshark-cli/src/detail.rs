@@ -24,6 +24,13 @@ pub fn run(path: &Path, packet_number: usize) -> Result<(), Box<dyn std::error::
         .ok_or_else(|| format!("packet {packet_number} not found (capture has fewer packets)"))?
         .map_err(|e| format!("decode error at packet {packet_number}: {e}"))?;
 
+    render(decoded, packet_number)
+}
+
+pub(crate) fn render(
+    decoded: DecodedFrame,
+    packet_number: usize,
+) -> Result<(), Box<dyn std::error::Error>> {
     let stdout = io::stdout();
     let mut out = stdout.lock();
 

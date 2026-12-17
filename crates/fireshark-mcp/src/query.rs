@@ -260,7 +260,7 @@ impl PacketSummaryView {
 }
 
 impl PacketDetailView {
-    fn from_frame(index: usize, packet: &DecodedFrame) -> Self {
+    pub(crate) fn from_frame(index: usize, packet: &DecodedFrame) -> Self {
         let summary = PacketSummaryView::from_frame(index, packet);
 
         Self {

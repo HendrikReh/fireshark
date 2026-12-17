@@ -32,6 +32,11 @@ enum ReaderKind {
 }
 
 impl CaptureReader {
+    /// Offset of the last returned packet's first byte, excluding record headers.
+    pub fn data_offset(&self) -> u64 {
+        self.position.data_offset
+    }
+
     pub fn open(path: impl AsRef<Path>) -> Result<Self, CaptureError> {
         Self::open_inner(path.as_ref(), false)
     }
@@ -102,6 +107,7 @@ impl CaptureReader {
                 ),
                 offset,
                 section_id: 0,
+                data_offset: 0,
                 frame_number: 0,
                 reports: analysis.then(Reports::default),
             },
@@ -126,6 +132,7 @@ struct Position {
     reports: Option<Reports>,
     source: Arc<str>,
     offset: u64,
+    data_offset: u64,
     frame_number: u64,
     section_id: u32,
 }
@@ -189,6 +196,7 @@ impl CaptureReader {
                 reader.next_packet().map(|packet| {
                     let packet = packet?;
                     let offset = pos.offset;
+                    pos.data_offset = offset + 16;
                     pos.offset += 16 + packet.data.len() as u64;
                     let ticks = if resolution == 6 {
                         packet.timestamp.as_micros()
@@ -237,6 +245,14 @@ fn next_ng(
             reports.observe(pos.section_id, offset, &block)?;
         }
         let metadata = pos.processes.observe(&block, offset, endian)?;
+        // EPB and obsolete PB both use 20 bytes of fields after the block
+        // header. SPB carries only a four-byte wire length.
+        pos.data_offset = offset
+            + if matches!(block, Block::SimplePacket(_)) {
+                12
+            } else {
+                28
+            };
         let (interface_id, ticks, original_len, mut data) = match block {
             Block::SectionHeader(_) => {
                 pos.section_id += 1;

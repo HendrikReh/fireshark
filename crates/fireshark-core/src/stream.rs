@@ -10,7 +10,7 @@ use crate::{DecodedFrame, Layer, TcpLayer};
 ///
 /// Both directions normalize to the same key: the "lower" endpoint
 /// (by `(addr, port)` lexicographic order) always occupies `addr_lo`/`port_lo`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct StreamKey {
     pub addr_lo: IpAddr,
     pub port_lo: u16,
@@ -63,7 +63,7 @@ impl StreamKey {
 }
 
 /// Per-stream statistics accumulated during iteration.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct StreamMetadata {
     pub id: u32,
     pub key: StreamKey,
@@ -81,8 +81,8 @@ pub struct StreamMetadata {
 
 /// Only the current connection for a tuple needs handshake state. Older
 /// connections retain their own metadata and packet IDs.
-#[derive(Debug, Clone, Default)]
-struct ActiveStream {
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+pub struct ActiveStream {
     id: u32,
     initial_seq: [Option<u32>; 2],
     closing: bool,
@@ -113,6 +113,87 @@ impl ActiveStream {
             }
         }
         self.closing |= tcp.flags.fin || tcp.flags.rst;
+    }
+}
+
+/// The connection boundary decision shared by the streaming and disk-backed trackers.
+pub struct StreamObservation<'a> {
+    pub key: StreamKey,
+    tcp: Option<&'a TcpLayer>,
+    side: usize,
+}
+
+impl<'a> StreamObservation<'a> {
+    pub fn from_frame(decoded: &'a DecodedFrame) -> Option<Self> {
+        let (src, dst, protocol) = decoded.packet().transport_endpoints()?;
+        let key = StreamKey::new(src.ip(), src.port(), dst.ip(), dst.port(), protocol);
+
+        let tcp = decoded
+            .packet()
+            .layers()
+            .iter()
+            .find_map(|layer| match layer {
+                Layer::Tcp(tcp) => Some(tcp),
+                _ => None,
+            });
+        let side = usize::from((src.ip(), src.port()) != (key.addr_lo, key.port_lo));
+        Some(Self { key, tcp, side })
+    }
+
+    pub fn starts_connection(&self, active: &ActiveStream) -> bool {
+        self.tcp
+            .is_some_and(|t| active.starts_connection(t, self.side))
+    }
+
+    pub fn observe(&self, active: &mut ActiveStream) {
+        if let Some(tcp) = self.tcp {
+            active.observe(tcp, self.side);
+        }
+    }
+}
+
+impl StreamMetadata {
+    pub fn new(id: u32, key: StreamKey) -> Self {
+        StreamMetadata {
+            id,
+            key,
+            packet_count: 0,
+            byte_count: 0,
+            first_seen: None,
+            last_seen: None,
+            tcp_flags_seen: 0,
+            syn_ack_seen: false,
+            rst_count: 0,
+        }
+    }
+
+    pub fn observe(&mut self, decoded: &DecodedFrame, observation: &StreamObservation<'_>) {
+        let tcp = observation.tcp;
+        self.packet_count += 1;
+        self.byte_count += decoded.frame().captured_len();
+        let ts = decoded.frame().timestamp();
+        if self.first_seen.is_none() {
+            self.first_seen = ts;
+        }
+        self.last_seen = ts;
+
+        if let Some(tcp) = tcp {
+            let flags_byte = (tcp.flags.fin as u8)
+                | ((tcp.flags.syn as u8) << 1)
+                | ((tcp.flags.rst as u8) << 2)
+                | ((tcp.flags.psh as u8) << 3)
+                | ((tcp.flags.ack as u8) << 4)
+                | ((tcp.flags.urg as u8) << 5)
+                | ((tcp.flags.ece as u8) << 6)
+                | ((tcp.flags.cwr as u8) << 7);
+            self.tcp_flags_seen |= flags_byte;
+            if tcp.flags.syn && tcp.flags.ack {
+                self.syn_ack_seen = true;
+            }
+            if tcp.flags.rst {
+                self.rst_count = self.rst_count.saturating_add(1);
+            }
+        }
     }
 }
 
@@ -159,26 +240,13 @@ impl StreamTracker {
         section: u32,
         interface: u32,
     ) -> Option<u32> {
-        let (src, dst, protocol) = decoded.packet().transport_endpoints()?;
-        let key = StreamKey::new(src.ip(), src.port(), dst.ip(), dst.port(), protocol);
-
-        let tcp = decoded
-            .packet()
-            .layers()
-            .iter()
-            .find_map(|layer| match layer {
-                Layer::Tcp(tcp) => Some(tcp),
-                _ => None,
-            });
-        let side = usize::from((src.ip(), src.port()) != (key.addr_lo, key.port_lo));
+        let observation = StreamObservation::from_frame(decoded)?;
+        let key = &observation.key;
         let scoped_key = (section, interface, key.clone());
-        let active = self.streams.get_mut(&scoped_key);
-        let id = if let Some(active) = active
-            && !tcp.is_some_and(|t| active.starts_connection(t, side))
+        let id = if let Some(active) = self.streams.get_mut(&scoped_key)
+            && !observation.starts_connection(active)
         {
-            if let Some(tcp) = tcp {
-                active.observe(tcp, side);
-            }
+            observation.observe(active);
             active.id
         } else {
             let id = u32::try_from(self.metadata.len()).ok()?;
@@ -186,51 +254,13 @@ impl StreamTracker {
                 id,
                 ..Default::default()
             };
-            if let Some(tcp) = tcp {
-                active.observe(tcp, side);
-            }
+            observation.observe(&mut active);
             self.streams.insert(scoped_key, active);
-            self.metadata.push(StreamMetadata {
-                id,
-                key,
-                packet_count: 0,
-                byte_count: 0,
-                first_seen: None,
-                last_seen: None,
-                tcp_flags_seen: 0,
-                syn_ack_seen: false,
-                rst_count: 0,
-            });
+            self.metadata
+                .push(StreamMetadata::new(id, observation.key.clone()));
             id
         };
-
-        let meta = &mut self.metadata[id as usize];
-        meta.packet_count += 1;
-        meta.byte_count += decoded.frame().captured_len();
-        let ts = decoded.frame().timestamp();
-        if meta.first_seen.is_none() {
-            meta.first_seen = ts;
-        }
-        meta.last_seen = ts;
-
-        if let Some(tcp) = tcp {
-            let flags_byte = (tcp.flags.fin as u8)
-                | ((tcp.flags.syn as u8) << 1)
-                | ((tcp.flags.rst as u8) << 2)
-                | ((tcp.flags.psh as u8) << 3)
-                | ((tcp.flags.ack as u8) << 4)
-                | ((tcp.flags.urg as u8) << 5)
-                | ((tcp.flags.ece as u8) << 6)
-                | ((tcp.flags.cwr as u8) << 7);
-            meta.tcp_flags_seen |= flags_byte;
-            if tcp.flags.syn && tcp.flags.ack {
-                meta.syn_ack_seen = true;
-            }
-            if tcp.flags.rst {
-                meta.rst_count = meta.rst_count.saturating_add(1);
-            }
-        }
-
+        self.metadata[id as usize].observe(decoded, &observation);
         Some(id)
     }
 

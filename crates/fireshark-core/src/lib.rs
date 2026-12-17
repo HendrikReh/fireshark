@@ -26,7 +26,7 @@ pub use names::{
 };
 pub use packet::{CleartextObservation, LayerSpan, Packet};
 pub use pipeline::{DecodedFrame, FrameDecoder, Pipeline, PipelineError, TrackingPipeline};
-pub use stream::{StreamKey, StreamMetadata, StreamTracker};
+pub use stream::{ActiveStream, StreamKey, StreamMetadata, StreamObservation, StreamTracker};
 pub use summary::PacketSummary;
 pub use timestamp::format_utc;
 pub use workspace::find_workspace_root;

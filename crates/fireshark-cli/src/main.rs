@@ -7,6 +7,7 @@ mod diff;
 mod follow;
 mod hexdump;
 mod history;
+mod index;
 mod issues;
 mod json;
 mod render;
@@ -33,6 +34,9 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Build, verify and query indexes of immutable capture segments
+    #[command(subcommand)]
+    Index(index::IndexCommand),
     /// Query offline process and application history with packet evidence
     History(history::HistoryArgs),
     /// Export or verify an offline case against its original capture
@@ -193,6 +197,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
 
     match cli.command {
+        Command::Index(args) => index::run(args)?,
         Command::History(args) => history::run(args)?,
         Command::Case(command) => command.run()?,
         Command::Summary {

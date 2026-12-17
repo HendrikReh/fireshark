@@ -433,3 +433,14 @@ A typical LLM analysis session:
 ---
 
 **Version:** 0.9.0 | **Last updated:** 2026-03-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+
+## Disk-backed captures
+
+Use `build_index` with a new `index` path and ordered `sources` array to
+opt into private local metadata storage. `verify_index` checks the same
+`index` against its sources. `index_packet` takes `index`, `segment`, original
+`source` path and one-based `frame`. `audit_index` takes `index`, `segment`,
+optional `profile`, `offset` and `limit` (1–1000). Each request opens the
+database independently and retains no packet session. Segment IDs start
+at zero. Use the CLI to replace an index. See the [storage and evidence
+guide](../stakeholders/user.md#index-large-captures).

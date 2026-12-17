@@ -5,7 +5,9 @@ use std::net::{IpAddr, SocketAddr};
 use crate::{DecodeIssue, Layer};
 
 /// A recognized application message. Never copy credential values into metadata.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord,
+)]
 pub enum CleartextObservation {
     HttpRequest,
     HttpAuthorization,
