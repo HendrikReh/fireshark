@@ -6,6 +6,18 @@ We compared release binaries from `7e54188` and `4943764` on macOS 27.0.1 with 1
 
 Each 64-byte worker reads one million frames at 1,000 Mbit/s. Grants use a 1,024-frame input queue and a 2,048-byte snapshot. Recording retains the 16 MiB writer queue, 8 MiB flow store, 32 MiB packet store and 1 MiB segment limit from the [burst study](monitor-bursts.md).
 
+## Follow-up under recording load
+
+The [recording latency study](monitor-latency.md) compares `4943764` with `72b2cf6` across 50 more pairs of four workers on the same Mac. Each build received 200 million frames. Input losses fell from 9,403,251 to 5,903,922. Median peak memory fell from 22.56 to 17.14 MiB per worker. The 1 ms full-queue deadline and all queue budgets stayed fixed.
+
+| Recording volume | Pairs | Reader lateness p95, ms | Delivery p95, ms | Peak memory p95, MiB |
+|---|---:|---:|---:|---:|
+| External | 30 | 32.08 → 23.95 | 518.13 → 516.25 | 42.25 → 23.20 |
+| Internal | 20 | 55.04 → 49.60 | 530.13 → 535.63 | 25.45 → 17.84 |
+| Pooled | 50 | 42.87 → 47.10 | 524.64 → 529.54 | 41.64 → 23.19 |
+
+The updated writer lost 396,299 more frames during saturation on the external volume. Across all pairs the recorder still stored 3,103,030 more frames. The pooled tail regression and intermittent concurrent recording losses remain open.
+
 ## Where the stalls occurred
 
 At 1,000 Mbit/s, 1,024 frames of 64 bytes cover just 0.524 ms. A scheduler delay can exhaust the input queue even when individual packets are cheap to decode. A reader trying to admit a frame to a full queue may wait only until the original scheduled time plus 1 ms. The next frame still uses its own absolute deadline.
