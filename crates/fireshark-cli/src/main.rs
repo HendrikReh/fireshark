@@ -1,4 +1,5 @@
 mod audit;
+mod case;
 mod certificates;
 mod color;
 mod detail;
@@ -31,6 +32,9 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Export or verify an offline case against its original capture
+    #[command(subcommand)]
+    Case(case::CaseCommand),
     /// List packets with color-coded protocol summary
     Summary {
         /// Path to a pcap or pcapng capture file
@@ -186,6 +190,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
 
     match cli.command {
+        Command::Case(command) => command.run()?,
         Command::Summary {
             path,
             filter,

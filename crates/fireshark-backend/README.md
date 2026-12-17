@@ -8,6 +8,9 @@ Provides a backend-neutral capture model that both CLI and MCP can consume. Two 
 
 ## Key Types
 
+- **`FrameReference`** links results to original capture records across filters and decode failures.
+- **`case::CaseManifest`** exports a native analysis snapshot and verifies saved evidence through replay. Both interfaces use this format.
+
 - **`BackendKind`** -- `Native` or `Tshark`, parsed from strings
 - **`BackendCapture`** -- backend-neutral analyzed capture with packets, protocol counts, endpoint counts
 - **`BackendPacket`** -- single packet with summary, layers, and issues

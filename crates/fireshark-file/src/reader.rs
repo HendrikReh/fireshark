@@ -12,6 +12,7 @@ use pcap_file::{Endianness, TsResolution};
 use std::sync::Arc;
 
 use crate::CaptureError;
+use crate::evidence::{Reports, SourceEvidence, SourceReader};
 
 const PCAPNG_MAGIC: [u8; 4] = [0x0a, 0x0d, 0x0d, 0x0a];
 
@@ -25,13 +26,30 @@ pub struct CaptureReader {
 }
 
 enum ReaderKind {
-    Pcap(PcapReader<File>),
-    PcapNg(PcapNgReader<File>),
+    Pcap(PcapReader<SourceReader>),
+    PcapNg(PcapNgReader<SourceReader>),
 }
 
 impl CaptureReader {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, CaptureError> {
-        let path = path.as_ref();
+        Self::open_inner(path.as_ref(), false)
+    }
+
+    /// Hash the entire original byte stream and retain pcapng loss and filter metadata.
+    pub fn open_for_analysis(path: impl AsRef<Path>) -> Result<Self, CaptureError> {
+        Self::open_inner(path.as_ref(), true)
+    }
+
+    /// Returns evidence only after reading an analysis source to EOF.
+    pub fn into_evidence(self) -> Option<SourceEvidence> {
+        let input = match self.inner {
+            ReaderKind::Pcap(reader) => reader.into_reader(),
+            ReaderKind::PcapNg(reader) => reader.into_inner(),
+        };
+        input.finish(self.position.reports?)
+    }
+
+    fn open_inner(path: &Path, analysis: bool) -> Result<Self, CaptureError> {
         let mut file = File::open(path)?;
         let magic = read_magic_prefix(&mut file)?;
         let mut section_length = [0; 4];
@@ -47,9 +65,9 @@ impl CaptureReader {
             let mut file = reader.into_inner();
             file.seek(SeekFrom::Start(0))?;
 
-            ReaderKind::PcapNg(PcapNgReader::new(file)?)
+            ReaderKind::PcapNg(PcapNgReader::new(SourceReader::new(file, analysis))?)
         } else if is_pcap_magic(magic) {
-            let reader = PcapReader::new(file)?;
+            let reader = PcapReader::new(SourceReader::new(file, analysis))?;
             validate_linktype(reader.header().datalink)?;
             ReaderKind::Pcap(reader)
         } else {
@@ -75,6 +93,7 @@ impl CaptureReader {
                 offset,
                 section_id: 0,
                 frame_number: 0,
+                reports: analysis.then(Reports::default),
             },
         })
     }
@@ -92,6 +111,7 @@ fn read_magic_prefix<R: Read>(reader: &mut R) -> Result<[u8; 4], CaptureError> {
 }
 
 struct Position {
+    reports: Option<Reports>,
     source: Arc<str>,
     offset: u64,
     frame_number: u64,
@@ -167,7 +187,7 @@ impl Iterator for CaptureReader {
 // Use declared block lengths, including options and padding. File position can be
 // many blocks ahead due to buffering. The high-level parser also rounds binary clocks.
 fn next_ng(
-    reader: &mut PcapNgReader<File>,
+    reader: &mut PcapNgReader<SourceReader>,
     pos: &mut Position,
 ) -> Result<Option<Frame>, CaptureError> {
     loop {
@@ -182,6 +202,9 @@ fn next_ng(
             Endianness::Big => raw.try_into_block::<byteorder::BigEndian>()?,
             Endianness::Little => raw.try_into_block::<byteorder::LittleEndian>()?,
         };
+        if let Some(reports) = &mut pos.reports {
+            reports.observe(pos.section_id, offset, &block)?;
+        }
         let (interface_id, ticks, original_len, mut data) = match block {
             Block::SectionHeader(_) => {
                 pos.section_id += 1;

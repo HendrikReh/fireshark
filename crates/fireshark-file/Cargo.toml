@@ -5,6 +5,7 @@ edition.workspace = true
 license-file.workspace = true
 
 [dependencies]
+sha2 = "0.10"
 byteorder = "1"
 fireshark-core = { path = "../fireshark-core" }
 # RC pinned because pcap-file 3.0 stable has not been released yet (as of 2026-03).

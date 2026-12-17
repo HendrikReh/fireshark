@@ -14,6 +14,79 @@ fn request(name: &'static str, args: serde_json::Value) -> CallToolRequestParams
 }
 
 #[tokio::test]
+async fn case_replays_the_open_snapshot_and_detects_a_changed_source_on_reopen() {
+    let path = support::repo_root().join("fixtures/smoke/cleartext-observations.pcap");
+    let input = tempfile::NamedTempFile::new().unwrap();
+    let mut bytes = std::fs::read(path).unwrap();
+    std::fs::write(input.path(), &bytes).unwrap();
+    let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
+    let client = ().serve(transport).await.unwrap();
+    let open = || request("open_capture", serde_json::json!({"path": input.path()}));
+    let opened = client
+        .call_tool(open())
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    let session = &opened["session_id"];
+    let export = || {
+        request(
+            "export_case",
+            serde_json::json!({"session_id":session,"profile":"security","filter":"tcp"}),
+        )
+    };
+    let manifest = client
+        .call_tool(export())
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(manifest["findings"].as_array().unwrap().len(), 7);
+    assert_eq!(
+        manifest["source_sha256"],
+        "2d9514f65d53eab3b1c84abdee1ce03ce3ba230c49daa8ba60c1837350bbecbd"
+    );
+    let escalation = client.call_tool(request("escalate_finding",serde_json::json!({
+        "session_id":session, "finding_id":manifest["findings"][0]["id"], "notes":"private note"
+    }))).await.unwrap().structured_content.unwrap();
+    assert_eq!(escalation["escalated"], true);
+    bytes[24] ^= 1;
+    std::fs::write(input.path(), bytes).unwrap();
+    let after = client
+        .call_tool(export())
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(manifest, after);
+    let verify = |session: &serde_json::Value| {
+        request(
+            "verify_case",
+            serde_json::json!({"session_id":session,"manifest":manifest}),
+        )
+    };
+    let replay = client
+        .call_tool(verify(session))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(replay["findings"], manifest["findings"]);
+    let reopened = client
+        .call_tool(open())
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    let error = client
+        .call_tool(verify(&reopened["session_id"]))
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("SHA-256"), "{error}");
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
 async fn reused_tuple_is_separate_in_mcp_streams_and_payloads() {
     let path = support::repo_root().join("fixtures/smoke/reused-tcp.pcap");
     let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();

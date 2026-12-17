@@ -4,7 +4,7 @@
 
 [![Version](https://img.shields.io/badge/version-0.10.0-blue)]()
 [![Rust](https://img.shields.io/badge/rust-1.85%2B-orange?logo=rust)](https://www.rust-lang.org/)
-[![Tests](https://img.shields.io/badge/tests-518%20passing-brightgreen)]()
+[![Tests](https://img.shields.io/badge/tests-531%20passing-brightgreen)]()
 [![Status](https://img.shields.io/badge/development-v0.11-blue)](docs/ROADMAP.md)
 
 Packet analyzer built for LLMs and humans. Rust-native protocol dissection with an MCP server for AI-driven security audits and a color-coded CLI for direct analysis.
@@ -116,7 +116,8 @@ tshark --version   # must be >= 3.0.0
 
 ## Features
 
-- **Capture file reading** — pcap and pcapng with timestamps and original wire length
+- **Capture references** — original frame numbers, record offsets, section and interface IDs, exact capture clocks, captured and wire lengths
+- **[Offline cases](docs/stakeholders/user.md#export-and-verify-an-offline-case)** — verify a source by SHA-256 and replay saved packet filters and audit profiles with CLI or MCP
 - **Protocol dissection** — Ethernet, ARP, IPv4, IPv6, TCP, UDP, ICMP, DNS, TLS (ClientHello + ServerHello), HTTP with full RFC field extraction
 - **Checksum validation** — IPv4 header, TCP, and UDP checksums verified for both IPv4 and IPv6; zero checksums skipped for NIC offload (IPv4) or flagged as invalid (IPv6 UDP per RFC 8200)
 - **IPv6 extension headers** — Hop-by-Hop, Routing, Fragment, and Destination Options headers are skipped to reach transport; AH/ESP stop the walk (IPsec not decoded)
@@ -170,6 +171,10 @@ cargo run -p fireshark-cli -- audit --profile security your-capture.pcap
 
 # Security audit with custom packet limit
 cargo run -p fireshark-cli -- audit --max-packets 500000 large-capture.pcap
+
+# Hand off a case with its original capture and replay the recorded queries
+cargo run -p fireshark-cli -- case export your-capture.pcap case.json --profile security --filter tcp
+cargo run -p fireshark-cli -- case verify your-capture.pcap case.json
 
 # Multi-criteria search (combinable flags)
 cargo run -p fireshark-cli -- search your-capture.pcap --protocol TCP --port 443
@@ -294,7 +299,7 @@ Shows a decoded layer tree with field values and a color-coded hex dump where ea
 | `fireshark-file` | pcap and pcapng ingestion with timestamp/length extraction |
 | `fireshark-dissectors` | Protocol decoders (11 protocols) with full RFC field extraction |
 | `fireshark-filter` | Display filter language: lexer, parser, evaluator (including `tcp.stream`/`udp.stream`, `contains`/`matches` string operators) |
-| `fireshark-cli` | CLI with 9 commands: `summary`, `detail`, `stats`, `issues`, `audit`, `follow`, `diff`, `search`, `certificates` |
+| `fireshark-cli` | 10 CLI commands including `case`, `summary`, `detail`, `stats`, `issues`, `audit`, `follow`, `diff`, `search`, `certificates` |
 | `fireshark-backend` | Backend abstraction, `AnalyzedCapture`, `AuditEngine`, native pipeline and tshark subprocess adapters |
 | `fireshark-tshark` | tshark subprocess discovery, execution, and output normalization |
 | `fireshark-mcp` | Offline MCP server (21 tools) for LLM-driven capture analysis, security audits, stream reassembly, certificate extraction, finding escalation, and capture comparison |
@@ -320,6 +325,7 @@ cargo run -p fireshark-mcp
 | Streams | `list_streams`, `get_stream`, `get_stream_payload` |
 | Capture overview | `summarize_capture` |
 | Comparison | `compare_captures` |
+| Cases | `export_case`, `verify_case` |
 | Audit | `audit_capture`, `list_findings`, `explain_finding`, `escalate_finding` |
 | TLS | `get_certificates` |
 
@@ -399,11 +405,11 @@ A typical analysis session through MCP:
 | Surface | Packet limit | Behavior |
 |---------|-------------|----------|
 | `summary`, `detail`, `stats`, `issues`, `follow`, `search` | None -- streaming | Processes any capture size |
-| `audit` | 100,000 (configurable via `--max-packets`) | Rejects capture if exceeded |
+| `audit`, `case` | 100,000 (configurable via `--max-packets`) | Rejects capture if exceeded |
 | MCP tools | 100,000 (configurable via `max_packets` parameter in `open_capture`) | Rejects capture if exceeded |
 | tshark backend | None | Loads whatever tshark outputs |
 
-The streaming CLI commands (`summary`, `detail`, `stats`, `issues`, `follow`) iterate packets one at a time and have no memory limit. The `audit` command and MCP tools load all packets into memory for indexing and cross-referencing, so they enforce a configurable packet limit (default 100,000).
+The streaming CLI commands (`summary`, `detail`, `stats`, `issues`, `follow`) iterate packets one at a time and have no memory limit. The `audit` and `case` commands and MCP tools load all packets into memory for indexing and cross-referencing, so they enforce a configurable packet limit (default 100,000).
 
 To analyze larger captures:
 

@@ -1,3 +1,4 @@
+use fireshark_backend::case::{CaseManifest, CaseQuery, CaseVerification};
 use rmcp::{
     ErrorData, Json, ServerHandler, ServiceExt,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
@@ -85,6 +86,52 @@ impl FiresharkMcpServer {
             .await
             .map(Json)
             .map_err(tool_error)
+    }
+
+    #[tool(
+        description = "Export an offline case manifest from the open snapshot. Returns metadata and findings without packet bytes or notes. No files are written."
+    )]
+    async fn export_case(
+        &self,
+        Parameters(request): Parameters<ExportCaseRequest>,
+    ) -> McpResult<CaseManifest> {
+        let capture = self
+            .tools
+            .acquire_capture(&request.session_id)
+            .await
+            .map_err(tool_error)?;
+        tokio::task::spawn_blocking(move || {
+            CaseManifest::export(
+                &capture,
+                CaseQuery {
+                    profile: request.profile,
+                    filter: request.filter,
+                },
+            )
+        })
+        .await
+        .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
+        .map(Json)
+        .map_err(|e| ErrorData::invalid_params(e.to_string(), None))
+    }
+
+    #[tool(
+        description = "Verify the source hash and replay a case against a session. Open the source in a fresh session to check the file currently on disk."
+    )]
+    async fn verify_case(
+        &self,
+        Parameters(request): Parameters<VerifyCaseRequest>,
+    ) -> McpResult<CaseVerification> {
+        let capture = self
+            .tools
+            .acquire_capture(&request.session_id)
+            .await
+            .map_err(tool_error)?;
+        tokio::task::spawn_blocking(move || request.manifest.verify(&capture))
+            .await
+            .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
+            .map(Json)
+            .map_err(|e| ErrorData::invalid_params(e.to_string(), None))
     }
 
     #[tool(description = "Describe an existing analysis session")]
@@ -452,6 +499,21 @@ struct OpenCaptureRequest {
     backend: Option<String>,
     /// Maximum number of packets to load (default 100,000, capped at 1,000,000).
     max_packets: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+struct ExportCaseRequest {
+    session_id: String,
+    /// Optional full-capture audit profile (security, quality or dns).
+    profile: Option<String>,
+    /// Independent packet display filter, recorded as matches_filter on each frame.
+    filter: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+struct VerifyCaseRequest {
+    session_id: String,
+    manifest: CaseManifest,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

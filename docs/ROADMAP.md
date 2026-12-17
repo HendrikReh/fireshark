@@ -27,7 +27,7 @@ Fireshark v0.10.0 is the offline baseline. **v0.11 is in development.** The foll
 
 ## v0.11 — Forensic correctness
 
-The first two changes address failures reproduced in v0.10.0. They can be verified independently of the remaining release goals.
+The first two changes address failures reproduced in v0.10.0. The [case handoff guide](stakeholders/user.md#export-and-verify-an-offline-case) and [MCP reference](references/mcp-server.md#offline-cases) explain how to replay the same investigation in both interfaces.
 
 | Investigation | Required behavior |
 |---|---|

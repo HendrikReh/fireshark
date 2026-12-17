@@ -10,6 +10,7 @@ Fireshark ships two binaries: `fireshark` (CLI) and `fireshark-mcp` (MCP server)
 | Packet detail | `detail` (layer tree + color hex dump) | `get_packet` (structured JSON) | Parity (different format) |
 | Capture statistics | `stats` | `summarize_capture` + `summarize_protocols` + `top_endpoints` | Parity |
 | Decode issue listing | `issues` | `list_decode_issues` | Parity |
+| Offline case handoff | `case export`, `case verify` | `export_case`, `verify_case` | Parity |
 | Security audit | `audit --profile` | `audit_capture` with profile | Parity |
 | Stream follow | `follow <id>` | `get_stream` | Parity |
 | Stream reassembly | `follow --payload`, `follow --http` | `get_stream_payload` | Parity |
@@ -34,7 +35,7 @@ Fireshark ships two binaries: `fireshark` (CLI) and `fireshark-mcp` (MCP server)
 
 ## Command Reference
 
-### CLI (9 commands)
+### CLI (10 commands)
 
 | Command | Purpose |
 |---------|---------|
@@ -43,6 +44,7 @@ Fireshark ships two binaries: `fireshark` (CLI) and `fireshark-mcp` (MCP server)
 | `stats` | Capture statistics (packets, streams, protocols, endpoints) |
 | `issues` | List decode issues |
 | `audit` | Run security audit heuristics |
+| `case` | Export a JSON manifest or verify it against the original source |
 | `follow` | Follow a TCP/UDP stream (with optional reassembly) |
 | `diff` | Compare two capture files |
 | `search` | Multi-criteria packet search |
@@ -57,6 +59,7 @@ Fireshark ships two binaries: `fireshark` (CLI) and `fireshark-mcp` (MCP server)
 | Streams | `list_streams`, `get_stream`, `get_stream_payload` |
 | Overview | `summarize_capture` |
 | Comparison | `compare_captures` |
+| Cases | `export_case`, `verify_case` |
 | Audit | `audit_capture`, `list_findings`, `explain_finding`, `escalate_finding` |
 | TLS | `get_certificates` |
 

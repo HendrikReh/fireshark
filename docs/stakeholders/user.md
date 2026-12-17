@@ -190,6 +190,40 @@ For precise timing, read `timestamp_ticks` as a decimal integer. Divide by
 when the high bit is set. Add `timestamp_offset_seconds` to get Unix seconds.
 Simple packet blocks have no timestamp. Classic pcap uses section and interface 0.
 
+### Export and verify an offline case
+
+Keep the original capture unchanged and save the manifest to a new file.
+Give the recipient both files through a trusted channel.
+
+```bash
+fireshark case export capture.pcapng case.json --profile security --filter 'tcp and port 443'
+fireshark case verify capture.pcapng case.json
+```
+
+Export refuses to overwrite an existing path. The default profile runs all
+native rules. Choose `security`, `quality` or `dns` to narrow the audit.
+The independent display filter marks `matches_filter` in the frame map.
+The audit always examines the full capture. Both commands accept `--max-packets`.
+
+The JSON manifest records the SHA-256 digest of the original file, its size,
+schema, tool and rule versions, executed rules, queries, source coordinates,
+stream membership and findings. An undecodable record retains its frame
+number and error with a null packet index. The map flags truncation and
+retains decode issues. When present, pcapng capture filters retain their
+original encoding byte and data. Packet, interface and OS drop reports may
+overlap. A null `drop_reports` means loss is unknown.
+
+Verification reads the supplied capture, checks the digest and versions,
+and replays the queries. A successful run prints JSON with the reproduced
+findings. A mismatch exits with an error. A renamed copy can verify because
+the digest identifies the source. Keep a trusted copy of the manifest.
+Replay checks consistency and provides no signature or proof of authorship.
+
+The manifest omits packet bytes and analyst notes. Store notes separately,
+keyed by source digest and finding ID. Treat manifests as sensitive because
+they can contain addresses, filenames and filters. See the [MCP tools](../references/mcp-server.md#offline-cases)
+for session-based handoff.
+
 ### Checksum Validation
 
 Fireshark validates IPv4 header, TCP, and UDP checksums during dissection. If a checksum does not match the computed value, a `ChecksumMismatch` decode issue is recorded on the packet. Zero checksums (common when NIC offload is enabled, meaning the checksum was computed by hardware after capture) are skipped — they are not flagged as errors.
@@ -729,11 +763,11 @@ Server: { status: "closed" }
 | Surface | Packet limit | Behavior |
 |---------|-------------|----------|
 | `summary`, `detail`, `stats`, `issues`, `follow` | None -- streaming | Processes any capture size |
-| `audit` CLI command | 100,000 (configurable via `--max-packets`) | Rejects capture if exceeded |
+| `audit` and `case` CLI commands | 100,000 (configurable via `--max-packets`) | Rejects capture if exceeded |
 | MCP `open_capture` | 100,000 (configurable via `max_packets` parameter) | Rejects capture if exceeded |
 | tshark backend | None | Loads whatever tshark outputs |
 
-The streaming CLI commands (`summary`, `detail`, `stats`, `issues`, `follow`) iterate packets one at a time and have no memory limit. The `audit` command and MCP tools load all packets into memory for indexing and cross-referencing, so they enforce a configurable packet limit (default 100,000).
+The streaming CLI commands (`summary`, `detail`, `stats`, `issues`, `follow`) iterate packets one at a time and have no memory limit. The `audit` and `case` commands and MCP tools load all packets into memory for indexing and cross-referencing, so they enforce a configurable packet limit (default 100,000).
 
 To analyze larger captures:
 

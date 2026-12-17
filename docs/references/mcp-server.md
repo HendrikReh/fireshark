@@ -16,6 +16,7 @@ Complete reference for the fireshark MCP server — installation, configuration,
   - [Streams](#streams) — `list_streams`, `get_stream`
   - [Capture Overview](#capture-overview) — `summarize_capture`
   - [Security Audit](#security-audit) — `audit_capture`, `list_findings`, `explain_finding`, `escalate_finding`
+  - [Offline Cases](#offline-cases) — `export_case`, `verify_case`
   - [Capture Comparison](#capture-comparison) — `compare_captures`
   - [tshark-Backed Tools](#tshark-backed-tools) — `get_stream_payload`, `get_certificates`
 - [Example Workflow](#example-workflow)
@@ -137,7 +138,11 @@ List packet summaries with optional filtering.
 | `has_issues` | boolean | no | Filter to packets with/without decode issues |
 | `filter` | string | no | Display filter expression (e.g., `"tcp and port 443"`) |
 
-Returns: list of `PacketSummaryView` (index, timestamp, protocol, source, destination, length)
+Each `PacketSummaryView` includes the zero-based decoded `index`, original
+`frame` reference, native `stream_id` where available, timestamp, protocol,
+endpoints and lengths. Use `frame.frame_number` for one-based CLI lookups and
+`index` for `get_packet`. Audit evidence carries both `frame_numbers` and
+`packet_indexes`.
 
 #### `get_packet`
 
@@ -307,6 +312,26 @@ Mark a finding as escalated with analyst notes.
 | `notes` | string | yes | Analyst notes |
 
 Returns: updated `FindingView` with `escalated: true`
+
+### Offline Cases
+
+#### `export_case`
+
+Pass `session_id` and optionally `profile` and `filter`. The result is a
+[case manifest](../stakeholders/user.md#export-and-verify-an-offline-case)
+for the open snapshot. Save the structured result as JSON on the client to
+use it with `fireshark case verify`. The server writes no files. Escalations
+and notes remain in the session. The response includes one row per source
+frame and can exceed a client's message limit for large captures.
+
+#### `verify_case`
+
+Pass `session_id` and the complete `manifest` object from CLI or MCP.
+Open the original capture in a **fresh session** first to verify the current
+file on disk. Existing sessions keep the bytes and digest observed at open.
+Success returns `verified`, `source_sha256`, `frame_count` and reproduced
+`findings`. A changed digest, incompatible version or inconsistent replay
+returns a tool error.
 
 ### Capture Comparison
 

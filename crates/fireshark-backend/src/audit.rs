@@ -55,13 +55,22 @@ impl AuditEngine {
     }
 
     pub fn audit_with_profile(capture: &AnalyzedCapture, profile: Option<&str>) -> Vec<Finding> {
+        Self::run_with_rules(capture, profile).0
+    }
+
+    pub(crate) fn run_with_rules(
+        capture: &AnalyzedCapture,
+        profile: Option<&str>,
+    ) -> (Vec<Finding>, Vec<&'static str>) {
         let mut findings = Vec::new();
+        let mut rules = Vec::new();
 
         let run_all = profile.is_none();
         let p = profile.unwrap_or("");
 
         // Quality profile: decode issues, unknown traffic
         if run_all || p == "quality" {
+            rules.extend(["decode-issues", "unknown-traffic"]);
             if let Some(finding) = audit_decode_issues(capture) {
                 findings.push(finding);
             }
@@ -72,6 +81,12 @@ impl AuditEngine {
 
         // Security profile: scan activity, suspicious ports, cleartext, connection anomalies
         if run_all || p == "security" {
+            rules.extend([
+                "scan-activity",
+                "suspicious-ports",
+                "cleartext",
+                "connection-anomalies",
+            ]);
             findings.extend(audit_scan_activity(capture));
             findings.extend(audit_suspicious_ports(capture));
             findings.extend(audit_cleartext(capture));
@@ -80,13 +95,14 @@ impl AuditEngine {
 
         // DNS profile: DNS tunneling, NXDOMAIN storms
         if run_all || p == "dns" {
+            rules.extend(["dns-tunneling", "nxdomain-storm"]);
             findings.extend(audit_dns_tunneling(capture));
             if let Some(finding) = audit_nxdomain_storm(capture) {
                 findings.push(finding);
             }
         }
 
-        findings
+        (findings, rules)
     }
 }
 

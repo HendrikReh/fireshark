@@ -49,6 +49,13 @@ The server speaks MCP over stdin/stdout. Connect with any MCP-compatible client.
 |------|-------------|
 | `summarize_capture` | Single-call capture summary: packets, streams, protocols, endpoints, timestamps, audit findings |
 
+### Offline Cases
+
+| Tool | Purpose |
+|------|---------|
+| `export_case` | Return the session's [JSON manifest](../../docs/references/mcp-server.md#offline-cases) without notes or payload bytes |
+| `verify_case` | Compare the digest and replay the recorded queries against a session. Open a fresh session to check the file on disk. |
+
 ### Comparison
 
 | Tool | Description |

@@ -12,6 +12,7 @@ pub mod analysis;
 pub mod audit;
 mod backend;
 mod capture;
+pub mod case;
 pub mod compare;
 mod native;
 pub mod reassembly;

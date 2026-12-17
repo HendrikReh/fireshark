@@ -11,12 +11,13 @@ This crate defines the foundational types that all other fireshark crates depend
 - **`Frame`** / **`FrameBuilder`** — raw captured frame with timestamp, captured length, original wire length, and raw bytes
 - **`Packet`** — decoded packet containing layers, decode issues, and optional layer byte spans
 - **`Layer`** — enum wrapping typed protocol layer structs (`EthernetLayer`, `Ipv4Layer`, `TcpLayer`, etc.)
+- **`FrameOrigin`** / **`CaptureTimestamp`** — original source position, clock ticks, resolution and signed offset
 - **`LayerSpan`** — byte offset and length marking where a layer lives in the raw frame data
 - **`Pipeline`** / **`DecodedFrame`** — generic iterator that pairs frames with decoded packets
 - **`TrackingPipeline`** — wraps `Pipeline`, assigns stream IDs via `StreamTracker` during iteration
 - **`StreamKey`** — canonical 5-tuple (lower addr/port, higher addr/port, protocol) identifying a bidirectional conversation
 - **`StreamMetadata`** — per-stream statistics: packet count, byte count, first/last seen timestamps
-- **`StreamTracker`** — maps `StreamKey` values to monotonic `u32` stream IDs, accumulates per-stream metadata
+- **`StreamTracker`** — assigns monotonic IDs to UDP tuples and successive TCP connections, preserving statistics for each connection
 - **`PacketSummary`** — one-line summary with protocol, endpoints, ports, timestamp, and length
 - **`DecodeIssue`** — structured error with kind (truncated/malformed/checksum mismatch) and byte offset. `DecodeIssueKind::ChecksumMismatch` is produced when IPv4 header, TCP, or UDP checksums fail validation (zero checksums from NIC offload are skipped)
 

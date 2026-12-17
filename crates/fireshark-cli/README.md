@@ -80,6 +80,15 @@ fireshark audit --profile quality capture.pcap
 
 Available profiles: `security`, `dns`, `quality`. Omitting `--profile` runs all heuristics.
 
+### `case`
+
+Save metadata, queries and findings to a new manifest. Keep the original capture alongside it for [verification](../../docs/stakeholders/user.md#export-and-verify-an-offline-case).
+
+```bash
+fireshark case export capture.pcap case.json --profile security --filter tcp
+fireshark case verify capture.pcap case.json
+```
+
 ### `diff`
 
 Compare two capture files to identify new/missing hosts, protocols, and ports.
