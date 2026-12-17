@@ -253,7 +253,7 @@ Run heuristic security audit.
 
 Returns: list of `FindingView`
 
-**Audit heuristics (8):**
+**Audit findings by profile**
 
 | Heuristic | Category | Profile | Severity |
 |-----------|----------|---------|----------|
@@ -261,10 +261,17 @@ Returns: list of `FindingView`
 | Unknown traffic dominance | `unknown_traffic` | quality | medium |
 | Endpoint fan-out (scan detection) | `scan_activity` | security | high |
 | Suspicious destination ports | `suspicious_ports` | security | medium |
-| Cleartext credential exposure | `cleartext_credentials` | security | high |
+| HTTP request or Telnet negotiation | `cleartext_protocol` | security | low |
+| Visible authentication field or command | `cleartext_credentials` | security | high |
 | Connection anomalies (SYN without SYN-ACK, RST storm, half-open) | `connection_anomaly` | security | medium/low |
 | DNS tunneling indicators | `dns_tunneling` | dns | high |
 | NXDOMAIN storm (DGA/malware) | `dns_anomaly` | dns | high |
+
+The cleartext check considers complete lines in individual TCP segments.
+HTTP Basic and Bearer authorization headers, FTP or POP3 PASS commands and
+IMAP LOGIN commands produce high-severity findings. Values are omitted from
+findings. A split message may go undetected. A credential finding describes
+visible authentication material and makes no claim about a successful login.
 
 #### `list_findings`
 
@@ -320,7 +327,9 @@ These tools require tshark to be installed.
 
 #### `get_stream_payload`
 
-Get reassembled TCP stream payload.
+Reassemble the native TCP stream returned by `list_streams`. The server
+uses the session's original frames even if the capture path changes. UDP,
+missing streams and ambiguous mappings fail without returning payload bytes.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
@@ -328,7 +337,9 @@ Get reassembled TCP stream payload.
 | `stream_id` | integer | yes | Stream ID |
 | `mode` | string | no | `"tcp"` (default) or `"http"` |
 
-Returns: `StreamPayloadView` with directional segments (hex-encoded for TCP, ASCII for HTTP)
+The result is a `StreamPayloadView` with the native stream ID, endpoints and
+directional segments. Both modes return `data_hex`. HTTP mode encodes the
+TShark ASCII rendering. An empty stream has no segments.
 
 #### `get_certificates`
 

@@ -105,7 +105,7 @@ Stream 0: TCP 192.0.2.10:51514 ↔ 198.51.100.20:443
    3  2024-01-15T10:30:45.300Z  TCP    192.0.2.10:51514       -> 198.51.100.20:443        54
 ```
 
-The stream header shows the conversation's protocol, endpoints, packet/byte count, and duration. Use `fireshark stats` to discover available stream IDs.
+The stream header shows the conversation's protocol, endpoints, packet/byte count, and duration. Use `fireshark summary capture.pcap --json` to find the native `stream_id`.
 
 #### Stream Reassembly (requires tshark)
 
@@ -120,6 +120,21 @@ fireshark follow capture.pcap 0 --http
 ```
 
 The `--payload` flag shows the reassembled TCP payload as a hex dump, reconstructing the byte stream from individual TCP segments. The `--http` flag shows the HTTP request and response for HTTP streams. Both flags require tshark to be installed.
+
+Use the same native stream ID with either flag. Fireshark writes the selected
+Ethernet frames to an anonymous temporary file and passes it to TShark.
+Allow temporary space for the selected conversation. UDP and ambiguous
+conversations, including a reused tuple that TShark splits into multiple
+connections, produce an error. Ordinary `follow` still works without TShark.
+
+### Interpret cleartext findings
+
+`fireshark audit capture.pcap --profile security` distinguishes a low-severity
+HTTP request or Telnet negotiation from a high-severity observation of an
+authentication field. A handshake on a service port is insufficient evidence.
+Findings omit the authentication value. Raw packets and reassembled payloads
+can still contain it. See the [audit reference](../references/mcp-server.md#security-audit)
+for the recognized messages and limits.
 
 ### TLS Certificate Extraction
 

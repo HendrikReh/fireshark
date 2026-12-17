@@ -4,8 +4,8 @@
 
 [![Version](https://img.shields.io/badge/version-0.10.0-blue)]()
 [![Rust](https://img.shields.io/badge/rust-1.85%2B-orange?logo=rust)](https://www.rust-lang.org/)
-[![Tests](https://img.shields.io/badge/tests-508%20passing-brightgreen)]()
-[![Status](https://img.shields.io/badge/phase-walk-blue)]()
+[![Tests](https://img.shields.io/badge/tests-518%20passing-brightgreen)]()
+[![Status](https://img.shields.io/badge/development-v0.11-blue)](docs/ROADMAP.md)
 
 Packet analyzer built for LLMs and humans. Rust-native protocol dissection with an MCP server for AI-driven security audits and a color-coded CLI for direct analysis.
 
@@ -26,7 +26,9 @@ Packet analyzer built for LLMs and humans. Rust-native protocol dissection with 
 
 ## Elevator Pitch
 
-Fireshark gives an LLM the same analytical toolkit a human analyst gets from Wireshark — packet queries, protocol decoding, display filters, stream tracking, stream reassembly, certificate extraction, finding escalation, and security audit heuristics — through structured MCP tool calls. For humans, it's a fast, color-coded CLI with 9 commands that decodes 11 protocols, follows TCP/UDP conversations with payload reassembly, runs 8 automated security checks, validates checksums (IPv4 and IPv6), and exports results as JSON. Everything is library-first: one Rust workspace, 8 crates, 508 tests, zero unsafe code.
+Fireshark helps analysts and assistants investigate offline packet captures through a color-coded CLI and a structured MCP server. Search packets, filter conversations, inspect findings and compare captures. Optional TShark integration adds TCP and HTTP reassembly and TLS certificate extraction.
+
+The [roadmap](docs/ROADMAP.md) starts with reliable evidence in v0.11 and builds toward application-aware monitoring on Apple silicon. Live recording and the native Mac interface are planned.
 
 ## Why native dissectors when tshark exists?
 
@@ -442,7 +444,10 @@ cargo fuzz run fuzz_capture_reader -- -max_total_time=60
 | **Crawl** | Offline capture parsing, dissection, CLI, MCP server, display filters, stream tracking | Complete |
 | **Walk** | tshark backend, capture comparison, JSON export, checksum validation (IPv4+IPv6), tshark stream reassembly, TLS certificate extraction | Complete |
 | **Run** | String filters, audit profiles, HTTP dissector, finding escalation, IPv6 extension headers, DNS compression pointers, RFC compliance hardening, CLI/MCP feature parity | Complete |
-| **v1.0** | Live capture backends (libpcap, AF_PACKET), BPF capture filters | Planned |
+| **v0.11** | Forensic correctness, reliable reassembly, evidence-based audit and case verification | In development |
+| **v0.12–0.13** | Apple trace import, process attribution and indexed history | Planned |
+| **v1.0** | Live monitoring, BPF capture filters and bounded packet recording | Planned |
+| **v1.1–2.0** | Native macOS timeline, behavioral comparisons and optional local AI assistance | Planned |
 
 ## Design Rules
 
@@ -483,4 +488,4 @@ Copyright 2026 Hendrik Reh <hendrik.reh@blacksmith-consulting.ai>. See [`COPYRIG
 
 ---
 
-**Version:** 0.10.0 | **Last updated:** 2026-03-19 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Version:** 0.10.0 | **Last updated:** 2026-12-17 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
