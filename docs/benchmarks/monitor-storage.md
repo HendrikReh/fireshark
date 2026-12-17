@@ -65,6 +65,8 @@ A regression test interrupts a child process after dirty database pages reach th
 
 The results apply to these offline files and one machine. A process interruption does not simulate loss of device power. The tests cannot establish sustained live throughput, energy use or a guarantee against scheduling stalls. Unpaced bursts still lose frames.
 
+The [large-frame burst study](monitor-bursts.md) measures the subsequent changes to database page writes and repeats the paced comparisons on a busy machine.
+
 ## Reproduction
 
 Build `14e9eb3`, `b172d4e` and `0c84ad6` with `cargo build --release --locked --workspace` in separate checkouts. For the first two builds also run `cargo test --release --locked -p fireshark-monitor --lib --no-run` and use the printed test executable paths. Set `PREVIOUS` and `HISTORICAL` to the first and third CLI paths, and `PREVIOUS_TEST` and `UPDATED_TEST` to the two test executables. Use absolute paths. Run from the updated checkout with both candidate executables on the volume under test.
