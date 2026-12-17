@@ -141,6 +141,7 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
     let mut feed = grant.open()?;
     let packets = recorder.map(|r| writer::Writer::spawn(r, packet_stats.clone()));
     let start = Instant::now();
+    let expires = start + Duration::from_secs(grant.duration_secs.into());
     let baseline = usage::Usage::sample();
     let status = Status {
         id,
@@ -225,12 +226,15 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
                         if !send.flush() {
                             break;
                         }
-                        wait_until(due);
+                        wait_until(due.min(expires));
                         sample = Instant::now();
                         max_wake_lag = max_wake_lag.max(sample.saturating_duration_since(due));
                     }
                     max_reader_lag = max_reader_lag.max(sample.saturating_duration_since(due));
-                    if cancel.load(Relaxed) {
+                    // A blocked checkpoint cannot extend the paced grant.
+                    // Exclude the first frame at or beyond its deadline and
+                    // drain only the earlier, already admitted group.
+                    if sample >= expires || due >= expires || cancel.load(Relaxed) {
                         break;
                     }
                     scheduled_ns = ns;
@@ -308,14 +312,27 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
                     .ok()
                     .and_then(|v| serde_json::from_reader::<_, String>(v.take(256)).ok())
             );
+            let expired = |status: &Status| {
+                Instant::now() >= expires
+                    || now_ms().saturating_sub(status.started_ms)
+                        >= 1000 * u64::from(grant.duration_secs)
+            };
             let pending = owner.with(|state| {
-                checkpoint_span!(
-                    held,
-                    state
-                        .flows
-                        .as_mut()
-                        .and_then(|flows| flows.take_due(now_ms()))
-                )
+                checkpoint_span!(held, {
+                    // Once a stop is known, leave pending rows to the final
+                    // drain. Do not start a blocking periodic transaction.
+                    stopping = stop.as_ref() == Some(&state.status.id)
+                        || state.error.is_some()
+                        || expired(&state.status);
+                    if stopping {
+                        None
+                    } else {
+                        state
+                            .flows
+                            .as_mut()
+                            .and_then(|flows| flows.take_due(now_ms()))
+                    }
+                })
             });
             // The reader can keep decoding into the next interval. Only the
             // worker flushes, so the two intervals cannot commit out of order.
@@ -342,7 +359,9 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
                         }
                     }
                     update(status);
-                    if let (Some(recorder), Some(stats)) = (packets.as_mut(), &mut status.packets)
+                    if !stopping
+                        && let (Some(recorder), Some(stats)) =
+                            (packets.as_mut(), &mut status.packets)
                         && let Err(e) = checkpoint_span!(
                             writer_tick,
                             recorder.tick(status.queue_loss, status.kernel.clone(), stats)
@@ -365,12 +384,8 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
                     );
                     let changed = counts != last_counts;
                     last_counts = counts;
-                    let stop_now = stop.as_ref() == Some(&status.id)
-                        || start.elapsed().as_secs() >= u64::from(grant.duration_secs)
-                        || now_ms().saturating_sub(status.started_ms)
-                            >= 1000 * u64::from(grant.duration_secs)
-                        || error.is_some();
-                    (changed.then(|| status.clone()), stop_now)
+                    let stop_now = stopping || error.is_some() || expired(status);
+                    ((changed && !stop_now).then(|| status.clone()), stop_now)
                 })
             });
             // The worker is the sole publisher. Release the decoder before

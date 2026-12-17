@@ -33,6 +33,31 @@ fn offline_idle_wait_is_interruptible_and_rate_limits_are_validated() {
 }
 
 #[test]
+fn paced_duration_excludes_a_frame_due_at_expiry() {
+    // At 1 Mbit/s the two records are due at 500 ms and 1,000 ms.
+    let pcap = support::write_single_packet_pcap(&vec![0; 62_500]);
+    let mut bytes = fs::read(pcap.path()).unwrap();
+    bytes.extend_from_within(24..);
+    fs::write(pcap.path(), bytes).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("monitor");
+    let file = tmp.path().join("policy");
+    save(
+        &file,
+        &json!({
+            "directory":dir, "source":{"kind":"replay","path":pcap.path(),"rate_mbps":1},
+            "duration_secs":1,"snaplen":128
+        }),
+    );
+    answer("start", &file);
+    let status = finished(&dir);
+    assert_eq!(status["received"], 1);
+    assert_eq!(status["processed"], 1);
+    assert_eq!(status["pacing"]["scheduled_ns"], 500_000_000);
+    assert_eq!(status["queue_loss"], 0);
+}
+
+#[test]
 fn paced_limit_drains_the_last_frames_and_reports_wire_time() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().join("monitor");
