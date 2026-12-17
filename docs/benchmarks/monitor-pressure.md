@@ -60,7 +60,7 @@ The 64-byte fixture has 1,000,000 frames per worker and the 512-byte fixture has
 
 In the first external 64-byte series the update stored 253,451 more frames. In the repeat it stored 1,386,395 fewer. On the update, 2,839,189 of 2,839,590 input drops in the repeat were already late at admission. Maximum reader lag reached 203 ms. The two external series together recorded **1,132,944 fewer frames** on the update. Under CPU load the two series together recorded 572,745 more, with delivery p95 rising from 532.90 to 541.85 ms for CPU only and 527.28 to 535.20 ms with competing writes. These results leave the loaded replay tail open in `fireshark-zl4`.
 
-The internal 512-byte input drops occurred in one group. Checkpoints lasted up to 101 ms and overlapped 90,391 of its 90,447 losses. The external 512-byte losses also came from one group. Checkpoint and late-arrival counters can overlap. They cannot establish why a thread was delayed. `fireshark-3pf` tracks long syncs and checkpoint stalls.
+The internal 512-byte input drops occurred in one group. Checkpoints lasted up to 101 ms and overlapped 90,391 of its 90,447 losses. The external 512-byte losses also came from one group. Checkpoint and late-arrival counters can overlap. They cannot establish why a thread was delayed. The [checkpoint and rotation follow-up](monitor-sync.md) separates flow I/O, packet syncs and decoder lock time.
 
 ## Writer timing
 
