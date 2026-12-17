@@ -4,7 +4,7 @@
 
 [![Version](https://img.shields.io/badge/version-0.10.0-blue)]()
 [![Rust](https://img.shields.io/badge/rust-1.85%2B-orange?logo=rust)](https://www.rust-lang.org/)
-[![Tests](https://img.shields.io/badge/tests-582%20passing-brightgreen)]()
+[![Tests](https://img.shields.io/badge/tests-587%20passing-brightgreen)]()
 [![Status](https://img.shields.io/badge/development-v1.0-blue)](docs/ROADMAP.md)
 
 Packet analyzer built for LLMs and humans. Rust-native protocol dissection with an MCP server for AI-driven security audits and a color-coded CLI for direct analysis.

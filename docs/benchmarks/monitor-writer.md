@@ -2,6 +2,8 @@
 
 On an Apple M4 Pro, the updated recorder stored **28.6% more frames** across 18 unpaced replays. Median peak worker memory fell at all three frame sizes. The largest bursts still overwhelmed the writer. Paced 64-byte input loss increased.
 
+The [follow-up replay study](monitor-pacing.md) measures the input queue fix, actual delivery times and remaining intermittent drops.
+
 ## Paired replay
 
 The [72 trial results](monitor-writer.jsonl) compare release builds of `0c84ad6` and `0d1ecd5` on macOS 27.0.1 with 64 GiB of RAM. Both builds replayed identical synthetic UDP files with 64 flows, in alternating order, in fresh private directories. Six repetitions of 65,536 frames supplied 393,216 frames per build per row. The [earlier study](monitor-ring.md) used the same harness. These comparisons use a fresh baseline because short runs are sensitive to scheduling, power and thermal conditions.
