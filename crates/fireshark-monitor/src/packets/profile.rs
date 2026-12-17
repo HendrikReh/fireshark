@@ -10,6 +10,40 @@ thread_local! {
     static JOURNAL:std::cell::RefCell<Option<PathBuf>>=const {std::cell::RefCell::new(None)};
 }
 
+#[derive(Default, Copy, Clone, serde::Serialize)]
+pub(crate) struct JournalIo {
+    requests: u64,
+    writes: u64,
+    bytes: u64,
+    syncs: u64,
+}
+
+thread_local! {
+    static IO: Cell<JournalIo> = Cell::default();
+}
+
+#[cfg(unix)]
+pub(crate) fn journal_request() {
+    let mut io = IO.get();
+    io.requests += 1;
+    IO.set(io);
+}
+
+#[cfg(unix)]
+pub(crate) fn journal_write(len: usize) {
+    let mut io = IO.get();
+    io.writes += 1;
+    io.bytes += len as u64;
+    IO.set(io);
+}
+
+#[cfg(unix)]
+pub(crate) fn journal_sync() {
+    let mut io = IO.get();
+    io.syncs += 1;
+    IO.set(io);
+}
+
 pub(crate) fn sealed() {
     STORED.set(Some(Instant::now()));
 }
@@ -26,6 +60,30 @@ pub(crate) fn before_commit() {
             COMMIT.set(Some((at, bytes, Instant::now())));
         }
     })
+}
+
+#[cfg(unix)]
+#[test]
+fn large_replacement_combines_journal_writes_without_skipping_syncs() {
+    let (_temp, grant) = super::tests::setup();
+    let store = Store::open(&grant.directory, "packets.sqlite", 4 << 20, 60, true).unwrap();
+    store
+        .db
+        .execute(
+            "INSERT INTO records VALUES (1,'old',1,2,1,zeroblob(1048576))",
+            [],
+        )
+        .unwrap();
+    IO.take();
+    store
+        .db
+        .execute("UPDATE records SET data=randomblob(1048576)", [])
+        .unwrap();
+    let io = IO.take();
+    assert!(io.bytes >= 1 << 20);
+    assert!(io.writes >= io.bytes.div_ceil(64 << 10));
+    assert!(io.requests > 10 * io.writes);
+    assert!(io.syncs >= 2);
 }
 
 // Partition by committed segment, so timing excludes the per-packet clocks
@@ -51,6 +109,7 @@ fn recording_costs() {
     let mut results = Vec::new();
     let mut capacity = 0;
     for index in 0..96 {
+        IO.take();
         let start = Instant::now();
         let mut capacity_changes = 0;
         for _ in 0..684 {
@@ -78,6 +137,7 @@ fn recording_costs() {
             "hash_ns":(sealed-encrypted).as_nanos(),
             "sqlite_ns":(before-sealed).as_nanos(),
             "journal_bytes":bytes,
+            "journal_io":IO.take(),
             "commit_ns":(end-after).as_nanos()
         }));
     }

@@ -2,6 +2,9 @@
 use super::*;
 use rusqlite::{Connection, ErrorCode, OpenFlags, params};
 
+#[cfg(unix)]
+mod journal;
+
 pub(crate) struct Store {
     pub db: Connection,
     age_ms: u64,
@@ -56,10 +59,17 @@ impl Store {
                 ));
             }
         }
-        let db = Connection::open_with_flags(
-            path,
-            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-        )?;
+        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+        #[cfg(unix)]
+        let buffered = (create && file == "packets.sqlite")
+            .then(journal::name)
+            .flatten();
+        #[cfg(not(unix))]
+        let buffered: Option<&str> = None;
+        let db = match buffered {
+            Some(name) => Connection::open_with_flags_and_vfs(path, flags, name)?,
+            None => Connection::open_with_flags(path, flags)?,
+        };
         db.busy_timeout(Duration::from_secs(2))?;
         db.execute_batch(
             "PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY;

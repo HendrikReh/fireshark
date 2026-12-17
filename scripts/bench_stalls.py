@@ -26,6 +26,9 @@ def observe(pool, cli, root, source, mode, size, frames, workers):
                    input_loss=result["queue_loss"], writer_loss=packets.get("writer_queue_loss", 0),
                    storage_loss=packets.get("storage_loss", 0), stored=packets.get("stored_frames"),
                    ring_bytes=result["ring_bytes"], peak_bytes=usage["peak_footprint_bytes"],
+                   disk_write_bytes=usage["disk_write_bytes"], logical_write_bytes=usage["logical_write_bytes"],
+                   expired=packets.get("expired_segments"), segments=packets.get("segments"),
+                   largest_batch_bytes=packets.get("largest_batch_bytes"),
                    cpu_us=usage["cpu_us"], elapsed_ms=result["elapsed_ms"], pacing=timing)
 
 
