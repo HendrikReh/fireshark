@@ -14,6 +14,10 @@ const QUEUE_SLOTS: usize = 128;
 const SPARES: usize = 2;
 const BATCH_BYTES: usize = 16 * 1024 * 1024 / QUEUE_SLOTS;
 const MAX_FRAMES: usize = 512;
+// Keep the pre-compaction batching boundaries. A 512-byte run still
+// hands off at 224 frames (seven 16 KiB payload pages).
+const SLOT_OVERHEAD: usize = 72;
+const _: () = assert!(std::mem::size_of::<Snapshot>() <= SLOT_OVERHEAD);
 
 #[derive(Default)]
 struct Batch {
@@ -27,28 +31,44 @@ impl Batch {
     }
 
     fn fits(&self, n: usize) -> bool {
-        self.frames.len() < self.frames.capacity() && n <= self.data.capacity() - self.data.len()
+        self.frames.len() < self.frames.capacity() && n <= self.payload_limit() - self.data.len()
+    }
+
+    fn payload_limit(&self) -> usize {
+        BATCH_BYTES - self.frames.capacity() * SLOT_OVERHEAD
     }
 
     fn push(&mut self, frame: &Frame, ts: u64) -> Result<()> {
         let header = Snapshot::from_frame(frame, ts)?;
         if self.frames.is_empty() {
-            let stride = std::mem::size_of::<Snapshot>();
-            let capacity = (BATCH_BYTES / (stride + header.len)).min(MAX_FRAMES);
+            let capacity = (BATCH_BYTES / (SLOT_OVERHEAD + header.len as usize)).min(MAX_FRAMES);
             if capacity == 0 {
                 return Err(Error::Invalid("frame exceeds recording batch budget"));
             }
             // A recycled jumbo batch might have space for only one header.
             // Rebalance only on large changes in the first frame's size.
-            if !self.fits(header.len)
+            if !self.fits(header.len as usize)
                 || self.frames.capacity() * 2 < capacity
                 || capacity * 2 < self.frames.capacity()
             {
                 self.frames = Vec::with_capacity(capacity);
-                self.data = Vec::with_capacity(BATCH_BYTES - capacity * stride);
+                let bytes = if capacity == MAX_FRAMES {
+                    (capacity * (header.len as usize).max(64)).min(self.payload_limit())
+                } else {
+                    self.payload_limit()
+                };
+                self.data = Vec::with_capacity(bytes);
             }
-        } else if !self.fits(header.len) {
+        } else if !self.fits(header.len as usize) {
             return Err(Error::Invalid("recording batch full"));
+        }
+        // A short-frame batch need not reserve the entire slot. For a
+        // mixed batch grow once, wiping the old copy before releasing it.
+        if frame.data().len() > self.data.capacity() - self.data.len() {
+            let mut larger = Vec::with_capacity(self.payload_limit());
+            larger.extend_from_slice(&self.data);
+            clear_bytes(&mut self.data);
+            self.data = larger;
         }
         self.data.extend_from_slice(frame.data());
         self.frames.push(header);
@@ -60,7 +80,7 @@ impl Batch {
         let mut data = self.data.as_slice();
         self.frames.iter().map(move |meta| {
             // Each header length was taken from the very slice appended above.
-            let (current, rest) = data.split_at(meta.len);
+            let (current, rest) = data.split_at(meta.len as usize);
             data = rest;
             (meta, current)
         })
@@ -279,7 +299,7 @@ mod tests {
         for len in [512, 1500] {
             let (mut writer, rx) = writer(slots);
             let f = frame(len);
-            let per_batch = BATCH_BYTES / (len + std::mem::size_of::<Snapshot>());
+            let per_batch = if len == 512 { 224 } else { 83 };
             let queued = slots * per_batch;
             // Do not schedule a receiver until the producer has submitted
             // two full batches beyond capacity and started the final batch.
@@ -295,7 +315,7 @@ mod tests {
                 assert!(job.lost.is_none());
             }
             assert_eq!(retained, queued);
-            assert_eq!(reserved, slots * BATCH_BYTES);
+            assert!(reserved <= slots * BATCH_BYTES);
             writer.dispatch(None).unwrap();
             let last = rx.try_recv().unwrap();
             assert_eq!(
@@ -317,6 +337,30 @@ mod tests {
         assert_eq!(rx.recv().unwrap().batch.frames.len(), 1);
         writer.dispatch(None).unwrap();
         assert_eq!(rx.recv().unwrap().lost, Some((2, 4, 3)));
+    }
+
+    #[test]
+    fn short_batches_start_compact_and_grow_only_for_mixed_payloads() {
+        let short = frame(64);
+        let mut batch = Batch::default();
+        for n in 0..MAX_FRAMES {
+            batch.push(&short, n as u64).unwrap();
+        }
+        assert_eq!(batch.frames.len(), MAX_FRAMES);
+        assert_eq!(batch.data.capacity(), MAX_FRAMES * 64);
+        assert!(batch.bytes() <= BATCH_BYTES / 2);
+        assert!(!batch.fits(0));
+        batch.reset();
+        batch.push(&short, 1).unwrap();
+        let jumbo = frame(65535);
+        assert!(batch.fits(jumbo.captured_len()));
+        batch.push(&jumbo, 2).unwrap();
+        assert!(batch.bytes() <= BATCH_BYTES);
+        assert!(!batch.fits(65535));
+        let mut packets = batch.packets();
+        assert_eq!(packets.next().unwrap().1, short.data());
+        assert_eq!(packets.next().unwrap().1, jumbo.data());
+        assert!(packets.next().is_none());
     }
 
     #[test]

@@ -9,10 +9,7 @@ use pcap_file::{
     Endianness,
     pcapng::{
         PcapNgWriter,
-        blocks::{
-            enhanced_packet::EnhancedPacketBlock,
-            interface_description::{InterfaceDescriptionBlock, InterfaceDescriptionOption},
-        },
+        blocks::interface_description::{InterfaceDescriptionBlock, InterfaceDescriptionOption},
     },
 };
 use rusqlite::params;
@@ -148,7 +145,7 @@ pub(crate) struct Snapshot {
     interface: CaptureInterface,
     timestamp: Option<Duration>,
     original_len: u32,
-    pub len: usize,
+    pub len: u32,
     pub received: u64,
 }
 
@@ -166,7 +163,11 @@ impl Snapshot {
                 .original_len()
                 .try_into()
                 .map_err(|_| Error::Invalid("wire length overflow"))?,
-            len: f.data().len(),
+            len: f
+                .data()
+                .len()
+                .try_into()
+                .map_err(|_| Error::Invalid("capture length overflow"))?,
             received,
         })
     }
@@ -208,12 +209,35 @@ impl Batch {
             frames: 0,
         })
     }
-    fn push(&mut self, meta: &Snapshot, data: &[u8], timestamp: Duration) -> Result<()> {
-        let mut epb = EnhancedPacketBlock::default();
-        epb.timestamp = timestamp;
-        epb.original_len = meta.original_len;
-        epb.data = data.into();
-        self.writer.write_pcapng_block(epb)?;
+    fn push(&mut self, meta: &Snapshot, data: &[u8], ticks: u64) -> Result<()> {
+        // Each section has exactly one interface at nanosecond resolution
+        // and no per-packet options. Append the enhanced packet block in
+        // one pass, including the repeated size and zero alignment bytes.
+        let cap =
+            u32::try_from(data.len()).map_err(|_| Error::Invalid("capture length overflow"))?;
+        let size = cap
+            .checked_add(35)
+            .ok_or(Error::Invalid("packet block too large"))?
+            & !3;
+        let words = [
+            6,
+            size,
+            0,
+            (ticks >> 32) as u32,
+            ticks as u32,
+            cap,
+            meta.original_len,
+        ];
+        let header = if self.origin.2.little_endian {
+            words.map(u32::to_le_bytes)
+        } else {
+            words.map(u32::to_be_bytes)
+        };
+        let buffer = self.writer.get_mut();
+        buffer.extend_from_slice(header.as_flattened());
+        buffer.extend_from_slice(data);
+        buffer.extend_from_slice(&[0; 3][..(size - 32 - cap) as usize]);
+        buffer.extend_from_slice(&header[1]);
         self.frames += 1;
         self.last = meta.received;
         Ok(())
@@ -326,7 +350,7 @@ impl Recorder {
             )?);
         }
         if let Some(b) = &mut self.batch {
-            let Some(t) = o.timestamp.filter(|t| t.as_nanos() <= u64::MAX.into()) else {
+            let Some(t) = o.timestamp.and_then(|t| t.as_nanos().try_into().ok()) else {
                 stats.storage_loss += 1;
                 return self.gap(stats, now, now, "missing_packet_time", Some(1));
             };
@@ -613,6 +637,36 @@ mod tests {
             .original_len(3000)
             .build()
             .unwrap()
+    }
+
+    #[test]
+    fn packet_blocks_match_the_reference_writer_in_both_byte_orders() {
+        use pcap_file::pcapng::blocks::enhanced_packet::EnhancedPacketBlock;
+        let mut meta = Snapshot::from_frame(&sample(), 42).unwrap();
+        for little in [false, true] {
+            meta.interface.little_endian = little;
+            let mut actual = Batch::start(&meta, 42, 65535, Vec::new()).unwrap();
+            let mut reference = Batch::start(&meta, 42, 65535, Vec::new()).unwrap();
+            for (cap, ticks) in [
+                (0, 0),
+                (1, 1),
+                (2, 1 << 32),
+                (3, u64::MAX),
+                (64, 1_700_000_000_000_000_001),
+                (65535, 99),
+            ] {
+                let bytes = vec![0xa5; cap];
+                meta.original_len = 65535;
+                meta.len = cap as u32;
+                actual.push(&meta, &bytes, ticks).unwrap();
+                let mut epb = EnhancedPacketBlock::default();
+                epb.timestamp = Duration::from_nanos(ticks);
+                epb.original_len = meta.original_len;
+                epb.data = bytes.as_slice().into();
+                reference.writer.write_pcapng_block(epb).unwrap();
+                assert_eq!(actual.writer.get_ref(), reference.writer.get_ref());
+            }
+        }
     }
 
     #[test]

@@ -3,6 +3,8 @@ mod crypto;
 pub mod flows;
 mod input;
 pub mod packets;
+#[cfg(feature = "replay-profile")]
+pub mod profile;
 pub use crypto::keygen;
 mod source;
 mod store;
@@ -238,6 +240,10 @@ impl Launch {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct ReplayTiming {
+    /// Per-thread measurements from builds with replay-profile enabled.
+    #[cfg(feature = "replay-profile")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<Box<profile::ReplayProfile>>,
     /// Frames decoded on the paced reader while the worker was idle.
     pub inline_frames: u64,
     pub scheduled_ns: u64,

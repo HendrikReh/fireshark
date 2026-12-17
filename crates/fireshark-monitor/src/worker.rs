@@ -56,23 +56,27 @@ impl Owner {
         if !paced {
             return Self::Dedicated(Box::new(state));
         }
+        let recording = state.packets.is_some();
         let shared = Arc::new(Mutex::new(state));
         let handle = shared.clone();
-        input.assist(Box::new(move |block| {
-            let Ok(mut decoder) = handle.try_lock() else {
-                return false;
-            };
-            if decoder.error.is_some()
-                || decoder
-                    .flows
-                    .as_ref()
-                    .is_some_and(|flows| !flows.can_buffer(block))
-            {
-                return false;
-            }
-            decoder.group(block);
-            true
-        }));
+        input.assist(
+            recording,
+            Box::new(move |block| {
+                let Ok(mut decoder) = handle.try_lock() else {
+                    return false;
+                };
+                if decoder.error.is_some()
+                    || decoder
+                        .flows
+                        .as_ref()
+                        .is_some_and(|flows| !flows.can_buffer(block))
+                {
+                    return false;
+                }
+                decoder.group(block);
+                true
+            }),
+        );
         Self::Shared(shared)
     }
 
@@ -113,10 +117,19 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
     let lock = lease(dir, true)?;
     lock.try_lock()
         .map_err(|_| Error::Invalid("monitor directory is busy"))?;
+    let (rate, idle) = match grant.source {
+        Source::Replay {
+            rate_mbps,
+            idle_secs,
+            ..
+        } => (rate_mbps, idle_secs),
+        Source::Live { .. } => (0, 0),
+    };
+    let paced = rate != 0;
     let flows = grant
         .flows
         .as_ref()
-        .map(|p| flows::Flows::new(p, dir))
+        .map(|p| flows::Flows::new(p, dir, paced))
         .transpose()?;
     let id = format!("{}-{}", now_ms(), std::process::id());
     let mut packet_stats = packets::PacketStats::default();
@@ -156,15 +169,6 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
     let mut child = feed.child.take();
     let counters = Arc::new(Counters::default());
     let cancel = Arc::new(AtomicBool::new(false));
-    let (rate, idle) = match grant.source {
-        Source::Replay {
-            rate_mbps,
-            idle_secs,
-            ..
-        } => (rate_mbps, idle_secs),
-        Source::Live { .. } => (0, 0),
-    };
-    let paced = rate != 0;
     let (mut send, mut recv) = input::channel(grant.queue_capacity, paced);
     let mut owner = Owner::new(
         Decoder {
@@ -205,6 +209,8 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
                 }
             };
             while !cancel.load(Relaxed) {
+                #[cfg(feature = "replay-profile")]
+                send.begin_read();
                 let Some(frame) = feed.source.next_record(&counters)? else {
                     eof = true;
                     break;
@@ -272,6 +278,8 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
     };
     let mut stopping = false;
     let mut checkpoint = Instant::now();
+    #[cfg(feature = "replay-profile")]
+    let mut checkpoints = profile::Stage::default();
     let mut max_checkpoint = Duration::ZERO;
     let mut checkpoint_drops = 0;
     let mut last_counts = (0, 0, None, None, None);
@@ -288,6 +296,8 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
         }
         if !stopping && (checkpoint.elapsed() >= Duration::from_millis(250) || failed) {
             checkpoint = Instant::now();
+            #[cfg(feature = "replay-profile")]
+            let checkpoint_start = profile::Start::now();
             let before = counters.queue_loss.load(Relaxed);
             owner.with(|state| {
                 let Decoder {
@@ -347,6 +357,8 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
                 }
             });
             if paced {
+                #[cfg(feature = "replay-profile")]
+                checkpoints.finish(checkpoint_start);
                 max_checkpoint = max_checkpoint.max(checkpoint.elapsed());
                 checkpoint_drops += counters.queue_loss.load(Relaxed) - before;
             }
@@ -377,6 +389,10 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
         recv.report(timing);
         timing.max_checkpoint_ns = max_checkpoint.as_nanos() as u64;
         timing.checkpoint_drops = checkpoint_drops;
+        #[cfg(feature = "replay-profile")]
+        {
+            timing.profile.get_or_insert_with(Box::default).checkpoint = checkpoints;
+        }
     }
     update(&mut status);
     if let (Some(store), Some(stats)) = (&mut flows, &mut status.flows)

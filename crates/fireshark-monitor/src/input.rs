@@ -1,4 +1,6 @@
 //! Frame-counted handoff from the source to the decoder.
+#[cfg(feature = "replay-profile")]
+use super::profile::{Reads, Stage, Start};
 use super::{
     Duration, Frame, Instant,
     source::{self, Counters},
@@ -12,9 +14,10 @@ pub(super) type Sample = (Frame, Option<u64>);
 type Block = Vec<Sample>;
 type Assist = Box<dyn FnMut(&[Sample]) -> bool + Send>;
 
-// At 1 Gbit/s this groups about 16 µs of minimum-sized frames. The
-// scheduler also hands off partial groups before sleeping.
+// At 1 Gbit/s the reader groups about 16 µs of minimum-sized frames,
+// or 33 µs for recording. Always flush before a pacing sleep.
 const GROUP: usize = 32;
+const RECORDING_GROUP: usize = 64;
 // Bound tolerance to the original schedule, never a new timeout per retry.
 const GRACE: Duration = Duration::from_millis(1);
 
@@ -41,22 +44,29 @@ impl CatchUp {
 pub(super) struct Peak {
     wall: Duration,
     cpu: Option<u64>,
+    #[cfg(feature = "replay-profile")]
+    stage: Box<Stage>,
 }
 
 impl Peak {
     fn measure(&mut self, run: impl FnOnce() -> bool) -> bool {
         #[cfg(feature = "replay-profile")]
-        let cpu = thread_cpu_ns();
+        let stamp = Start::now();
+        #[cfg(feature = "replay-profile")]
+        let start = stamp.wall;
+        #[cfg(not(feature = "replay-profile"))]
         let start = Instant::now();
         if !run() {
             return false;
         }
         let elapsed = start.elapsed();
+        #[cfg(feature = "replay-profile")]
+        self.stage.record(stamp, elapsed);
         if elapsed > self.wall {
             self.wall = elapsed;
             #[cfg(feature = "replay-profile")]
             {
-                self.cpu = cpu.and_then(|start| thread_cpu_ns()?.checked_sub(start));
+                self.cpu = self.stage.cpu_at_max_ns;
             }
         }
         true
@@ -77,6 +87,10 @@ pub(super) enum Input {
         ready: SyncSender<(Instant, Block)>,
         completed: Receiver<(usize, Block)>,
         current: Block,
+        #[cfg(feature = "replay-profile")]
+        reading: Box<Reads>,
+        group: usize,
+        recording: bool,
         assist: Option<Assist>,
         catchup: CatchUp,
         peak: Peak,
@@ -113,6 +127,10 @@ pub(super) fn channel(capacity: usize, paced: bool) -> (Input, Reader) {
             ready: send,
             completed,
             current: Block::new(),
+            #[cfg(feature = "replay-profile")]
+            reading: Box::default(),
+            group: GROUP,
+            recording: false,
             assist: None,
             catchup: CatchUp::default(),
             peak: Peak::default(),
@@ -149,6 +167,18 @@ fn wait_for_space(
 }
 
 impl Input {
+    // Start only with a free credit. No span can cross a full-queue
+    // wait, decoder handoff or pacing sleep. flush ends the current span.
+    #[cfg(feature = "replay-profile")]
+    pub fn begin_read(&mut self) {
+        if let Self::Paced { reading, free, .. } = self
+            && *free > 0
+        {
+            reading.active.get_or_insert_with(Start::now);
+        }
+    }
+
+    #[inline]
     pub fn push(
         &mut self,
         frame: Frame,
@@ -156,7 +186,7 @@ impl Input {
         due: Option<Instant>,
         stats: &Counters,
     ) -> bool {
-        let (completed, current, free, recovered, expired, capacity, last_due) = match self {
+        let (completed, current, free, recovered, expired, capacity, last_due, group) = match self {
             Self::Direct(send) => return source::enqueue(send, frame, ts, stats),
             Self::Paced {
                 completed,
@@ -166,9 +196,10 @@ impl Input {
                 expired,
                 capacity,
                 due: last_due,
+                group,
                 ..
             } => (
-                completed, current, free, recovered, expired, capacity, last_due,
+                completed, current, free, recovered, expired, capacity, last_due, group,
             ),
         };
         stats.received.fetch_add(1, Relaxed);
@@ -205,23 +236,45 @@ impl Input {
                     }
                 }
             }
-            current.reserve_exact(GROUP.min(*free));
+            current.reserve_exact((*group).min(*free));
         }
         *last_due = due;
         *free -= 1;
         current.push((frame, ts));
-        (current.len() < GROUP && *free > 0) || self.flush()
+        (current.len() < *group && *free > 0) || self.flush()
     }
 
-    pub fn assist(&mut self, run: Assist) {
-        if let Self::Paced { assist, .. } = self {
+    pub fn assist(&mut self, record: bool, run: Assist) {
+        if let Self::Paced {
+            group,
+            recording,
+            assist,
+            ..
+        } = self
+        {
+            *recording = record;
+            *group = if record { RECORDING_GROUP } else { GROUP };
             *assist = Some(run);
         }
     }
 
     pub fn report(&self, timing: &mut super::ReplayTiming) {
-        if let Self::Paced { inline, peak, .. } = self {
+        if let Self::Paced {
+            inline,
+            peak,
+            #[cfg(feature = "replay-profile")]
+            reading,
+            ..
+        } = self
+        {
             timing.inline_frames = *inline;
+            #[cfg(feature = "replay-profile")]
+            {
+                let profile = timing.profile.get_or_insert_with(Box::default);
+                profile.reading = reading.stage.clone();
+                profile.inline = peak.stage.as_ref().clone();
+                profile.declined_groups = reading.declined;
+            }
             peak.report(timing);
         }
     }
@@ -241,15 +294,25 @@ impl Input {
     }
 
     pub fn flush(&mut self) -> bool {
+        #[cfg(feature = "replay-profile")]
+        if let Self::Paced { reading, .. } = self
+            && let Some(start) = reading.active.take()
+        {
+            reading.stage.finish(start);
+        }
         if let Self::Paced {
             ready,
             current,
             free,
             capacity,
             inline,
+            group,
+            recording,
             assist,
             due,
             catchup,
+            #[cfg(feature = "replay-profile")]
+            reading,
             peak,
             ..
         } = self
@@ -263,6 +326,10 @@ impl Input {
                 && due.is_some_and(|d| catchup.can_help(d.elapsed()))
                 && peak.measure(|| {
                     if !run(current) {
+                        #[cfg(feature = "replay-profile")]
+                        {
+                            reading.declined += 1;
+                        }
                         return false;
                     }
                     *inline += current.len() as u64;
@@ -271,8 +338,14 @@ impl Input {
                     true
                 })
             {
+                if *recording {
+                    *group = RECORDING_GROUP;
+                }
                 return true;
             }
+            // Return credits more frequently when work is queued. Only
+            // widen again after the reader finishes a group on its own.
+            *group = GROUP;
             // Reserve only as many slots as we used for sparse or partial groups.
             current.shrink_to_fit();
             return ready
@@ -298,23 +371,6 @@ fn receive<T>(rx: &Receiver<T>) -> Result<T, RecvTimeoutError> {
     }
 }
 
-// Measure CPU on whichever thread runs the group. Ordinary builds omit
-// both clock calls.
-#[cfg(feature = "replay-profile")]
-fn thread_cpu_ns() -> Option<u64> {
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
-    {
-        let mut time = std::mem::MaybeUninit::uninit();
-        // SAFETY: the thread CPU clock identifies the caller and time is a
-        // writable timespec. Only read it on success.
-        if unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, time.as_mut_ptr()) } == 0 {
-            let time = unsafe { time.assume_init() };
-            return Some(time.tv_sec as u64 * 1_000_000_000 + time.tv_nsec as u64);
-        }
-    }
-    None
-}
-
 impl Reader {
     pub fn report(&self, timing: &mut super::ReplayTiming) {
         if let Self::Paced {
@@ -322,6 +378,11 @@ impl Reader {
         } = self
         {
             timing.max_queue_ns = max_queue.as_nanos() as u64;
+            #[cfg(feature = "replay-profile")]
+            {
+                timing.profile.get_or_insert_with(Box::default).worker =
+                    peak.stage.as_ref().clone();
+            }
             peak.report(timing);
         }
     }
@@ -392,16 +453,19 @@ mod tests {
         let counts = Counters::default();
         let due = Some(Instant::now() + Duration::from_secs(10));
         let mut busy = true;
-        send.assist(Box::new(move |block| {
-            // Simulate a checkpoint taking the decoder on the first attempt.
-            if std::mem::take(&mut busy) {
-                return false;
-            }
-            assert_eq!(block.len(), 1);
-            assert_eq!(block[0].0.data(), [4; 64]);
-            assert_eq!(block[0].1, Some(104));
-            true
-        }));
+        send.assist(
+            false,
+            Box::new(move |block| {
+                // Simulate a checkpoint taking the decoder on the first attempt.
+                if std::mem::take(&mut busy) {
+                    return false;
+                }
+                assert_eq!(block.len(), 1);
+                assert_eq!(block[0].0.data(), [4; 64]);
+                assert_eq!(block[0].1, Some(104));
+                true
+            }),
+        );
         for n in 0..3 {
             assert!(send.push(frame(n), Some(100 + n as u64), due, &counts));
             assert!(send.flush());
@@ -421,6 +485,12 @@ mod tests {
         let mut timing = super::super::ReplayTiming::default();
         send.report(&mut timing);
         assert_eq!(timing.inline_frames, 1);
+        #[cfg(feature = "replay-profile")]
+        {
+            let profile = timing.profile.as_ref().unwrap();
+            assert_eq!(profile.declined_groups, 1);
+            assert_eq!(profile.inline.samples, 1);
+        }
         assert!(matches!(send, Input::Paced { free: 128, .. }));
         drop(send);
         assert_eq!(
@@ -431,10 +501,57 @@ mod tests {
     }
 
     #[test]
+    fn recording_groups_flush_at_the_frame_limit_and_keep_receipts() {
+        let counts = Counters::default();
+        let limit = RECORDING_GROUP + 3;
+        let (mut send, mut recv) = channel(limit, true);
+        send.assist(true, Box::new(|_| false));
+        let past = Some(Instant::now() - Duration::from_secs(1));
+        for n in 0..=limit {
+            assert!(send.push(frame(n as u8), Some(n as u64), past, &counts));
+        }
+        assert_eq!(counts.queue_loss.load(Relaxed), 1);
+        let mut next = 0;
+        for size in [RECORDING_GROUP, 3] {
+            recv.visit_group(|block| {
+                assert_eq!(block.len(), size);
+                for (f, ts) in block {
+                    assert_eq!(*ts, Some(next));
+                    assert_eq!(f.data(), [next as u8; 64]);
+                    next += 1;
+                }
+            })
+            .unwrap();
+        }
+        assert_eq!(next, limit as u64);
+    }
+
+    #[test]
+    fn recording_widens_only_after_a_successful_inline_group() {
+        let counts = Counters::default();
+        let (mut send, mut recv) = channel(128, true);
+        let mut busy = true;
+        send.assist(true, Box::new(move |_| !std::mem::take(&mut busy)));
+        let due = Some(Instant::now() + Duration::from_secs(10));
+        for n in 0..RECORDING_GROUP {
+            assert!(send.push(frame(n as u8), Some(n as u64), due, &counts));
+        }
+        assert!(matches!(send, Input::Paced { group: GROUP, .. }));
+        recv.visit_group(|block| assert_eq!(block.len(), RECORDING_GROUP))
+            .unwrap();
+        for n in 0..GROUP {
+            assert!(send.push(frame(n as u8), Some(n as u64), due, &counts));
+        }
+        assert!(
+            matches!(send, Input::Paced {group: RECORDING_GROUP, inline, ..} if inline == GROUP as u64)
+        );
+    }
+
+    #[test]
     fn reader_cannot_bypass_a_full_queue() {
         let (mut send, _recv) = channel(GROUP, true);
         let counts = Counters::default();
-        send.assist(Box::new(|_| panic!("no spare slot")));
+        send.assist(false, Box::new(|_| panic!("no spare slot")));
         let past = Some(Instant::now() - Duration::from_secs(1));
         for n in 0..=GROUP {
             assert!(send.push(frame(n as u8), None, past, &counts));
@@ -450,6 +567,8 @@ mod tests {
             Peak {
                 wall: Duration::from_nanos(wall),
                 cpu: Some(cpu),
+                #[cfg(feature = "replay-profile")]
+                stage: Box::default(),
             }
             .report(&mut timing);
         }

@@ -46,6 +46,42 @@ struct Key {
     matched: Match,
 }
 
+// Paced replay shares the decoder lock with the reader. Shorten that
+// critical section for unattributed IPv4 traffic. Dedicated decoders
+// keep the existing lookup to avoid outrunning the recording writer.
+#[derive(Hash, PartialEq, Eq)]
+enum PendingKey {
+    Full(Key),
+    Ipv4 {
+        capture: u64,
+        addresses: u64,
+        ports_and_protocol: u64,
+    },
+}
+
+impl Key {
+    fn pending(self, paced: bool) -> PendingKey {
+        use std::net::IpAddr;
+        let s = &self.stream;
+        if paced
+            && let (IpAddr::V4(lo), IpAddr::V4(hi)) = (s.addr_lo, s.addr_hi)
+            && self.flow_id.is_none()
+            && matches!(self.process, ProcessReference::Missing)
+            && matches!(self.effective, ProcessReference::Missing)
+            && self.matched == Match::None
+        {
+            return PendingKey::Ipv4 {
+                capture: (u64::from(self.section) << 32) | u64::from(self.interface),
+                addresses: (u64::from(lo.to_bits()) << 32) | u64::from(hi.to_bits()),
+                ports_and_protocol: (u64::from(s.port_lo) << 24)
+                    | (u64::from(s.port_hi) << 8)
+                    | u64::from(s.protocol),
+            };
+        }
+        PendingKey::Full(self)
+    }
+}
+
 #[derive(Default, Serialize, Deserialize, JsonSchema)]
 pub struct Counts {
     pub frames: u64,
@@ -107,7 +143,8 @@ fn timestamp_ns(frame: &Frame) -> Option<u64> {
 
 pub(crate) struct Flows {
     store: Store,
-    pending: HashMap<Key, Flow>,
+    paced: bool,
+    pending: HashMap<PendingKey, Flow>,
     reports: Vec<Report>,
     since: u64,
     previous: Option<u64>,
@@ -191,11 +228,12 @@ impl Grant {
 }
 
 impl Flows {
-    pub fn new(policy: &FlowPolicy, dir: &Path) -> Result<Self> {
+    pub fn new(policy: &FlowPolicy, dir: &Path, paced: bool) -> Result<Self> {
         let reports = policy.load_reports()?;
         let store = policy.open(dir, true)?;
         Ok(Self {
             store,
+            paced,
             pending: HashMap::new(),
             reports,
             since: now_ms(),
@@ -301,6 +339,7 @@ impl Flows {
                 (label, Some(r))
             }
         };
+        let key = key.pending(self.paced);
         let row = self.pending.entry(key).or_insert_with(|| Flow {
             run: run.to_owned(),
             section: o.section_id,
@@ -389,6 +428,66 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reversed_endpoints_share_a_flow_within_one_attribution_context() {
+        let a = "192.0.2.1:65535".parse().unwrap();
+        let b = "192.0.2.2:53".parse().unwrap();
+        let key = |src, dst| Key {
+            section: 1,
+            interface: 2,
+            stream: stream(src, dst, 17),
+            flow_id: None,
+            process: ProcessReference::Missing,
+            effective: ProcessReference::Missing,
+            matched: Match::None,
+        };
+        assert!(matches!(key(a, b).pending(false), PendingKey::Full(_)));
+        assert!(matches!(key(a, b).pending(true), PendingKey::Ipv4 { .. }));
+        let a6 = "[2001:db8::1]:65535".parse().unwrap();
+        let b6 = "[2001:db8::2]:53".parse().unwrap();
+        assert!(matches!(key(a6, b6).pending(true), PendingKey::Full(_)));
+        let extra = [
+            Key {
+                process: ProcessReference::Unresolved(7),
+                ..key(a, b)
+            },
+            Key {
+                effective: ProcessReference::Unresolved(7),
+                ..key(a, b)
+            },
+            Key {
+                matched: Match::Single(0),
+                ..key(a, b)
+            },
+            Key {
+                flow_id: Some(0),
+                ..key(a, b)
+            },
+        ];
+        for k in extra {
+            assert!(matches!(k.pending(true), PendingKey::Full(_)));
+        }
+        let keys = [
+            key(a, b),
+            Key {
+                interface: 3,
+                ..key(a, b)
+            },
+            Key {
+                section: 2,
+                ..key(a, b)
+            },
+            Key {
+                stream: stream(a, b, 6),
+                ..key(a, b)
+            },
+            key(a, "192.0.2.2:54".parse().unwrap()),
+        ];
+        let distinct = std::collections::HashSet::from(keys.map(|k| k.pending(true)));
+        assert_eq!(distinct.len(), 5);
+        assert!(distinct.contains(&key(b, a).pending(true)));
+    }
+
+    #[test]
     fn inline_groups_cannot_require_a_flow_flush() {
         let dir = tempfile::tempdir().unwrap();
         let policy = FlowPolicy {
@@ -398,7 +497,7 @@ mod tests {
         };
         let path = dir.path().join("monitor");
         private_dir(&path, true).unwrap();
-        let mut flows = Flows::new(&policy, &path).unwrap();
+        let mut flows = Flows::new(&policy, &path, true).unwrap();
         flows.previous = Some(2_000_000_000);
         let sample = |s| {
             (
