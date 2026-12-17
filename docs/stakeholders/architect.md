@@ -164,7 +164,7 @@ MCP client
 
 ### fireshark-file
 
-**Responsibility:** Read pcap and pcapng files, yield `Frame` objects. Validates link type at open time.
+**Responsibility:** Read pcap and pcapng files, yield `Frame` objects. Resolves each interface and link type during iteration.
 
 **Key Exports:**
 
@@ -522,7 +522,7 @@ All ANSI color output, protocol-to-color mapping, hex dump formatting, and times
 
 | Constraint | Detail |
 |-----------|--------|
-| **Ethernet-only link type** | `CaptureReader` rejects captures with non-Ethernet link types at open time. No support for raw IP, loopback, Wi-Fi radiotap, or other link layers. |
+| **Unsupported links** | The native decoder accepts Ethernet, loopback and raw IP. It reports skipped records individually. |
 | **No live capture** | File-only ingestion. No `libpcap`/`npcap` binding, no `AF_PACKET`, no BPF. Planned for walk phase. |
 | **No native TCP/IP reassembly** | Each packet is decoded independently by the native pipeline. Stream tracking identifies conversations by 5-tuple, but native TCP stream reassembly or IP fragment reassembly is not implemented (non-initial fragments skip transport decoding). The tshark backend provides TCP stream reassembly via `follow --payload` and `follow --http`. |
 | **String filter operators** | Filter language supports `contains` (case-insensitive substring) and `matches` (regex) operators on any field type via string conversion. String-typed fields: `dns.qname`, `tls.sni`. |

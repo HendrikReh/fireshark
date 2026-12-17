@@ -162,7 +162,7 @@ No temporary files. No log files. No cache. The only disk access is reading the 
 | Limitation | Detail |
 |------------|--------|
 | Offline only | No live capture support. Fireshark reads pcap and pcapng files only. |
-| Ethernet only | Only the Ethernet link layer is supported. Wi-Fi (radiotap), PPP, raw IP, and other link types are rejected. |
+| Capture links | Native decoding covers Ethernet, loopback and raw IP. Other links contribute to skipped record counts. |
 | Protocol coverage | Ethernet, ARP, IPv4, IPv6, TCP, UDP, ICMP, DNS, TLS (ClientHello/ServerHello), HTTP (first-packet parsing). |
 | No native reassembly | TCP/UDP stream tracking (conversation identity by 5-tuple) is supported natively, but native byte-level TCP stream reassembly or IP fragment reassembly is not implemented. The tshark backend provides TCP stream reassembly (`follow --payload`, `follow --http`) and TLS certificate extraction (`get_certificates`). These features require tshark to be installed. |
 | Packet limit | The MCP server rejects captures with more than 100,000 packets. The CLI has no hard limit but memory scales linearly. |
@@ -173,10 +173,10 @@ No temporary files. No log files. No cache. The only disk access is reading the 
 ### Unsupported Link Type
 
 ```
-Error: unsupported link type
+warning: packet 3: decode error: unsupported capture link type 258
 ```
 
-The capture file uses a link layer other than Ethernet (e.g., Wi-Fi, loopback, raw IP). Fireshark only supports Ethernet (link type 1). Convert the capture or use a tool that supports the link type.
+Check the numeric link type and the skipped frame count. Use a decoder that supports the missing link type to investigate those records. The case map preserves their source coordinates.
 
 ### File Too Large / Out of Memory
 

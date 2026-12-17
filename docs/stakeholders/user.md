@@ -122,7 +122,9 @@ fireshark follow capture.pcap 0 --http
 The `--payload` flag shows the reassembled TCP payload as a hex dump, reconstructing the byte stream from individual TCP segments. The `--http` flag shows the HTTP request and response for HTTP streams. Both flags require tshark to be installed.
 
 Use the same native stream ID with either flag. Fireshark writes the selected
-Ethernet frames to an anonymous temporary file and passes it to TShark.
+IP packets to an anonymous temporary file and passes it to TShark.
+Each section and interface tracks its own streams. A packet observed on a
+physical interface and on a VPN remains two observations.
 Allow temporary space for the selected conversation. Fireshark assigns a
 new TCP stream ID when a SYN follows FIN or RST, when a new handshake
 follows a midstream capture, or when an opener's initial sequence changes.
@@ -189,6 +191,16 @@ For precise timing, read `timestamp_ticks` as a decimal integer. Divide by
 10 raised to `timestamp_resolution`, or by 2 raised to its low seven bits
 when the high bit is set. Add `timestamp_offset_seconds` to get Unix seconds.
 Simple packet blocks have no timestamp. Classic pcap uses section and interface 0.
+
+### Mixed captures
+
+Native commands read Ethernet, NULL and LOOP loopback, raw IP, IPv4 and IPv6
+records in capture order. The frame reference includes the interface name
+when available and the numeric link type. Unsupported records, including raw
+PKTAP, remain in the case map. Check `stats --json` for `skipped_frames`
+and stderr for record numbers. MCP reports counts by unsupported link type
+when opening or describing a capture. A malformed record boundary stops
+the reader because subsequent record positions cannot be trusted.
 
 ### Export and verify an offline case
 

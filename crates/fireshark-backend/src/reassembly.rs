@@ -12,8 +12,8 @@ use std::io::{BufWriter, Seek};
 use std::net::SocketAddr;
 use std::path::Path;
 
-use fireshark_core::{DecodedFrame, Frame, PipelineError, TrackingPipeline};
-use fireshark_dissectors::decode_packet;
+use fireshark_core::{DecodedFrame, Layer, PipelineError, TrackingPipeline};
+use fireshark_dissectors::CaptureDecoder;
 use fireshark_file::CaptureReader;
 use pcap_file::pcap::{PcapHeader, PcapPacket, PcapWriter};
 
@@ -49,7 +49,7 @@ pub struct SelectedStream {
 impl SelectedStream {
     pub fn open(path: &Path, id: u32) -> Result<Self, ReassemblyError> {
         let reader = CaptureReader::open(path)?;
-        let pipeline = TrackingPipeline::new(reader, decode_packet);
+        let pipeline = TrackingPipeline::new(reader, CaptureDecoder);
         let frames = pipeline.filter_map(|result| match result {
             Ok(frame) => Some(Ok(frame)),
             Err(PipelineError::Decode(_)) => None,
@@ -86,7 +86,7 @@ impl SelectedStream {
                 };
                 endpoints = Some((src, dst));
             }
-            write_frame(&mut writer, decoded.frame())?;
+            write_frame(&mut writer, decoded)?;
             count += 1;
         }
         let endpoints = endpoints.ok_or(ReassemblyError::Missing(id))?;
@@ -132,11 +132,12 @@ impl SelectedStream {
     }
 }
 
-// CaptureReader currently accepts Ethernet only. Keep the original frame bytes
-// and timestamps, including sub-microsecond precision, in this transient input.
+// A stream may cross link types. Normalize only the transient TShark input
+// to raw IP using the decoded network span. Preserve original frames in memory.
 fn stream_writer() -> Result<PcapWriter<BufWriter<File>>, ReassemblyError> {
     let header = PcapHeader {
         ts_resolution: pcap_file::TsResolution::NanoSecond,
+        datalink: pcap_file::DataLink::RAW,
         snaplen: 262_144,
         ..PcapHeader::default()
     };
@@ -148,14 +149,28 @@ fn stream_writer() -> Result<PcapWriter<BufWriter<File>>, ReassemblyError> {
 
 fn write_frame(
     writer: &mut PcapWriter<BufWriter<File>>,
-    frame: &Frame,
+    decoded: &DecodedFrame,
 ) -> Result<(), ReassemblyError> {
-    let len = u32::try_from(frame.original_len())
+    let frame = decoded.frame();
+    let offset = decoded
+        .packet()
+        .layers()
+        .iter()
+        .zip(decoded.packet().spans())
+        .find_map(|(layer, span)| {
+            matches!(layer, Layer::Ipv4(_) | Layer::Ipv6(_)).then_some(span.offset)
+        })
+        .ok_or(pcap_file::PcapError::InvalidField("missing network span"))?;
+    let data = frame
+        .data()
+        .get(offset..)
+        .ok_or(pcap_file::PcapError::InvalidField("invalid network span"))?;
+    let len = u32::try_from(frame.original_len() - offset)
         .map_err(|_| pcap_file::PcapError::InvalidField("frame length exceeds u32"))?;
     writer.write_packet(&PcapPacket::new(
         frame.timestamp().unwrap_or_default(),
         len,
-        frame.data(),
+        data,
     ))?;
     Ok(())
 }

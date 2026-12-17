@@ -119,7 +119,7 @@ impl ActiveStream {
 /// Assigns monotonically increasing IDs to TCP connections and UDP tuples.
 #[derive(Debug, Clone)]
 pub struct StreamTracker {
-    streams: HashMap<StreamKey, ActiveStream>,
+    streams: HashMap<(u32, u32, StreamKey), ActiveStream>,
     metadata: Vec<StreamMetadata>,
 }
 
@@ -149,7 +149,15 @@ impl StreamTracker {
                 _ => None,
             });
         let side = usize::from((src.ip(), src.port()) != (key.addr_lo, key.port_lo));
-        let active = self.streams.get_mut(&key);
+        // A tuple may be observed on both sides of a VPN or reused by a
+        // subsequent section. Never splice those observations in reassembly.
+        let (section, interface) = decoded
+            .frame()
+            .origin()
+            .map(|o| (o.section_id, o.interface_id))
+            .unwrap_or_default();
+        let scoped_key = (section, interface, key.clone());
+        let active = self.streams.get_mut(&scoped_key);
         let id = if let Some(active) = active
             && !tcp.is_some_and(|t| active.starts_connection(t, side))
         {
@@ -166,7 +174,7 @@ impl StreamTracker {
             if let Some(tcp) = tcp {
                 active.observe(tcp, side);
             }
-            self.streams.insert(key.clone(), active);
+            self.streams.insert(scoped_key, active);
             self.metadata.push(StreamMetadata {
                 id,
                 key,

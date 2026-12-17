@@ -168,6 +168,8 @@ impl ToolService {
             session_id: session_id.to_string(),
             packet_count: capture.packet_count(),
             decode_issue_count: decode_issue_count(&capture),
+            skipped_frames: capture.skipped_frames(),
+            unsupported_link_types: capture.unsupported_link_types().clone(),
             protocol_counts: summarize_protocols(&capture),
             top_endpoints: top_endpoints(&capture, 10),
         })
@@ -447,6 +449,8 @@ fn open_capture_response(capture: &AnalyzedCapture, session_id: &str) -> OpenCap
         backend: "native".to_string(),
         packet_count: capture.packet_count(),
         decode_issue_count: decode_issue_count(capture),
+        skipped_frames: capture.skipped_frames(),
+        unsupported_link_types: capture.unsupported_link_types().clone(),
         protocol_counts: summarize_protocols(capture),
     }
 }

@@ -2,6 +2,14 @@
 
 use std::time::Duration;
 
+/// Section-local capture interface. The numeric value is the file LINKTYPE.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaptureInterface {
+    pub link_type: u32,
+    pub name: Option<std::sync::Arc<str>>,
+    pub little_endian: bool,
+}
+
 /// Source coordinates assigned before decoding. Sections and interfaces are zero-based.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FrameOrigin {
@@ -9,6 +17,7 @@ pub struct FrameOrigin {
     pub frame_number: u64,
     pub section_id: u32,
     pub interface_id: u32,
+    pub interface: CaptureInterface,
     pub record_offset: u64,
     pub clock: Option<CaptureTimestamp>,
 }

@@ -3,6 +3,22 @@ mod support;
 use fireshark_mcp::tools::ToolService;
 
 #[tokio::test]
+async fn mixed_interfaces_preserve_vpn_copies_and_report_partial_coverage() {
+    let service = ToolService::new_default();
+    let path = support::repo_root().join("fixtures/smoke/mixed-interfaces.pcapng");
+    let session = service.open_capture(path, None).await.unwrap();
+    let metadata = serde_json::to_value(&session).unwrap();
+    assert_eq!(metadata["skipped_frames"], 1);
+    assert_eq!(metadata["unsupported_link_types"]["258"], 1);
+    assert_eq!(session.packet_count, 4);
+    let detail = service.get_packet(&session.session_id, 2).await.unwrap();
+    let row = serde_json::to_value(detail).unwrap();
+    assert_eq!(row["frame"]["frame_number"], 4);
+    assert_eq!(row["frame"]["interface_name"], "utun3");
+    assert_eq!(row["layers"][0]["type"], "IPv4");
+}
+
+#[tokio::test]
 async fn open_capture_tool_returns_session_metadata() {
     let fixture = support::repo_root().join("fixtures/smoke/minimal.pcap");
     let service = ToolService::new_default();

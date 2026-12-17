@@ -5,6 +5,9 @@
 //! Each dissector validates its header, extracts typed fields, and reports
 //! decode issues (truncation, malformation) rather than panicking.
 
+mod link;
+pub use link::{CaptureDecodeError, CaptureDecoder, decode_frame};
+
 mod arp;
 mod cleartext;
 mod dns;
@@ -56,21 +59,37 @@ pub(crate) struct NetworkPayload<'a> {
 pub fn decode_packet(bytes: &[u8]) -> Result<Packet, DecodeError> {
     let (ethernet, payload) = ethernet::parse(bytes)?;
     let ether_type = ethernet.ether_type;
-    let mut layers = vec![Layer::Ethernet(ethernet)];
-    let mut spans = vec![LayerSpan {
+    let layers = vec![Layer::Ethernet(ethernet)];
+    let spans = vec![LayerSpan {
         offset: 0,
         len: ethernet::HEADER_LEN,
     }];
+    Ok(network_packet(
+        payload,
+        ether_type,
+        ethernet::HEADER_LEN,
+        layers,
+        spans,
+    ))
+}
+
+fn network_packet(
+    payload: &[u8],
+    ether_type: u16,
+    offset: usize,
+    mut layers: Vec<Layer>,
+    mut spans: Vec<LayerSpan>,
+) -> Packet {
     let mut issues = Vec::new();
     let mut observation = None;
 
     match ether_type {
         arp::ETHER_TYPE => {
             append_layer_with_span(
-                arp::parse(payload, ethernet::HEADER_LEN),
-                ethernet::HEADER_LEN,
+                arp::parse(payload, offset),
+                offset,
                 LayerSpan {
-                    offset: ethernet::HEADER_LEN,
+                    offset,
                     len: arp::HEADER_LEN,
                 },
                 &mut layers,
@@ -80,8 +99,8 @@ pub fn decode_packet(bytes: &[u8]) -> Result<Packet, DecodeError> {
         }
         ipv4::ETHER_TYPE => {
             observation = append_network_layer(
-                ipv4::parse(payload, ethernet::HEADER_LEN),
-                ethernet::HEADER_LEN,
+                ipv4::parse(payload, offset),
+                offset,
                 &mut layers,
                 &mut spans,
                 &mut issues,
@@ -89,8 +108,8 @@ pub fn decode_packet(bytes: &[u8]) -> Result<Packet, DecodeError> {
         }
         ipv6::ETHER_TYPE => {
             observation = append_network_layer(
-                ipv6::parse(payload, ethernet::HEADER_LEN),
-                ethernet::HEADER_LEN,
+                ipv6::parse(payload, offset),
+                offset,
                 &mut layers,
                 &mut spans,
                 &mut issues,
@@ -99,7 +118,7 @@ pub fn decode_packet(bytes: &[u8]) -> Result<Packet, DecodeError> {
         _ => {}
     }
 
-    Ok(Packet::with_spans(layers, issues, spans).with_cleartext(observation))
+    Packet::with_spans(layers, issues, spans).with_cleartext(observation)
 }
 
 fn append_layer_with_span(

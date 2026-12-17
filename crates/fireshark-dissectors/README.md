@@ -52,7 +52,7 @@ Layer byte spans are tracked alongside layers for hex dump coloring.
 - `DecodeError::Malformed` — header fields are invalid (wrong version, bad IHL, etc.)
 - `DecodeIssueKind::ChecksumMismatch` — IPv4 header, TCP, or UDP checksum does not match computed value (zero checksums from NIC offload are skipped)
 
-Decode errors at inner layers are captured as `DecodeIssue` on the packet, not propagated as `Err`. Only Ethernet truncation prevents packet creation entirely.
+Decode errors at inner layers are captured as `DecodeIssue` on the packet, not propagated as `Err`. Use `CaptureDecoder` or `decode_frame` for mixed-link captures. Unsupported links, truncated link headers and contradictory IP families return an error for that record.
 
 ---
 

@@ -256,7 +256,7 @@ cargo +nightly fuzz run fuzz_capture_reader -- -max_total_time=60
 
 - pcap file reading with correct frame data and metadata
 - pcapng file reading
-- Rejection of unsupported link types (non-Ethernet)
+- Mixed Ethernet, loopback and raw IP records, partial coverage and section-local interface IDs
 - Rejection of short/invalid capture files
 
 ### fireshark-filter (110 tests)

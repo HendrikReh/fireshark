@@ -5,7 +5,7 @@ use std::path::Path;
 
 use colored::Colorize;
 use fireshark_core::{DecodedFrame, LayerSpan, Pipeline, format_utc};
-use fireshark_dissectors::decode_packet;
+use fireshark_dissectors::CaptureDecoder;
 use fireshark_file::CaptureReader;
 
 use crate::hexdump;
@@ -19,7 +19,7 @@ pub fn run(path: &Path, packet_number: usize) -> Result<(), Box<dyn std::error::
     let reader = CaptureReader::open(path)?;
     let index = packet_number - 1;
 
-    let decoded = Pipeline::new(reader, decode_packet)
+    let decoded = Pipeline::new(reader, CaptureDecoder)
         .nth(index)
         .ok_or_else(|| format!("packet {packet_number} not found (capture has fewer packets)"))?
         .map_err(|e| format!("decode error at packet {packet_number}: {e}"))?;

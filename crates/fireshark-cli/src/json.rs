@@ -17,6 +17,7 @@ pub struct PacketJson {
 
 #[derive(Serialize)]
 pub struct StatsJson {
+    pub skipped_frames: usize,
     pub packet_count: usize,
     pub stream_count: usize,
     pub duration_seconds: Option<f64>,

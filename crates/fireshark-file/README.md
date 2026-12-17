@@ -25,8 +25,8 @@ for frame in reader {
 
 ## Constraints
 
-- Only Ethernet link type is supported; other link types are rejected at open time
-- pcapng files are validated for link type across all interface descriptions before reading packets
+- Each interface is resolved within its own section as records arrive. Unknown link types retain their bytes and original record numbers.
+- The native decoder accepts Ethernet, NULL, LOOP, RAW, IPv4 and IPv6. Malformed record boundaries terminate iteration.
 - `Frame::origin()` preserves the filename, original record coordinates and exact clock. `Frame::timestamp()` gives a nonnegative Unix duration when representable.
 - `CaptureReader::open_for_analysis` collects SHA-256, capture filters and drop reports. Consume the reader to EOF before calling `into_evidence`. Ordinary `open` skips this work.
 

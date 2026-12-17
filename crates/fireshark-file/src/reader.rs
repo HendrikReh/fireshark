@@ -2,12 +2,12 @@ use std::fs::File;
 use std::io::{ErrorKind, Read, Seek, SeekFrom};
 use std::path::Path;
 
-use fireshark_core::{CaptureTimestamp, Frame, FrameOrigin};
+use fireshark_core::{CaptureInterface, CaptureTimestamp, Frame, FrameOrigin};
+use pcap_file::PcapError;
 use pcap_file::pcap::PcapReader;
 use pcap_file::pcapng::PcapNgReader;
 use pcap_file::pcapng::blocks::Block;
 use pcap_file::pcapng::blocks::interface_description::InterfaceDescriptionOption;
-use pcap_file::{DataLink, PcapError};
 use pcap_file::{Endianness, TsResolution};
 use std::sync::Arc;
 
@@ -22,6 +22,7 @@ const PCAPNG_MAGIC: [u8; 4] = [0x0a, 0x0d, 0x0d, 0x0a];
 /// then consumed as an iterator of [`Frame`] results.
 pub struct CaptureReader {
     inner: ReaderKind,
+    failed: bool,
     position: Position,
 }
 
@@ -59,16 +60,9 @@ impl CaptureReader {
         file.seek(SeekFrom::Start(0))?;
 
         let inner = if magic == PCAPNG_MAGIC {
-            let mut reader = PcapNgReader::new(file)?;
-            validate_pcapng_linktypes(&mut reader)?;
-
-            let mut file = reader.into_inner();
-            file.seek(SeekFrom::Start(0))?;
-
             ReaderKind::PcapNg(PcapNgReader::new(SourceReader::new(file, analysis))?)
         } else if is_pcap_magic(magic) {
             let reader = PcapReader::new(SourceReader::new(file, analysis))?;
-            validate_linktype(reader.header().datalink)?;
             ReaderKind::Pcap(reader)
         } else {
             return Err(CaptureError::UnsupportedFormat);
@@ -81,9 +75,19 @@ impl CaptureReader {
                 Endianness::Little => u32::from_le_bytes(section_length),
             }),
         };
+        let interfaces = match &inner {
+            ReaderKind::Pcap(reader) => vec![CaptureInterface {
+                link_type: reader.header().datalink.into(),
+                name: None,
+                little_endian: reader.header().endianness == Endianness::Little,
+            }],
+            ReaderKind::PcapNg(_) => Vec::new(),
+        };
         Ok(Self {
+            failed: false,
             inner,
             position: Position {
+                interfaces,
                 source: Arc::from(
                     path.file_name()
                         .unwrap_or_default()
@@ -111,6 +115,7 @@ fn read_magic_prefix<R: Read>(reader: &mut R) -> Result<[u8; 4], CaptureError> {
 }
 
 struct Position {
+    interfaces: Vec<CaptureInterface>,
     reports: Option<Reports>,
     source: Arc<str>,
     offset: u64,
@@ -134,6 +139,11 @@ impl Position {
                 frame_number: self.frame_number,
                 section_id: self.section_id,
                 interface_id,
+                interface: self
+                    .interfaces
+                    .get(interface_id as usize)
+                    .ok_or(PcapError::InvalidInterfaceId(interface_id))?
+                    .clone(),
                 record_offset: offset,
                 clock,
             })
@@ -149,6 +159,17 @@ impl Iterator for CaptureReader {
     type Item = Result<Frame, CaptureError>;
 
     fn next(&mut self) -> Option<Self::Item> {
+        if self.failed {
+            return None;
+        }
+        let result = self.read_record();
+        self.failed = matches!(result, Some(Err(_)));
+        result
+    }
+}
+
+impl CaptureReader {
+    fn read_record(&mut self) -> Option<Result<Frame, CaptureError>> {
         let pos = &mut self.position;
         match &mut self.inner {
             ReaderKind::Pcap(reader) => {
@@ -208,6 +229,21 @@ fn next_ng(
         let (interface_id, ticks, original_len, mut data) = match block {
             Block::SectionHeader(_) => {
                 pos.section_id += 1;
+                pos.interfaces.clear();
+                continue;
+            }
+            Block::InterfaceDescription(idb) => {
+                if pos.interfaces.len() >= 65536 {
+                    return Err(PcapError::InvalidField("too many interfaces in section").into());
+                }
+                pos.interfaces.push(CaptureInterface {
+                    link_type: idb.linktype.into(),
+                    name: idb.options.iter().find_map(|opt| match opt {
+                        InterfaceDescriptionOption::IfName(name) => Some(Arc::from(name.as_ref())),
+                        _ => None,
+                    }),
+                    little_endian: endian == Endianness::Little,
+                });
                 continue;
             }
             // Without the parser's resolution adjustment this is exactly the raw tick count.
@@ -237,7 +273,6 @@ fn next_ng(
             .interfaces()
             .get(interface_id as usize)
             .ok_or(PcapError::InvalidInterfaceId(interface_id))?;
-        validate_linktype(interface.linktype)?;
         let clock = if let Some(ticks) = ticks {
             let mut clock = CaptureTimestamp {
                 ticks,
@@ -281,48 +316,6 @@ fn is_pcap_magic(magic: [u8; 4]) -> bool {
             | [0x4d, 0x3c, 0xb2, 0xa1]
             | [0xa1, 0xb2, 0x3c, 0x4d]
     )
-}
-
-fn validate_linktype(datalink: DataLink) -> Result<(), CaptureError> {
-    if datalink == DataLink::ETHERNET {
-        Ok(())
-    } else {
-        Err(CaptureError::UnsupportedLinkType { datalink })
-    }
-}
-
-const MAX_INTERFACES: usize = 65535;
-
-fn validate_pcapng_linktypes(reader: &mut PcapNgReader<File>) -> Result<(), CaptureError> {
-    let mut interfaces = Vec::new();
-
-    while let Some(block) = reader.next_block() {
-        match block? {
-            Block::SectionHeader(_) => interfaces.clear(),
-            Block::InterfaceDescription(interface) => {
-                validate_linktype(interface.linktype)?;
-                if interfaces.len() < MAX_INTERFACES {
-                    interfaces.push(interface.linktype);
-                }
-            }
-            Block::EnhancedPacket(packet) => {
-                let datalink = interfaces
-                    .get(packet.interface_id as usize)
-                    .copied()
-                    .ok_or(PcapError::InvalidInterfaceId(packet.interface_id))?;
-                validate_linktype(datalink)?;
-            }
-            Block::SimplePacket(_) => {
-                let datalink = interfaces.first().copied().ok_or(PcapError::InvalidField(
-                    "SimplePacketBlock: missing interface description",
-                ))?;
-                validate_linktype(datalink)?;
-            }
-            _ => {}
-        }
-    }
-
-    Ok(())
 }
 
 #[cfg(test)]

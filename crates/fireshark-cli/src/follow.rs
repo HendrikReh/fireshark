@@ -4,14 +4,14 @@ use std::path::Path;
 
 use fireshark_backend::reassembly::{Direction, FollowMode, SelectedStream};
 use fireshark_core::TrackingPipeline;
-use fireshark_dissectors::decode_packet;
+use fireshark_dissectors::CaptureDecoder;
 use fireshark_file::CaptureReader;
 
 use crate::color;
 
 pub fn run(path: &Path, stream_id: u32) -> Result<(), Box<dyn std::error::Error>> {
     let reader = CaptureReader::open(path)?;
-    let mut pipeline = TrackingPipeline::new(reader, decode_packet);
+    let mut pipeline = TrackingPipeline::new(reader, CaptureDecoder);
 
     // Collect all decoded frames, skipping errors with a warning.
     let mut frames = Vec::new();
@@ -24,6 +24,7 @@ pub fn run(path: &Path, stream_id: u32) -> Result<(), Box<dyn std::error::Error>
                     frames.push((packet_index, decoded));
                 }
             }
+            Err(fireshark_core::PipelineError::Frame(error)) => return Err(error.into()),
             Err(e) => {
                 eprintln!("warning: packet {packet_index}: {e}");
             }

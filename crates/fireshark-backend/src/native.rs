@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use fireshark_core::{PacketSummary, PipelineError, TrackingPipeline};
-use fireshark_dissectors::decode_packet;
+use fireshark_dissectors::CaptureDecoder;
 use fireshark_file::CaptureReader;
 
 use crate::backend::{BackendCapabilities, BackendKind};
@@ -11,7 +11,7 @@ use crate::capture::{
 
 pub fn open(path: impl AsRef<Path>) -> Result<BackendCapture, BackendError> {
     let reader = CaptureReader::open(path).map_err(|e| BackendError::Open(e.to_string()))?;
-    let mut pipeline = TrackingPipeline::new(reader, decode_packet);
+    let mut pipeline = TrackingPipeline::new(reader, CaptureDecoder);
 
     let mut packets = Vec::new();
 

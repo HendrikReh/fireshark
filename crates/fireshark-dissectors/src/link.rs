@@ -1,0 +1,78 @@
+use fireshark_core::{Frame, FrameDecoder, Packet};
+
+use crate::{DecodeError, decode_packet, network_packet};
+
+#[derive(Debug, thiserror::Error)]
+pub enum CaptureDecodeError {
+    #[error("unsupported capture link type {0}")]
+    UnsupportedLinkType(u32),
+    #[error(transparent)]
+    Decode(#[from] DecodeError),
+}
+
+/// Dispatch by the declared LINKTYPE, never by the apparent Ethernet payload.
+pub struct CaptureDecoder;
+
+impl FrameDecoder for CaptureDecoder {
+    type Error = CaptureDecodeError;
+    fn decode(&self, frame: &Frame) -> Result<Packet, Self::Error> {
+        decode_frame(frame)
+    }
+}
+
+pub fn decode_frame(frame: &Frame) -> Result<Packet, CaptureDecodeError> {
+    let bytes = frame.data();
+    let Some(origin) = frame.origin() else {
+        return Ok(decode_packet(bytes)?);
+    };
+    let link = origin.interface.link_type;
+    let (version, offset) = match link {
+        1 => return Ok(decode_packet(bytes)?),
+        // NULL uses the capturing host's byte order. LOOP uses network order.
+        0 | 108 => {
+            let family = bytes.first_chunk::<4>().ok_or(DecodeError::Truncated {
+                layer: "loopback",
+                offset: 0,
+            })?;
+            let af = if link == 0 && origin.interface.little_endian {
+                u32::from_le_bytes(*family)
+            } else {
+                u32::from_be_bytes(*family)
+            };
+            let version = match af {
+                2 => 4,
+                10 | 24 | 28 | 30 => 6,
+                _ => {
+                    return Err(
+                        DecodeError::Malformed("unsupported loopback address family").into(),
+                    );
+                }
+            };
+            (version, 4)
+        }
+        101 => (0, 0),
+        228 => (4, 0),
+        229 => (6, 0),
+        _ => return Err(CaptureDecodeError::UnsupportedLinkType(link)),
+    };
+    let payload = &bytes[offset..];
+    let actual = payload.first().ok_or(DecodeError::Truncated {
+        layer: "IP",
+        offset,
+    })? >> 4;
+    if version != 0 && version != actual {
+        return Err(DecodeError::Malformed("IP version conflicts with capture link type").into());
+    }
+    let kind = match actual {
+        4 => crate::ipv4::ETHER_TYPE,
+        6 => crate::ipv6::ETHER_TYPE,
+        _ => return Err(DecodeError::Malformed("invalid raw IP version").into()),
+    };
+    Ok(network_packet(
+        payload,
+        kind,
+        offset,
+        Vec::new(),
+        Vec::new(),
+    ))
+}

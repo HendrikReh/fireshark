@@ -86,6 +86,23 @@ where
     }
 }
 
+/// Frame-aware decoders can use capture metadata. Byte decoders continue
+/// to work when their input has a single known encapsulation.
+pub trait FrameDecoder {
+    type Error;
+    fn decode(&self, frame: &Frame) -> Result<Packet, Self::Error>;
+}
+
+impl<D, E> FrameDecoder for D
+where
+    D: Fn(&[u8]) -> Result<Packet, E>,
+{
+    type Error = E;
+    fn decode(&self, frame: &Frame) -> Result<Packet, E> {
+        self(frame.data())
+    }
+}
+
 /// An iterator that reads frames and decodes each one into a [`DecodedFrame`].
 pub struct Pipeline<I, D> {
     frames: I,
@@ -99,12 +116,12 @@ impl<I, D> Pipeline<I, D> {
     }
 }
 
-impl<I, D, FrameError, DecodeError> Iterator for Pipeline<I, D>
+impl<I, D, FrameError> Iterator for Pipeline<I, D>
 where
     I: Iterator<Item = Result<Frame, FrameError>>,
-    D: Fn(&[u8]) -> Result<Packet, DecodeError>,
+    D: FrameDecoder,
 {
-    type Item = Result<DecodedFrame, PipelineError<FrameError, DecodeError>>;
+    type Item = Result<DecodedFrame, PipelineError<FrameError, D::Error>>;
 
     fn next(&mut self) -> Option<Self::Item> {
         let frame = match self.frames.next()? {
@@ -112,7 +129,7 @@ where
             Err(error) => return Some(Err(PipelineError::Frame(error))),
         };
 
-        let packet = match (self.decoder)(frame.data()) {
+        let packet = match self.decoder.decode(&frame) {
             Ok(packet) => packet,
             Err(error) => return Some(Err(PipelineError::Decode(error))),
         };
@@ -151,12 +168,12 @@ impl<I, D> TrackingPipeline<I, D> {
     }
 }
 
-impl<I, D, FrameError, DecodeError> Iterator for TrackingPipeline<I, D>
+impl<I, D, FrameError> Iterator for TrackingPipeline<I, D>
 where
     I: Iterator<Item = Result<Frame, FrameError>>,
-    D: Fn(&[u8]) -> Result<Packet, DecodeError>,
+    D: FrameDecoder,
 {
-    type Item = Result<DecodedFrame, PipelineError<FrameError, DecodeError>>;
+    type Item = Result<DecodedFrame, PipelineError<FrameError, D::Error>>;
 
     fn next(&mut self) -> Option<Self::Item> {
         let result = self.inner.next()?;

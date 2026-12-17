@@ -9,7 +9,9 @@ mod summary;
 mod timestamp;
 mod workspace;
 
-pub use frame::{CaptureTimestamp, Frame, FrameBuildError, FrameBuilder, FrameOrigin};
+pub use frame::{
+    CaptureInterface, CaptureTimestamp, Frame, FrameBuildError, FrameBuilder, FrameOrigin,
+};
 pub use issues::{DecodeIssue, DecodeIssueKind};
 pub use layer::{
     ArpLayer, DnsAnswer, DnsAnswerData, DnsLayer, EthernetLayer, HttpLayer, IcmpDetail, IcmpLayer,
@@ -21,7 +23,7 @@ pub use names::{
     tls_version_name,
 };
 pub use packet::{CleartextObservation, LayerSpan, Packet};
-pub use pipeline::{DecodedFrame, Pipeline, PipelineError, TrackingPipeline};
+pub use pipeline::{DecodedFrame, FrameDecoder, Pipeline, PipelineError, TrackingPipeline};
 pub use stream::{StreamKey, StreamMetadata, StreamTracker};
 pub use summary::PacketSummary;
 pub use timestamp::format_utc;

@@ -6,13 +6,14 @@ use std::time::Duration;
 
 use fireshark_backend::{BackendCapture, BackendKind};
 use fireshark_core::{TrackingPipeline, format_utc};
-use fireshark_dissectors::decode_packet;
+use fireshark_dissectors::CaptureDecoder;
 use fireshark_file::CaptureReader;
 
 use crate::json::{EndpointJson, ProtocolJson, StatsJson};
 
 /// Computed statistics ready for rendering.
 struct CaptureStats {
+    skipped_frames: usize,
     packet_count: usize,
     stream_count: Option<usize>,
     first_ts: Option<Duration>,
@@ -28,6 +29,7 @@ impl CaptureStats {
             _ => None,
         };
         let stats = StatsJson {
+            skipped_frames: self.skipped_frames,
             packet_count: self.packet_count,
             stream_count: self.stream_count.unwrap_or(0),
             duration_seconds,
@@ -66,6 +68,9 @@ impl CaptureStats {
         println!("{}", "\u{2500}".repeat(38));
 
         println!("Packets:    {}", self.packet_count);
+        if self.skipped_frames != 0 {
+            println!("Skipped:    {}", self.skipped_frames);
+        }
         match self.stream_count {
             Some(n) => println!("Streams:    {n}"),
             None => println!("Streams:    -"),
@@ -128,12 +133,13 @@ fn run_native(path: &Path, json: bool) -> Result<(), Box<dyn std::error::Error>>
     let mut protocol_counts: BTreeMap<String, usize> = BTreeMap::new();
     let mut endpoint_counts: BTreeMap<String, usize> = BTreeMap::new();
 
-    let mut pipeline = TrackingPipeline::new(reader, decode_packet);
+    let mut pipeline = TrackingPipeline::new(reader, CaptureDecoder);
 
     for result in pipeline.by_ref() {
         frame_count += 1;
         let decoded = match result {
             Ok(d) => d,
+            Err(fireshark_core::PipelineError::Frame(error)) => return Err(error.into()),
             Err(e) => {
                 eprintln!("warning: packet {frame_count}: {e}");
                 continue;
@@ -173,6 +179,7 @@ fn run_native(path: &Path, json: bool) -> Result<(), Box<dyn std::error::Error>>
 
     let stats = CaptureStats {
         packet_count,
+        skipped_frames: frame_count - packet_count,
         stream_count: Some(tracker.stream_count()),
         first_ts,
         last_ts,
@@ -207,6 +214,7 @@ fn run_tshark(path: &Path, json: bool) -> Result<(), Box<dyn std::error::Error>>
 
     let stats = CaptureStats {
         packet_count: capture.packet_count(),
+        skipped_frames: 0,
         stream_count: None,
         first_ts,
         last_ts,

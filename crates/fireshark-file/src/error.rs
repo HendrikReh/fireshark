@@ -1,7 +1,5 @@
 use thiserror::Error;
 
-use pcap_file::DataLink;
-
 /// Errors that can occur when opening or reading a capture file.
 #[derive(Debug, Error)]
 pub enum CaptureError {
@@ -19,7 +17,4 @@ pub enum CaptureError {
 
     #[error("unsupported capture file format")]
     UnsupportedFormat,
-
-    #[error("unsupported capture link type: {datalink:?}")]
-    UnsupportedLinkType { datalink: DataLink },
 }

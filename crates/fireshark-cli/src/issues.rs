@@ -4,7 +4,7 @@ use std::path::Path;
 
 use colored::Colorize;
 use fireshark_core::Pipeline;
-use fireshark_dissectors::decode_packet;
+use fireshark_dissectors::CaptureDecoder;
 use fireshark_file::CaptureReader;
 
 use crate::json::IssueJson;
@@ -16,10 +16,11 @@ pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn std::error::Error>> {
     let mut decoded_packet_count: usize = 0;
     let mut issues = Vec::new();
 
-    for result in Pipeline::new(reader, decode_packet) {
+    for result in Pipeline::new(reader, CaptureDecoder) {
         frame_index += 1;
         let decoded = match result {
             Ok(d) => d,
+            Err(fireshark_core::PipelineError::Frame(error)) => return Err(error.into()),
             Err(e) => {
                 eprintln!("warning: packet {frame_index}: {e}");
                 continue;
