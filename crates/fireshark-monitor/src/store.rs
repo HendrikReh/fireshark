@@ -121,55 +121,157 @@ impl Store {
         if rows.is_empty() {
             return Ok(());
         }
-        let insert = |db: &mut Connection| -> rusqlite::Result<()> {
-            let tx = db.transaction()?;
-            {
-                let mut stmt = tx.prepare_cached(
-                    "INSERT INTO records(run,first,last,frames,data) VALUES(?,?,?,?,?)",
-                )?;
-                for r in rows {
-                    stmt.execute(params![r.run, r.first, r.last, r.frames, r.data])?;
-                }
-            }
-            tx.commit()
-        };
-        match insert(&mut self.db) {
-            Ok(()) => Ok(()),
-            Err(e) if e.sqlite_error_code() == Some(ErrorCode::DiskFull) && rows.len() > 1 => {
-                let (left, right) = rows.split_at(rows.len() / 2);
-                self.append(left, expired)?;
-                self.append(right, expired)
-            }
-            Err(mut e) => loop {
-                if e.sqlite_error_code() != Some(ErrorCode::DiskFull) {
-                    return Err(e.into());
-                }
-                let pages: u64 = self.db.query_row("PRAGMA page_count", [], |r| r.get(0))?;
-                let needed = rows[0].data.len() as u64;
-                // Don't drain history to address an unrelated volume failure.
-                if needed > self.max_bytes / 2 || pages * 4096 + needed + 16384 < self.max_bytes {
-                    return Err(e.into());
-                }
-                let removed = self.db.execute(
+        let mut retry = None;
+        loop {
+            let tx = self
+                .db
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let mut removed = 0;
+            let single = rows.len() == 1;
+            let bytes = rows[0].data.len() as u64;
+            // A large blob can use at most one existing leaf page before it
+            // needs overflow pages. Reuse pages in this transaction instead
+            // of compacting the database between the delete and the insert.
+            let min_pages = (bytes / 4096).saturating_sub(1);
+            let reuse = if single && min_pages > 0 {
+                let unused = self.max_bytes / 4096 - pages(&tx, "PRAGMA page_count")?;
+                min_pages.saturating_sub(unused)
+            } else {
+                0
+            };
+            let minimum = retry.as_ref().map_or(0, |(count, _)| *count);
+            while removed < minimum || (reuse > 0 && pages(&tx, "PRAGMA freelist_count")? < reuse) {
+                if tx.execute(
                     "DELETE FROM records WHERE id=(SELECT id FROM evictable ORDER BY id LIMIT 1)",
                     [],
-                )?;
-                if removed == 0 {
+                )? == 0
+                {
+                    if let Some((_, e)) = retry {
+                        return Err(e);
+                    }
+                    break;
+                }
+                removed += 1;
+            }
+            // SQLite may roll back the entire transaction on SQLITE_FULL.
+            // Publish the count only once the replacement is durable.
+            match insert(tx, rows) {
+                Ok(()) => {
+                    *expired += removed;
+                    return Ok(());
+                }
+                Err(e) if e.sqlite_error_code() != Some(ErrorCode::DiskFull) => {
                     return Err(e.into());
                 }
-                *expired += removed as u64;
-                match insert(&mut self.db) {
-                    Ok(()) => return Ok(()),
-                    Err(next) => e = next,
+                Err(_) if !single => {
+                    let (left, right) = rows.split_at(rows.len() / 2);
+                    self.append(left, expired)?;
+                    return self.append(right, expired);
                 }
-            },
+                Err(e) => {
+                    let allocated = pages(&self.db, "PRAGMA page_count")? * 4096;
+                    if bytes > self.max_bytes / 2 || allocated + bytes + 16384 < self.max_bytes {
+                        return Err(e.into());
+                    }
+                    // Row headers and b-tree splits may require another page.
+                    retry = Some((removed + 1, e.into()));
+                }
+            }
         }
     }
+}
+
+fn pages(db: &Connection, pragma: &str) -> rusqlite::Result<u64> {
+    db.query_row(pragma, [], |r| r.get(0))
+}
+
+fn insert(tx: rusqlite::Transaction<'_>, rows: &[Record<'_>]) -> rusqlite::Result<()> {
+    {
+        let mut stmt =
+            tx.prepare_cached("INSERT INTO records(run,first,last,frames,data) VALUES(?,?,?,?,?)")?;
+        for r in rows {
+            stmt.execute(params![r.run, r.first, r.last, r.frames, r.data])?;
+        }
+    }
+    tx.commit()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn oversized_replacement_keeps_the_last_unpinned_record() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("store");
+        private_dir(&dir, true).unwrap();
+        let mut store = Store::open(&dir, "packets.sqlite", 65536, 60, true).unwrap();
+        let mut expired = 0;
+        for i in 1..=40 {
+            store
+                .append(
+                    &[Record {
+                        run: "initial",
+                        first: i,
+                        last: i,
+                        frames: 1,
+                        data: &[1; 3000],
+                    }],
+                    &mut expired,
+                )
+                .unwrap();
+        }
+        assert!(expired > 0);
+        store
+            .db
+            .execute("INSERT INTO pins VALUES (0,39)", [])
+            .unwrap();
+        let original = expired;
+        let error = store
+            .append(
+                &[Record {
+                    run: "too large",
+                    first: 41,
+                    last: 41,
+                    frames: 1,
+                    data: &[2; 16384],
+                }],
+                &mut expired,
+            )
+            .unwrap_err();
+        assert!(
+            matches!(error, Error::Database(e) if e.sqlite_error_code()==Some(ErrorCode::DiskFull))
+        );
+        assert_eq!(expired, original, "a failed append cannot evict evidence");
+        drop(store);
+        let mut reopened = Store::open(&dir, "packets.sqlite", 65536, 60, false).unwrap();
+        let retained: Vec<u8> = reopened
+            .db
+            .query_row("SELECT data FROM records WHERE first=40", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(retained, vec![1; 3000]);
+        reopened
+            .append(
+                &[Record {
+                    run: "fits",
+                    first: 42,
+                    last: 42,
+                    frames: 1,
+                    data: &[3; 3000],
+                }],
+                &mut expired,
+            )
+            .unwrap();
+        assert_eq!(expired, original + 1);
+        assert!(dir.join("packets.sqlite").metadata().unwrap().len() <= 65536);
+        let pinned: u64 = reopened
+            .db
+            .query_row("SELECT count(*) FROM records WHERE first<=39", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(pinned, 39 - original);
+    }
+
     #[test]
     fn bounded_on_disk_and_expires_on_restart() {
         let t = tempfile::tempdir().unwrap();
