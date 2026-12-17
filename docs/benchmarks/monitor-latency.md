@@ -99,7 +99,7 @@ On the external volume, the original eight pairs of loaded decode and flow runs 
 
 Both loaded replay modes lost fewer frames across all 20 pairs. The updated four-worker control lost no frames in decode-only or flow-only replay. During recording, each build lost input frames in one of the ten external control groups. The update lost more in that group. The [single-worker control](monitor-latency-single.jsonl) and both internal controls completed without loss on the updated build.
 
-All 16 recording workers per build lost frames at the writer in the external 512-byte control. The update lost 352,753 more frames there. The internal control and the loaded 512-byte comparison saw no writer loss. The remaining storage pressure is tracked in `fireshark-kj6`. These results do not establish lossless concurrent recording.
+All 16 recording workers per build lost frames at the writer in the external 512-byte control. The update lost 352,753 more frames there. The internal control and the loaded 512-byte comparison saw no writer loss. The [storage pressure follow-up](monitor-pressure.md) compares writer service times and losses with competing writes. These results do not establish lossless concurrent recording.
 
 All [24 short paced recordings](monitor-latency-standard.jsonl) per build finished without losses. Each used 65,536 frames at 1,000 Mbit/s. Updated median delivery times for 64, 512 and 1,500 bytes were 33.55, 268.42 and 786.42 ms.
 
