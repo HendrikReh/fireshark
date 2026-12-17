@@ -64,7 +64,7 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
         Source::Live { .. } => (0, 0),
     };
     let paced = rate != 0;
-    let (mut send, recv) = input::channel(grant.queue_capacity, paced);
+    let (mut send, mut recv) = input::channel(grant.queue_capacity, paced);
     let task = std::thread::spawn({
         let counters = counters.clone();
         let recording = packets.is_some();
@@ -80,6 +80,8 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
             let replay_start = Instant::now();
             let mut bits = 0_u128;
             let mut scheduled_ns = 0;
+            let mut max_reader_lag = Duration::ZERO;
+            let mut max_wake_lag = Duration::ZERO;
             let mut eof = false;
             let wait_until = |deadline: Instant| {
                 while !cancel.load(Relaxed) {
@@ -100,12 +102,16 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
                     // One absolute schedule avoids adding scheduler latency per frame.
                     let ns = (bits * 1000 / u128::from(rate)).min(86_400_000_000_000) as u64;
                     let due = replay_start + Duration::from_nanos(ns);
-                    if due.saturating_duration_since(Instant::now()) >= Duration::from_micros(50) {
+                    let mut sample = Instant::now();
+                    if due.saturating_duration_since(sample) >= Duration::from_micros(50) {
                         if !send.flush() {
                             break;
                         }
                         wait_until(due);
+                        sample = Instant::now();
+                        max_wake_lag = max_wake_lag.max(sample.saturating_duration_since(due));
                     }
+                    max_reader_lag = max_reader_lag.max(sample.saturating_duration_since(due));
                     if cancel.load(Relaxed) {
                         break;
                     }
@@ -131,6 +137,9 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
                 scheduled_ns,
                 delivery_ns: replay_start.elapsed().as_nanos() as u64,
                 recovered: send.recovered(),
+                max_reader_lag_ns: max_reader_lag.as_nanos() as u64,
+                max_wake_lag_ns: max_wake_lag.as_nanos() as u64,
+                ..Default::default()
             });
             if eof && idle > 0 {
                 wait_until(Instant::now() + Duration::from_secs(idle.into()));
@@ -148,6 +157,8 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
     let mut checkpoint = Instant::now();
     let mut error = None;
     let mut packet = fireshark_core::Packet::default();
+    let mut max_checkpoint = Duration::ZERO;
+    let mut checkpoint_drops = 0;
     let mut last_counts = (0, 0, None, None, None);
     loop {
         let next = recv.visit(|f, arrived| {
@@ -177,6 +188,7 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
         }
         if !stopping && (checkpoint.elapsed() >= Duration::from_millis(250) || error.is_some()) {
             checkpoint = Instant::now();
+            let before = counters.queue_loss.load(Relaxed);
             if let (Some(store), Some(stats)) = (&mut flows, &mut status.flows)
                 && let Err(e) = store.tick(now_ms(), stats)
             {
@@ -225,6 +237,10 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
                     task.thread().unpark();
                 }
             }
+            if paced {
+                max_checkpoint = max_checkpoint.max(checkpoint.elapsed());
+                checkpoint_drops += counters.queue_loss.load(Relaxed) - before;
+            }
         }
     }
     let finished = task
@@ -240,6 +256,11 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
     match finished {
         Ok(timing) => status.pacing = timing,
         Err(e) => error = Some(e),
+    }
+    if let Some(timing) = &mut status.pacing {
+        recv.report(timing);
+        timing.max_checkpoint_ns = max_checkpoint.as_nanos() as u64;
+        timing.checkpoint_drops = checkpoint_drops;
     }
     update(&mut status);
     if let (Some(store), Some(stats)) = (&mut flows, &mut status.flows)

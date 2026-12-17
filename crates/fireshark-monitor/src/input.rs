@@ -20,7 +20,7 @@ const GRACE: Duration = Duration::from_millis(1);
 pub(super) enum Input {
     Direct(SyncSender<Sample>),
     Paced {
-        ready: SyncSender<Block>,
+        ready: SyncSender<(Instant, Block)>,
         completed: Receiver<(usize, Block)>,
         current: Block,
         free: usize,
@@ -31,7 +31,9 @@ pub(super) enum Input {
 pub(super) enum Reader {
     Direct(Receiver<Sample>),
     Paced {
-        ready: Receiver<Block>,
+        ready: Receiver<(Instant, Block)>,
+        max_queue: Duration,
+        max_decode: Duration,
         recycle: SyncSender<(usize, Block)>,
     },
 }
@@ -53,7 +55,12 @@ pub(super) fn channel(capacity: usize, paced: bool) -> (Input, Reader) {
             free: capacity,
             recovered: 0,
         },
-        Reader::Paced { ready, recycle },
+        Reader::Paced {
+            ready,
+            recycle,
+            max_queue: Duration::ZERO,
+            max_decode: Duration::ZERO,
+        },
     )
 }
 
@@ -131,7 +138,9 @@ impl Input {
         {
             // Reserve only as many slots as we used for sparse or partial groups.
             current.shrink_to_fit();
-            return ready.try_send(std::mem::take(current)).is_ok();
+            return ready
+                .try_send((Instant::now(), std::mem::take(current)))
+                .is_ok();
         }
         true
     }
@@ -153,8 +162,20 @@ fn receive<T>(rx: &Receiver<T>) -> Result<T, RecvTimeoutError> {
 }
 
 impl Reader {
+    pub fn report(&self, timing: &mut super::ReplayTiming) {
+        if let Self::Paced {
+            max_queue,
+            max_decode,
+            ..
+        } = self
+        {
+            timing.max_queue_ns = max_queue.as_nanos() as u64;
+            timing.max_decode_ns = max_decode.as_nanos() as u64;
+        }
+    }
+
     pub fn visit(
-        &self,
+        &mut self,
         mut process: impl FnMut(&Frame, Option<u64>),
     ) -> Result<(), RecvTimeoutError> {
         match self {
@@ -162,13 +183,21 @@ impl Reader {
                 let (frame, ts) = receive(rx)?;
                 process(&frame, ts);
             }
-            Self::Paced { ready, recycle } => {
-                let mut block = receive(ready)?;
+            Self::Paced {
+                ready,
+                recycle,
+                max_queue,
+                max_decode,
+            } => {
+                let (sent, mut block) = receive(ready)?;
+                let begin = Instant::now();
+                *max_queue = (*max_queue).max(begin.saturating_duration_since(sent));
                 for (frame, ts) in &block {
                     process(frame, *ts);
                 }
                 let count = block.len();
                 block.clear();
+                *max_decode = (*max_decode).max(begin.elapsed());
                 let _ = recycle.try_send((count, block));
             }
         }
@@ -212,7 +241,7 @@ mod tests {
 
     #[test]
     fn short_groups_share_the_frame_limit_and_drain_in_order() {
-        let (mut send, recv) = channel(37, true);
+        let (mut send, mut recv) = channel(37, true);
         let counts = Counters::default();
         let past = Some(Instant::now() - Duration::from_secs(1));
         for n in 0..=37 {
@@ -241,7 +270,7 @@ mod tests {
 
     #[test]
     fn a_partial_group_survives_producer_exit() {
-        let (mut send, recv) = channel(64, true);
+        let (mut send, mut recv) = channel(64, true);
         let counts = Counters::default();
         for n in 0..5 {
             assert!(send.push(frame(n), None, Some(Instant::now()), &counts));
@@ -263,7 +292,7 @@ mod tests {
 
     #[test]
     fn full_unpaced_queue_drops_immediately_and_does_not_retry() {
-        let (mut send, recv) = channel(1, false);
+        let (mut send, mut recv) = channel(1, false);
         let counts = Counters::default();
         for i in [1, 2] {
             assert!(send.push(frame(i), Some(11), None, &counts));

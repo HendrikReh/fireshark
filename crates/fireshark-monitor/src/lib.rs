@@ -235,12 +235,25 @@ impl Launch {
 }
 
 /// Timing of a completed rate-paced file replay, excluding setup, idle and drain.
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
 pub struct ReplayTiming {
     pub scheduled_ns: u64,
     pub delivery_ns: u64,
     /// Frames accepted after waiting for a full input queue.
     pub recovered: u64,
+    /// Worst lateness before requesting input space, including previous stalls.
+    pub max_reader_lag_ns: u64,
+    /// Worst overshoot of a planned pacing sleep.
+    pub max_wake_lag_ns: u64,
+    /// Longest time from dispatch to the start of decoding a group.
+    pub max_queue_ns: u64,
+    /// Longest group processing time, including flow and writer handoff.
+    pub max_decode_ns: u64,
+    /// Longest periodic checkpoint on the decoder thread.
+    pub max_checkpoint_ns: u64,
+    /// Input drops counted while the decoder was servicing checkpoints.
+    pub checkpoint_drops: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
