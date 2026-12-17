@@ -174,11 +174,37 @@ impl Index {
                 "unrecognized index or incompatible schema",
             ));
         }
-        let segments=db.prepare("SELECT segment,path,stamp,sha,bytes,frames,decoded,streams,drops,first_ns,last_ns FROM segments ORDER BY segment LIMIT 1025")?
-            .query_map([],|r|{
-                let path=PathBuf::from(r.get::<_,String>(1)?);
-                Ok(Segment {segment:r.get(0)?,source:path.file_name().unwrap_or_default().to_string_lossy().into_owned(),path,stamp:r.get(2)?,sha256:r.get(3)?,bytes:r.get(4)?,frames:r.get(5)?,decoded:r.get(6)?,streams:r.get(7)?,drop_reports:r.get(8)?,first_ns:r.get::<_,Option<i64>>(9)?.map(|t|t.to_string()),last_ns:r.get::<_,Option<i64>>(10)?.map(|t|t.to_string())})
-            })?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut directory = db.prepare(
+            "SELECT segment,path,stamp,sha,bytes,frames,decoded,streams,drops,first_ns,last_ns
+             FROM segments ORDER BY segment LIMIT ?",
+        )?;
+        let segments = directory
+            .query_map([MAX_SEGMENTS + 1], |r| {
+                let path = PathBuf::from(r.get::<_, String>(1)?);
+                let source = path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
+                let first_ns = r.get::<_, Option<i64>>(9)?.map(|t| t.to_string());
+                let last_ns = r.get::<_, Option<i64>>(10)?.map(|t| t.to_string());
+                Ok(Segment {
+                    segment: r.get(0)?,
+                    source,
+                    path,
+                    stamp: r.get(2)?,
+                    sha256: r.get(3)?,
+                    bytes: r.get(4)?,
+                    frames: r.get(5)?,
+                    decoded: r.get(6)?,
+                    streams: r.get(7)?,
+                    drop_reports: r.get(8)?,
+                    first_ns,
+                    last_ns,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(directory);
         if segments.is_empty()
             || segments.len() > MAX_SEGMENTS
             || segments
@@ -240,7 +266,23 @@ impl Index {
                 "source does not match the selected segment",
             ));
         }
-        let row=self.db.query_row("SELECT f.packet,f.stream,f.record,f.head,f.cap,f.wire,f.ticks,c.origin FROM frames f JOIN contexts c ON f.context=c.id WHERE f.seg=?1 AND f.number=?2",[u64::from(segment),number],|r|Ok((r.get::<_,Option<usize>>(0)?,r.get::<_,Option<u32>>(1)?,r.get::<_,u64>(2)?,r.get::<_,u64>(3)?,r.get::<_,usize>(4)?,r.get::<_,usize>(5)?,r.get::<_,Option<i64>>(6)?,r.get::<_,String>(7)?)))?;
+        let row = self.db.query_row(
+            "SELECT f.packet,f.stream,f.record,f.head,f.cap,f.wire,f.ticks,c.origin
+             FROM frames f JOIN contexts c ON f.context=c.id WHERE f.seg=?1 AND f.number=?2",
+            [u64::from(segment), number],
+            |r| {
+                Ok((
+                    r.get::<_, Option<usize>>(0)?,
+                    r.get::<_, Option<u32>>(1)?,
+                    r.get::<_, u64>(2)?,
+                    r.get::<_, u64>(3)?,
+                    r.get::<_, usize>(4)?,
+                    r.get::<_, usize>(5)?,
+                    r.get::<_, Option<i64>>(6)?,
+                    r.get::<_, String>(7)?,
+                ))
+            },
+        )?;
         let (packet, stream, record, head, cap, wire, ticks, context) = row;
         let packet = packet.ok_or(IndexError::Invalid("frame was skipped during decoding"))?;
         let offset = record

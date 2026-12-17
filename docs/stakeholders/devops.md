@@ -173,9 +173,11 @@ Fireshark follows a minimal-dependency philosophy. External crates are used only
 | `libfuzzer-sys` | 0.4 | libFuzzer integration for cargo-fuzz |
 | `tempfile` | 3 | Write fuzz input to disk for capture reader target |
 
-### Zero-Dependency Crates
+### Native build dependencies
 
-`fireshark-core` has no external runtime dependencies (only workspace path dependencies). `fireshark-filter` depends on `regex` (added in v0.7 for the `matches` string operator).
+`fireshark-core` uses Serde and thiserror. The backend builds SQLite from
+the sources included with `libsqlite3-sys`. Install the platform C compiler
+when building from source. Release users need no separate SQLite install.
 
 ## Tooling Requirements
 
@@ -212,7 +214,7 @@ fireshark/
   Cargo.toml              # Workspace root
   Justfile                 # Task runner recipes
   crates/
-    fireshark-core/        # Domain types (no external deps)
+    fireshark-core/        # Shared domain types
     fireshark-dissectors/  # Protocol decoders
     fireshark-file/        # Capture file readers
     fireshark-filter/      # Display filter language

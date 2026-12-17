@@ -32,7 +32,7 @@ The crawl phase is complete. Walk phase is active — stream tracking, display f
 
 ```
                        +-----------------+
-                       | fireshark-core  |  (zero external dependencies)
+                       | fireshark-core  |  (domain types)
                        +-----------------+
                         /    |    |     \
                        /     |    |      \
@@ -55,14 +55,14 @@ The crawl phase is complete. Walk phase is active — stream tracking, display f
 
 Key change from earlier: `fireshark-backend` now hosts `AnalyzedCapture` (capture loading + aggregation) and `AuditEngine` (8 security heuristics), making them available to both CLI and MCP without the CLI depending on the MCP server crate.
 
-### Exact Dependency Edges
+### Selected dependencies
 
 ```
-fireshark-core       -> (none)
+fireshark-core       -> serde, thiserror
 fireshark-file       -> fireshark-core, pcap-file, thiserror
 fireshark-dissectors -> fireshark-core, thiserror
 fireshark-filter     -> fireshark-core, thiserror, regex
-fireshark-backend    -> fireshark-core, fireshark-file, fireshark-dissectors, fireshark-tshark, thiserror
+fireshark-backend    -> fireshark-core, fireshark-file, fireshark-dissectors, fireshark-tshark, fireshark-filter, rusqlite, sha2, serde, serde_json, thiserror
 fireshark-cli        -> fireshark-core, fireshark-file, fireshark-dissectors, fireshark-filter, fireshark-backend, fireshark-tshark, clap, colored, serde, serde_json
 fireshark-mcp        -> fireshark-core, fireshark-filter, fireshark-backend, fireshark-tshark, rmcp, schemars, serde, serde_json, thiserror, tokio
 fireshark-tshark     -> thiserror
@@ -70,7 +70,6 @@ fireshark-tshark     -> thiserror
 
 Key observation: `fireshark-cli` does **not** depend on `fireshark-mcp`. The audit engine and capture analysis logic live in `fireshark-backend`, shared by both CLI and MCP.
 
-Key observation: `fireshark-core` has **zero external dependencies**. It defines only domain types using `std`. The three middle crates (`-file`, `-dissectors`, `-filter`) depend only on `fireshark-core` (plus minimal external deps) and do not depend on each other. `fireshark-filter` added a `regex` dependency in v0.7 for the `matches` string operator. The two leaf crates (`-cli`, `-mcp`) compose the middle crates into user-facing applications.
 
 ## 3. Data Flow
 
@@ -140,7 +139,7 @@ MCP client
 
 ### fireshark-core
 
-**Responsibility:** Define all domain types shared across crates. Zero external dependencies.
+**Responsibility:** Define domain types shared across crates.
 
 **Key Exports:**
 
@@ -318,9 +317,20 @@ Each `Packet` carries a parallel `Vec<LayerSpan>` alongside its `Vec<Layer>`. Sp
 - The `Packet::with_spans` constructor accepts an empty `Vec` when spans are not available, making them optional
 - Keeping spans parallel avoids inflating every layer struct by 16 bytes
 
-### Zero-dependency core crate
+### Shared stream state and SQLite
 
-`fireshark-core` has zero external dependencies (`[dependencies]` is empty in its `Cargo.toml`). All types use only `std`. This is deliberate: the core types are the API contract between all crates, and minimizing their dependency surface maximizes reuse and minimizes compile-time coupling.
+`fireshark-core` supplies the TCP boundary decision and stream counters.
+Serde preserves process and connection state across cache evictions. Only
+`fireshark-backend` depends on SQLite. An index stores segment digests,
+a directory of packet offsets and shared contexts, stream summaries,
+observation tags and audit inputs. Importers recover evicted tuples by
+segment, interface, section and canonical endpoints, using the latest stream
+ID for that tuple. A query-plan regression test checks this lookup.
+
+The index uses a private staging file. Only a completed import becomes
+visible to readers. Original capture bytes are required for packet detail.
+The same audit rules render findings for both retained snapshots and
+disk-backed analysis.
 
 ### TrackingPipeline as an iterator adapter
 
@@ -529,7 +539,7 @@ All ANSI color output, protocol-to-color mapping, hex dump formatting, and times
 | **No IPv6 CIDR filtering** | IPv4 CIDR (`ip.dst == 10.0.0.0/8`, `src 10.0.0.0/8`) is supported. IPv6 CIDR is not implemented -- only exact IPv6 address matching works. |
 | **No MAC address filtering** | `eth.type` is filterable as an integer, but there is no `eth.src` or `eth.dst` field for MAC address comparison. |
 | **Limited application-layer dissectors** | DNS over UDP port 53, TLS ClientHello/ServerHello over any TCP port, and HTTP first-packet parsing via ASCII signature heuristic are supported. No TCP-based DNS. |
-| **MCP: offline only** | The MCP server loads entire captures into memory (up to 100,000 packets). No streaming, no live capture integration. |
+| **MCP: offline only** | Use disk-backed tools for large segments. Ordinary capture sessions hold packets in memory. |
 | **MCP: 8 sessions, 15-min timeout** | Concurrency is capped at 8 sessions. Sessions expire after 15 minutes of inactivity. |
 | **MCP: stdio transport only** | No HTTP, WebSocket, or SSE transport. |
 

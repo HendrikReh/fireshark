@@ -5,6 +5,11 @@ use fireshark_file::CaptureReader;
 use rusqlite::{OptionalExtension, params};
 use std::collections::{HashMap, HashSet};
 
+// Without this index SQLite can prefer a reverse scan of every stream
+// in the segment to satisfy ORDER BY. A cache miss must seek by tuple.
+const LATEST: &str = "SELECT state,summary FROM flows INDEXED BY latest
+    WHERE seg=? AND tuple=? ORDER BY stream DESC LIMIT 1";
+
 const BATCH: u64 = 8192;
 const FLOW_LIMIT: usize = 4096;
 const CONTEXT_LIMIT: usize = 256;
@@ -54,8 +59,12 @@ impl Flows {
         }
         let mut previous = self.active.remove(&key);
         if previous.is_none() {
-            let stored=db.prepare_cached("SELECT state,summary FROM flows WHERE seg=? AND tuple=? ORDER BY stream DESC LIMIT 1")?
-            .query_row(params![seg,serde_json::to_string(&key)?],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional()?;
+            let stored = db
+                .prepare_cached(LATEST)?
+                .query_row(params![seg, serde_json::to_string(&key)?], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                })
+                .optional()?;
             if let Some((state, summary)) = stored {
                 previous = Some(Flow {
                     state: serde_json::from_str(&state)?,
@@ -331,4 +340,25 @@ fn import(
     )?;
     db.execute_batch("COMMIT")?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn flow_lookup_seeks_the_tuple_even_for_an_empty_index() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        let plan: String = db
+            .query_row(
+                &format!("EXPLAIN QUERY PLAN {LATEST}"),
+                params![0, "absent"],
+                |r| r.get(3),
+            )
+            .unwrap();
+        assert!(
+            plan.contains("latest") && plan.contains("tuple=?"),
+            "{plan}"
+        );
+    }
 }

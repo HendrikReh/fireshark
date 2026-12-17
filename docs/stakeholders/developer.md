@@ -24,6 +24,7 @@ This guide covers everything a contributor needs to build, test, and extend Fire
 |---|---|
 | **Rust toolchain** (edition 2024) | `rustup` will handle this; the workspace `Cargo.toml` declares `edition = "2024"` |
 | **cargo** | Comes with Rust |
+| **C compiler** | Builds bundled SQLite. Available through the Command Line Tools on macOS. |
 | **just** | Task runner -- install via `cargo install just` or your OS package manager |
 | **cargo-fuzz** (optional) | For fuzzing targets -- `cargo install cargo-fuzz` |
 

@@ -62,7 +62,11 @@ impl Index {
             }
         }
         if matches!(profile, None | Some("security")) {
-            let mut groups=db.prepare("SELECT src,count(DISTINCT dst) FROM frames WHERE seg=? AND src IS NOT NULL AND dst IS NOT NULL GROUP BY src HAVING count(DISTINCT dst)>=? ORDER BY src")?;
+            let mut groups = db.prepare(
+                "SELECT src,count(DISTINCT dst) FROM frames
+                 WHERE seg=? AND src IS NOT NULL AND dst IS NOT NULL
+                 GROUP BY src HAVING count(DISTINCT dst)>=? ORDER BY src",
+            )?;
             let mut rows = groups.query(params![segment, SCAN_FAN_OUT_THRESHOLD])?;
             while let Some(row) = rows.next()? {
                 let src: String = row.get(0)?;
@@ -127,7 +131,11 @@ impl Index {
             }
         }
         if matches!(profile, None | Some("dns")) {
-            let mut stmt=db.prepare("SELECT src,count(DISTINCT dns),sum(long_label),sum(txt) FROM frames WHERE seg=? AND long_label IS NOT NULL AND src IS NOT NULL GROUP BY src ORDER BY src")?;
+            let mut stmt = db.prepare(
+                "SELECT src,count(DISTINCT dns),sum(long_label),sum(txt) FROM frames
+                 WHERE seg=? AND long_label IS NOT NULL AND src IS NOT NULL
+                 GROUP BY src ORDER BY src",
+            )?;
             let mut rows = stmt.query([segment])?;
             while let Some(row) = rows.next()? {
                 let src: String = row.get(0)?;

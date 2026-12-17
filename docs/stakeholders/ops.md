@@ -12,7 +12,7 @@
 
 ## Deployment
 
-Fireshark is a statically-linked Rust binary with no runtime dependencies. Build and ship:
+Both native binaries include SQLite. Build them with the platform C compiler and Rust toolchain.
 
 ```bash
 # Build the CLI binary
@@ -33,16 +33,16 @@ Copy the binary to the target host. No installer, no package manager, no runtime
 
 - Rust toolchain 1.85 or newer
 - `cargo` (ships with Rust)
-- No C dependencies, no system libraries beyond libc
+- A C compiler for bundled SQLite, supplied by the Command Line Tools on macOS
 
 ## Runtime Requirements
 
 | Requirement | CLI | MCP Server |
 |-------------|-----|------------|
 | Config files | None | None |
-| Database | None | None |
+| Database | Bundled SQLite | Bundled SQLite |
 | Network access | None | None |
-| Filesystem | Read access to capture files | Read access to capture files |
+| Filesystem | Read captures, write temporary audits or explicit indexes | Read captures and indexes, write new indexes on request |
 | stdin/stdout | Normal terminal I/O | MCP stdio transport |
 | Environment variables | None required | None required |
 
@@ -172,7 +172,7 @@ guide](user.md#index-large-captures).
 | Capture links | Native decoding covers Ethernet, loopback and raw IP. Other links contribute to skipped record counts. |
 | Protocol coverage | Ethernet, ARP, IPv4, IPv6, TCP, UDP, ICMP, DNS, TLS (ClientHello/ServerHello), HTTP (first-packet parsing). |
 | No native reassembly | TCP/UDP stream tracking (conversation identity by 5-tuple) is supported natively, but native byte-level TCP stream reassembly or IP fragment reassembly is not implemented. The tshark backend provides TCP stream reassembly (`follow --payload`, `follow --http`) and TLS certificate extraction (`get_certificates`). These features require tshark to be installed. |
-| Packet limit | The MCP server rejects captures with more than 100,000 packets. The CLI has no hard limit but memory scales linearly. |
+| Packet limit | In-memory sessions default to 100,000 packets. The indexed workflow limits page size and working state instead. |
 | No GUI | CLI and MCP server only. No graphical interface. |
 
 ## Troubleshooting
@@ -187,10 +187,10 @@ Check the numeric link type and the skipped frame count. Use a decoder that supp
 
 ### File Too Large / Out of Memory
 
-Fireshark loads all packets into memory. For very large captures (hundreds of MB or GB), the process may exhaust available RAM. Solutions:
-
-- Use `editcap` or `tcpdump` to extract a subset of the capture before analysis
-- For MCP, the server rejects captures exceeding 100,000 packets with an explicit error
+Use the [disk-backed tools](../references/mcp-server.md#disk-backed-captures)
+to search across large captures without opening an in-memory session.
+For a one-off CLI audit, `--max-packets` adjusts the import guard.
+Check disk space for the temporary index before raising the guard.
 
 ### Invalid Filter Expression
 
