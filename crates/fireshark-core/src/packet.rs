@@ -4,6 +4,17 @@ use std::net::{IpAddr, SocketAddr};
 
 use crate::{DecodeIssue, Layer};
 
+/// A recognized application message. Never copy credential values into metadata.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum CleartextObservation {
+    HttpRequest,
+    HttpAuthorization,
+    FtpPass,
+    Pop3Pass,
+    ImapLogin,
+    TelnetNegotiation,
+}
+
 /// Byte range of a single protocol layer within the raw frame data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LayerSpan {
@@ -17,6 +28,7 @@ pub struct Packet {
     layers: Vec<Layer>,
     issues: Vec<DecodeIssue>,
     spans: Vec<LayerSpan>,
+    cleartext: Option<CleartextObservation>,
 }
 
 impl Packet {
@@ -42,7 +54,17 @@ impl Packet {
             layers,
             issues,
             spans,
+            cleartext: None,
         }
+    }
+
+    pub fn with_cleartext(mut self, observation: Option<CleartextObservation>) -> Self {
+        self.cleartext = observation;
+        self
+    }
+
+    pub fn cleartext(&self) -> Option<CleartextObservation> {
+        self.cleartext
     }
 
     /// Protocol layers in parse order.

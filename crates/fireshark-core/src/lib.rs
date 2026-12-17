@@ -20,7 +20,7 @@ pub use names::{
     cipher_suite_name, dns_qtype_name, dns_rcode_name, named_group_name, sig_alg_name,
     tls_version_name,
 };
-pub use packet::{LayerSpan, Packet};
+pub use packet::{CleartextObservation, LayerSpan, Packet};
 pub use pipeline::{DecodedFrame, Pipeline, PipelineError, TrackingPipeline};
 pub use stream::{StreamKey, StreamMetadata, StreamTracker};
 pub use summary::PacketSummary;

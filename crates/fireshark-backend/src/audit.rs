@@ -30,14 +30,6 @@ const SCAN_FAN_OUT_THRESHOLD: usize = 5;
 const MAX_EVIDENCE_PACKETS: usize = 100;
 const SUSPICIOUS_PORTS: [u16; 5] = [23, 445, 2323, 3389, 5900];
 
-const CLEARTEXT_PORTS: [(u16, &str); 5] = [
-    (21, "FTP"),
-    (23, "Telnet"),
-    (80, "HTTP"),
-    (110, "POP3"),
-    (143, "IMAP"),
-];
-
 const DNS_TUNNEL_LONG_LABEL_LEN: usize = 50;
 const DNS_TUNNEL_UNIQUE_NAMES_THRESHOLD: usize = 50;
 const DNS_TUNNEL_TXT_QUERY_THRESHOLD: usize = 10;
@@ -82,7 +74,7 @@ impl AuditEngine {
         if run_all || p == "security" {
             findings.extend(audit_scan_activity(capture));
             findings.extend(audit_suspicious_ports(capture));
-            findings.extend(audit_cleartext_credentials(capture));
+            findings.extend(audit_cleartext(capture));
             findings.extend(audit_connection_anomalies(capture));
         }
 
@@ -263,47 +255,49 @@ fn audit_suspicious_ports(capture: &AnalyzedCapture) -> Vec<Finding> {
         .collect()
 }
 
-fn audit_cleartext_credentials(capture: &AnalyzedCapture) -> Vec<Finding> {
-    let cleartext_ports = BTreeMap::from(CLEARTEXT_PORTS);
-    let mut ports = BTreeMap::<u16, Vec<usize>>::new();
+fn audit_cleartext(capture: &AnalyzedCapture) -> Vec<Finding> {
+    use fireshark_core::CleartextObservation::*;
 
+    let mut groups = BTreeMap::new();
     for (index, packet) in capture.packets().iter().enumerate() {
-        let Some((_, destination_port)) = packet.packet().transport_ports() else {
-            continue;
-        };
-
-        if cleartext_ports.contains_key(&destination_port) {
-            let indexes = ports.entry(destination_port).or_default();
+        if let Some(observation) = packet.packet().cleartext() {
+            let indexes = groups.entry(observation).or_insert_with(Vec::new);
             if indexes.len() < MAX_EVIDENCE_PACKETS {
                 indexes.push(index);
             }
         }
     }
 
-    ports
-        .into_iter()
-        .map(|(port, packet_indexes)| {
-            let name = cleartext_ports[&port];
-            let lower_name = name.to_lowercase();
-            Finding {
-                id: format!("cleartext-{lower_name}"),
-                severity: String::from("high"),
-                category: String::from("cleartext_credentials"),
-                title: format!("{name} traffic on port {port} may expose credentials in cleartext"),
-                summary: format!(
-                    "{name} transmits data without encryption. Credentials, session tokens, \
-                     and other sensitive information sent over port {port} can be intercepted \
-                     by anyone with network access."
-                ),
-                evidence: vec![FindingEvidence {
-                    packet_indexes,
-                    description: format!("Packets targeted {name} destination port {port}."),
-                }],
-                escalated: false,
-                notes: None,
-            }
-        })
-        .collect()
+    groups.into_iter().map(|(observation, packet_indexes)| {
+        let (name, description, sensitive) = match observation {
+            HttpRequest => ("http", "HTTP request", false),
+            HttpAuthorization => ("http", "HTTP Basic or Bearer authorization header", true),
+            FtpPass => ("ftp", "FTP PASS command", true),
+            Pop3Pass => ("pop3", "POP3 PASS command", true),
+            ImapLogin => ("imap", "IMAP LOGIN command", true),
+            TelnetNegotiation => ("telnet", "Telnet option negotiation", false),
+        };
+        let (id, severity, category, summary) = if sensitive {
+            (format!("cleartext-{name}"), "high", "cleartext_credentials",
+                "An authentication field was visible in the capture. Its value is omitted and its validity is unknown.")
+        } else {
+            (format!("cleartext-protocol-{name}"), "low", "cleartext_protocol",
+                "The protocol was visible in the capture. This observation alone does not establish credential exposure.")
+        };
+        Finding {
+            id,
+            severity: severity.into(),
+            category: category.into(),
+            title: format!("{description} observed in cleartext"),
+            summary: summary.into(),
+            evidence: vec![FindingEvidence {
+                packet_indexes,
+                description: description.into(),
+            }],
+            escalated: false,
+            notes: None,
+        }
+    }).collect()
 }
 
 fn audit_dns_tunneling(capture: &AnalyzedCapture) -> Vec<Finding> {

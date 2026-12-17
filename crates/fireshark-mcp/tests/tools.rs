@@ -126,6 +126,58 @@ async fn compare_captures_returns_differences() {
 }
 
 #[tokio::test]
+async fn credential_evidence_excludes_unrelated_packets_and_secret_values() {
+    let fixture = support::repo_root().join("fixtures/smoke/cleartext-observations.pcap");
+    let service = ToolService::new_default();
+    let session = service.open_capture(fixture, None).await.unwrap();
+    let findings = service
+        .audit_capture(&session.session_id, Some("security"))
+        .await
+        .unwrap();
+    for (id, index) in [
+        ("cleartext-http", 1),
+        ("cleartext-ftp", 2),
+        ("cleartext-pop3", 3),
+        ("cleartext-imap", 4),
+    ] {
+        let finding = findings.iter().find(|f| f.id == id).unwrap();
+        assert_eq!(finding.category, "cleartext_credentials");
+        assert_eq!(finding.severity, "high");
+        assert_eq!(finding.evidence[0].packet_indexes, [index]);
+    }
+    let telnet = findings
+        .iter()
+        .find(|f| f.id == "cleartext-protocol-telnet")
+        .unwrap();
+    assert_eq!(telnet.category, "cleartext_protocol");
+    assert_eq!(telnet.severity, "low");
+    assert_eq!(telnet.evidence[0].packet_indexes, [5]);
+    assert!(
+        !serde_json::to_string(&findings)
+            .unwrap()
+            .contains("fixture-marker")
+    );
+}
+
+#[tokio::test]
+async fn handshake_alone_never_reports_credentials() {
+    let fixture = support::repo_root().join("fixtures/smoke/ppa-tcp-handshake.pcapng");
+    let service = ToolService::new_default();
+    let session = service.open_capture(fixture, None).await.unwrap();
+    for profile in [None, Some("security")] {
+        let findings = service
+            .audit_capture(&session.session_id, profile)
+            .await
+            .unwrap();
+        assert!(
+            findings
+                .iter()
+                .all(|f| !f.category.starts_with("cleartext"))
+        );
+    }
+}
+
+#[tokio::test]
 async fn audit_capture_with_no_profile_returns_findings() {
     let fixture = support::repo_root().join("fixtures/smoke/fuzz-2006-06-26-2594.pcap");
     let service = ToolService::new_default();
@@ -155,6 +207,7 @@ async fn audit_capture_with_security_profile_filters_findings() {
         "scan_activity",
         "suspicious_ports",
         "cleartext_credentials",
+        "cleartext_protocol",
         "connection_anomaly",
     ];
 

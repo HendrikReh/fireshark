@@ -6,6 +6,7 @@
 //! decode issues (truncation, malformation) rather than panicking.
 
 mod arp;
+mod cleartext;
 mod dns;
 mod error;
 mod ethernet;
@@ -21,7 +22,7 @@ pub use error::DecodeError;
 
 use std::net::{Ipv4Addr, Ipv6Addr};
 
-use fireshark_core::{DecodeIssue, Layer, LayerSpan, Packet};
+use fireshark_core::{CleartextObservation, DecodeIssue, Layer, LayerSpan, Packet};
 
 /// Internal result from network-layer dissectors (IPv4, IPv6).
 ///
@@ -61,6 +62,7 @@ pub fn decode_packet(bytes: &[u8]) -> Result<Packet, DecodeError> {
         len: ethernet::HEADER_LEN,
     }];
     let mut issues = Vec::new();
+    let mut observation = None;
 
     match ether_type {
         arp::ETHER_TYPE => {
@@ -77,7 +79,7 @@ pub fn decode_packet(bytes: &[u8]) -> Result<Packet, DecodeError> {
             );
         }
         ipv4::ETHER_TYPE => {
-            append_network_layer(
+            observation = append_network_layer(
                 ipv4::parse(payload, ethernet::HEADER_LEN),
                 ethernet::HEADER_LEN,
                 &mut layers,
@@ -86,7 +88,7 @@ pub fn decode_packet(bytes: &[u8]) -> Result<Packet, DecodeError> {
             );
         }
         ipv6::ETHER_TYPE => {
-            append_network_layer(
+            observation = append_network_layer(
                 ipv6::parse(payload, ethernet::HEADER_LEN),
                 ethernet::HEADER_LEN,
                 &mut layers,
@@ -97,7 +99,7 @@ pub fn decode_packet(bytes: &[u8]) -> Result<Packet, DecodeError> {
         _ => {}
     }
 
-    Ok(Packet::with_spans(layers, issues, spans))
+    Ok(Packet::with_spans(layers, issues, spans).with_cleartext(observation))
 }
 
 fn append_layer_with_span(
@@ -270,7 +272,7 @@ fn append_network_layer(
     layers: &mut Vec<Layer>,
     spans: &mut Vec<LayerSpan>,
     issues: &mut Vec<DecodeIssue>,
-) {
+) -> Option<CleartextObservation> {
     match layer {
         Ok(NetworkPayload {
             layer,
@@ -301,7 +303,7 @@ fn append_network_layer(
             spans.push(network_span);
             issues.extend(network_issues);
             if payload.is_empty() || is_non_initial_fragment {
-                return;
+                return None;
             }
             let parse_transport =
                 |result: Result<Layer, DecodeError>,
@@ -452,6 +454,9 @@ fn append_network_layer(
                             issues,
                         );
                     }
+                    if is_tcp && !is_fragmented {
+                        return cleartext::observe(layers.last()?, dst_port, app_payload);
+                    }
                 }
             }
         }
@@ -469,4 +474,5 @@ fn append_network_layer(
             );
         }
     }
+    None
 }

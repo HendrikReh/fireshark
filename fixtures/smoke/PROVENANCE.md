@@ -1,5 +1,14 @@
 # Fixture Provenance
 
+## cleartext-observations.pcap
+
+Synthetic TCP messages built from the HTTP GET fixture with distinct source
+ports, adjusted IPv4 lengths and dummy marker values. Frames 1–6 contain
+a body resembling a header, an HTTP authorization header on port 8080,
+FTP and POP3 PASS commands, IMAP LOGIN and Telnet option negotiation.
+Frames 7–11 cover empty, incomplete, binary and unrelated payloads.
+No real credentials or recorded user traffic are present.
+
 ## reused-tcp.pcap and ipv6-hop-tcp.pcap
 
 Both use the synthetic TCP header in minimal.pcap. The first records a SYN,
