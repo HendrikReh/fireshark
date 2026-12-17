@@ -48,6 +48,8 @@ The [release comparison with four workers](monitor-stalls-pressure.jsonl) used f
 
 These workloads exposed a separate limit after decoding. The 64-byte trial dropped about a quarter of all frames at the writer even after the input queue stopped dropping frames. Four simultaneous recordings put more pressure on storage than a single recording. Disk throughput, scheduling, thermal conditions and other machine activity were uncontrolled.
 
+The [follow-up storage study](monitor-storage.md) measures the cost of rollback journal writes and repeats these workloads after combining adjacent writes.
+
 ## Stage measurements
 
 For the [single-worker](monitor-stalls-single.jsonl), [four-worker](monitor-stalls-multi.jsonl) and [short four-worker](monitor-stalls-short.jsonl) controls, the baseline was `05aabb3` with timing counters added to the previous implementation. The updated build was the same workspace binary used above. The probe baseline was built with the CLI package alone. The comparison with the previous workspace release above checks the direction of the result independently.
