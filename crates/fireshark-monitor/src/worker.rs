@@ -98,6 +98,13 @@ impl Owner {
     }
 }
 
+// Divide the cumulative byte count only once, preserving fractional frame
+// intervals. Even at 100,000 Mbit/s the 24-hour cap is reached before the
+// scaled byte count can overflow u64.
+fn wire_time_ns(bytes: u64, rate_mbps: u32) -> u64 {
+    (bytes.saturating_mul(8_000) / u64::from(rate_mbps)).min(86_400_000_000_000)
+}
+
 pub(super) fn run(announced: &mut bool) -> Result<()> {
     let launch: Launch = serde_json::from_reader(std::io::stdin().lock().take(128 * 1024))?;
     launch.validate()?;
@@ -183,7 +190,7 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
             // Opening the worker, publishing status and spawning this thread
             // are outside the replay timeline.
             let replay_start = Instant::now();
-            let mut bits = 0_u128;
+            let mut wire_bytes = 0_u64;
             let mut scheduled_ns = 0;
             let mut max_reader_lag = Duration::ZERO;
             let mut max_wake_lag = Duration::ZERO;
@@ -203,9 +210,9 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
                     break;
                 };
                 let deadline = if rate > 0 {
-                    bits += frame.original_len() as u128 * 8;
+                    wire_bytes = wire_bytes.saturating_add(frame.original_len() as u64);
                     // One absolute schedule avoids adding scheduler latency per frame.
-                    let ns = (bits * 1000 / u128::from(rate)).min(86_400_000_000_000) as u64;
+                    let ns = wire_time_ns(wire_bytes, rate);
                     let due = replay_start + Duration::from_nanos(ns);
                     let mut sample = Instant::now();
                     if due.saturating_duration_since(sample) >= Duration::from_micros(50) {
@@ -243,7 +250,6 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
                     scheduled_ns,
                     delivery_ns: replay_start.elapsed().as_nanos() as u64,
                     recovered: send.recovered(),
-
                     expired_on_arrival: send.expired(),
                     max_reader_lag_ns: max_reader_lag.as_nanos() as u64,
                     max_wake_lag_ns: max_wake_lag.as_nanos() as u64,
@@ -266,7 +272,6 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
     };
     let mut stopping = false;
     let mut checkpoint = Instant::now();
-
     let mut max_checkpoint = Duration::ZERO;
     let mut checkpoint_drops = 0;
     let mut last_counts = (0, 0, None, None, None);
@@ -401,6 +406,20 @@ mod tests {
     use super::*;
     use fireshark_core::Packet;
     use fireshark_dissectors::decode_frame;
+
+    #[test]
+    fn wire_clock_matches_wide_arithmetic_through_the_replay_limit() {
+        for rate in [1, 7, 1000, 99_999, 100_000] {
+            let limit = 86_400_000_000_000u64 * u64::from(rate) / 8_000;
+            for bytes in [0, 64, 65, 1500, limit - 1, limit, limit + 1, u64::MAX] {
+                let wide = u128::from(bytes) * 8000 / u128::from(rate);
+                assert_eq!(
+                    wire_time_ns(bytes, rate),
+                    wide.min(86_400_000_000_000) as u64
+                );
+            }
+        }
+    }
 
     #[test]
     fn decoder_reuse_preserves_dissection_and_clears_previous_results() {

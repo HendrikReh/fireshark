@@ -18,33 +18,22 @@ const GROUP: usize = 32;
 // Bound tolerance to the original schedule, never a new timeout per retry.
 const GRACE: Duration = Duration::from_millis(1);
 
-// Falling behind once can be a scheduling pause. Check progress against
-// the original wire clock over successive windows before giving the work
-// back to the dedicated decoder. This never changes the admission cutoff.
+// Short wake delays can clear without a handoff. At 4 ms of reader lag,
+// use the worker until the reader is back within one millisecond. These
+// thresholds only select a decoder for already admitted groups.
 #[derive(Default)]
 pub(super) struct CatchUp {
-    window: Option<(Instant, Duration)>,
-    slipping: bool,
+    parallel: bool,
 }
 
 impl CatchUp {
-    fn can_help(&mut self, now: Instant, due: Instant) -> bool {
-        let lag = now.saturating_duration_since(due);
-        if lag < GRACE {
-            *self = Self::default();
-            return true;
+    fn can_help(&mut self, lag: Duration) -> bool {
+        if lag >= Duration::from_millis(4) {
+            self.parallel = true;
+        } else if lag < GRACE {
+            self.parallel = false;
         }
-        let (start, initial) = *self.window.get_or_insert((now, lag));
-        if now.duration_since(start) < 2 * GRACE {
-            return true;
-        }
-        // Once offloaded, stay parallel until the backlog shrinks.
-        if lag >= initial && self.slipping {
-            return false;
-        }
-        self.window = Some((now, lag));
-        self.slipping = lag >= initial;
-        true
+        !self.parallel
     }
 }
 
@@ -271,7 +260,7 @@ impl Input {
             if *free > 0
                 && *free + current.len() == *capacity
                 && let Some(run) = assist
-                && due.is_some_and(|d| catchup.can_help(Instant::now(), d))
+                && due.is_some_and(|d| catchup.can_help(d.elapsed()))
                 && peak.measure(|| {
                     if !run(current) {
                         return false;
@@ -385,23 +374,16 @@ mod tests {
     }
 
     #[test]
-    fn sustained_lateness_switches_to_parallel_until_progress_resumes() {
-        let start = Instant::now();
+    fn late_reader_resumes_help_only_after_catching_up() {
         let mut progress = CatchUp::default();
-        let mut sample = |elapsed, lag| {
-            let now = start + Duration::from_millis(elapsed);
-            progress.can_help(now, now - Duration::from_millis(lag))
-        };
-        assert!(sample(0, 0));
-        assert!(sample(2, 2));
-        assert!(sample(4, 3));
-        assert!(!sample(6, 4));
-        assert!(!sample(7, 4));
-        assert!(sample(8, 2));
-        assert!(sample(9, 0));
-        assert!(sample(12, 3));
-        assert!(sample(14, 2));
-        assert!(sample(16, 1));
+        let mut sample = |lag| progress.can_help(Duration::from_micros(lag));
+        assert!(sample(0));
+        assert!(sample(3_999));
+        assert!(!sample(4_000));
+        assert!(!sample(10_000));
+        assert!(!sample(1_000));
+        assert!(sample(999));
+        assert!(sample(2_000));
     }
 
     #[test]
