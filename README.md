@@ -472,7 +472,13 @@ Detailed documentation by audience:
 
 ## License
 
-Licensed under the Apache License, Version 2.0. See [`LICENSE`](LICENSE).
+The [Fireshark Noncommercial License](LICENSE) permits noncommercial use,
+modification and redistribution. Commercial use, including internal business
+operations and paid analysis services, requires separate permission.
+
+Earlier versions released under Apache-2.0 retain their original terms.
+Third-party software retains its own licenses.
+
 Copyright 2026 Hendrik Reh <hendrik.reh@blacksmith-consulting.ai>. See [`COPYRIGHT`](COPYRIGHT).
 
 ---
