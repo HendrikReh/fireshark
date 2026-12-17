@@ -167,11 +167,11 @@ def compare(rows, labels):
     return counts
 
 
-def compare_recording(root, source, baseline, cli, frames, repeats, sizes):
+def compare_recording(root, source, baseline, cli, frames, repeats, sizes, rates):
     """Alternate the two workers on identical file contents and fixed grants."""
     for size in sizes:
         corpus(source, size, frames)
-        for rate in (1000, 0):
+        for rate in rates:
             for i in range(repeats):
                 pair = [("baseline", baseline), ("candidate", cli)]
                 if i % 2:
@@ -207,7 +207,10 @@ def main():
     parser.add_argument("--size", type=int, choices=(64, 512, 1500), help="limit trials to one frame size")
     parser.add_argument("--baseline", type=Path, help="compare combined recording with this earlier CLI")
     parser.add_argument("--repeats", type=int, help="paired runs per workload, default 6")
+    parser.add_argument("--burst-only", action="store_true", help="compare unpaced bursts only with --baseline")
     args = parser.parse_args()
+    if args.burst_only and not args.baseline:
+        parser.error("--burst-only requires --baseline")
     sizes = (args.size,) if args.size else (64, 512, 1500)
     if args.repeats is not None and (not args.baseline or not 1 <= args.repeats <= 100):
         parser.error("--repeats requires --baseline and a count from 1 through 100")
@@ -223,6 +226,8 @@ def main():
         baseline = args.baseline.resolve(strict=True)
         metadata.update(baseline_sha256=hashlib.sha256(baseline.read_bytes()).hexdigest(),
                         frames=args.frames, repeats=args.repeats or 6)
+        if args.burst_only:
+            metadata["burst_only"] = True
     print(json.dumps(metadata), flush=True)
     with tempfile.TemporaryDirectory(dir=cli.parent) as tmp:
         root = Path(tmp)
@@ -236,7 +241,8 @@ def main():
             raise RuntimeError("attribution regression")
         source = root / "input.pcap"
         if args.baseline:
-            compare_recording(root, source, baseline, cli, args.frames, metadata["repeats"], sizes)
+            rates = (0,) if args.burst_only else (1000, 0)
+            compare_recording(root, source, baseline, cli, args.frames, metadata["repeats"], sizes, rates)
             return
         corpus(source, 64, 0)
         start = time.monotonic()

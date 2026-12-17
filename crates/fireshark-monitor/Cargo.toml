@@ -10,7 +10,7 @@ zeroize = "1"
 sha2 = "0.10"
 pcap-file = "3.0.0-rc1"
 fireshark-backend = { path = "../fireshark-backend" }
-rusqlite = { version = "0.39", features = ["bundled", "fallible_uint"] }
+rusqlite = { version = "0.39", features = ["bundled", "fallible_uint", "blob"] }
 fireshark-core = { path = "../fireshark-core" }
 fireshark-dissectors = { path = "../fireshark-dissectors" }
 fireshark-file = { path = "../fireshark-file" }

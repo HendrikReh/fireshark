@@ -7,6 +7,7 @@ mod journal;
 
 pub(crate) struct Store {
     pub db: Connection,
+    packets: bool,
     age_ms: u64,
     max_bytes: u64,
 }
@@ -60,10 +61,9 @@ impl Store {
             }
         }
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+        let packets = file == "packets.sqlite";
         #[cfg(unix)]
-        let buffered = (create && file == "packets.sqlite")
-            .then(journal::name)
-            .flatten();
+        let buffered = (create && packets).then(journal::name).flatten();
         #[cfg(not(unix))]
         let buffered: Option<&str> = None;
         let db = match buffered {
@@ -106,6 +106,7 @@ impl Store {
         }
         Ok(Self {
             db,
+            packets,
             age_ms: seconds * 1000,
             max_bytes: bytes,
         })
@@ -165,7 +166,7 @@ impl Store {
             }
             // SQLite may roll back the entire transaction on SQLITE_FULL.
             // Publish the count only once the replacement is durable.
-            match insert(tx, rows) {
+            match insert(tx, rows, self.packets) {
                 Ok(()) => {
                     *expired += removed;
                     return Ok(());
@@ -195,16 +196,41 @@ fn pages(db: &Connection, pragma: &str) -> rusqlite::Result<u64> {
     db.query_row(pragma, [], |r| r.get(0))
 }
 
-fn insert(tx: rusqlite::Transaction<'_>, rows: &[Record<'_>]) -> rusqlite::Result<()> {
+fn insert(
+    tx: rusqlite::Transaction<'_>,
+    rows: &[Record<'_>],
+    packets: bool,
+) -> rusqlite::Result<()> {
     {
         let mut stmt =
             tx.prepare_cached("INSERT INTO records(run,first,last,frames,data) VALUES(?,?,?,?,?)")?;
         for r in rows {
-            stmt.execute(params![r.run, r.first, r.last, r.frames, r.data])?;
+            // Avoid binding a second large copy of the ciphertext. Reserve
+            // the row and write it before committing any evictions. Keep
+            // larger placeholders from spilling out of the 2 MiB page cache.
+            const MAX_DIRECT: usize = (1 << 20) + crate::crypto::OVERHEAD;
+            if packets && (65536..=MAX_DIRECT).contains(&r.data.len()) {
+                let id = stmt.insert(params![
+                    r.run,
+                    r.first,
+                    r.last,
+                    r.frames,
+                    rusqlite::blob::ZeroBlob(r.data.len() as i32)
+                ])?;
+                let mut blob = tx.blob_open("main", "records", "data", id, false)?;
+                blob.write_at(r.data, 0)?;
+                blob.close()?;
+            } else {
+                stmt.execute(params![r.run, r.first, r.last, r.frames, r.data])?;
+            }
         }
     }
     #[cfg(test)]
     crate::packets::profile::before_commit();
+    #[cfg(unix)]
+    if packets {
+        return journal::commit(tx);
+    }
     tx.commit()
 }
 

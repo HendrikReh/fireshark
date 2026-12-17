@@ -11,37 +11,44 @@ thread_local! {
 }
 
 #[derive(Default, Copy, Clone, serde::Serialize)]
-pub(crate) struct JournalIo {
+struct FileIo {
     requests: u64,
     writes: u64,
+    max_write: usize,
     bytes: u64,
     syncs: u64,
 }
 
 thread_local! {
-    static IO: Cell<JournalIo> = Cell::default();
+    static IO: Cell<FileIo> = Cell::default();
+    static DATABASE_IO: Cell<FileIo> = Cell::default();
 }
 
 #[cfg(unix)]
-pub(crate) fn journal_request() {
-    let mut io = IO.get();
-    io.requests += 1;
-    IO.set(io);
+fn update_io(database: bool, update: impl FnOnce(&mut FileIo)) {
+    let counter = if database { &DATABASE_IO } else { &IO };
+    let mut io = counter.get();
+    update(&mut io);
+    counter.set(io);
 }
 
 #[cfg(unix)]
-pub(crate) fn journal_write(len: usize) {
-    let mut io = IO.get();
-    io.writes += 1;
-    io.bytes += len as u64;
-    IO.set(io);
+pub(crate) fn request(database: bool) {
+    update_io(database, |io| io.requests += 1);
 }
 
 #[cfg(unix)]
-pub(crate) fn journal_sync() {
-    let mut io = IO.get();
-    io.syncs += 1;
-    IO.set(io);
+pub(crate) fn write(database: bool, len: usize) {
+    update_io(database, |io| {
+        io.writes += 1;
+        io.bytes += len as u64;
+        io.max_write = io.max_write.max(len);
+    });
+}
+
+#[cfg(unix)]
+pub(crate) fn sync(database: bool) {
+    update_io(database, |io| io.syncs += 1);
 }
 
 pub(crate) fn sealed() {
@@ -86,6 +93,53 @@ fn large_replacement_combines_journal_writes_without_skipping_syncs() {
     assert!(io.syncs >= 2);
 }
 
+#[cfg(unix)]
+#[test]
+fn packet_commit_groups_pages_before_sync_and_preserves_every_byte() {
+    let (_temp, grant) = super::tests::setup();
+    let mut store = Store::open(&grant.directory, "packets.sqlite", 8 << 20, 60, true).unwrap();
+    // Exercise both incremental blobs and the ordinary binding path.
+    for size in [
+        65535,
+        65536,
+        (1 << 20) + crypto::OVERHEAD,
+        (1 << 20) + crypto::OVERHEAD + 1,
+    ] {
+        let data = (0..size).map(|i| (i % 251) as u8).collect::<Vec<_>>();
+        let mut expired = 0;
+        DATABASE_IO.take();
+        store
+            .append(
+                &[Record {
+                    run: "initial",
+                    first: 1,
+                    last: 2,
+                    frames: 1,
+                    data: &data,
+                }],
+                &mut expired,
+            )
+            .unwrap();
+        let db = DATABASE_IO.take();
+        assert_eq!(expired, 0);
+        assert!(db.bytes >= size as u64);
+        assert!(db.max_write <= 64 << 10);
+        assert!(db.syncs >= 1);
+        if size >= 1 << 20 {
+            assert!(db.requests > 8 * db.writes);
+        }
+        let other = rusqlite::Connection::open(grant.directory.join("packets.sqlite")).unwrap();
+        let actual: Vec<u8> = other
+            .query_row(
+                "SELECT data FROM records ORDER BY id DESC LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(data, actual);
+    }
+}
+
 // Partition by committed segment, so timing excludes the per-packet clocks
 // of the replay scheduler. Never change synchronization or journal settings.
 #[test]
@@ -110,6 +164,7 @@ fn recording_costs() {
     let mut capacity = 0;
     for index in 0..96 {
         IO.take();
+        DATABASE_IO.take();
         let start = Instant::now();
         let mut capacity_changes = 0;
         for _ in 0..684 {
@@ -138,6 +193,7 @@ fn recording_costs() {
             "sqlite_ns":(before-sealed).as_nanos(),
             "journal_bytes":bytes,
             "journal_io":IO.take(),
+            "database_io":DATABASE_IO.take(),
             "commit_ns":(end-after).as_nanos()
         }));
     }

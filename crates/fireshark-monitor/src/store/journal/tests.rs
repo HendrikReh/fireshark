@@ -7,11 +7,29 @@ use std::path::Path;
 use std::process::Command;
 
 thread_local! {
+    static EXIT_ON_FAILURE: Cell<bool> = const { Cell::new(false) };
+    static FAIL_AFTER: Cell<Option<usize>> = const { Cell::new(None) };
+    static FAIL_SYNC: Cell<bool> = const { Cell::new(false) };
     static FAIL_WRITE: Cell<bool> = const { Cell::new(false) };
 }
 
-pub(super) fn fail_write() -> bool {
-    FAIL_WRITE.replace(false)
+pub(super) fn fail_write(database: bool) -> bool {
+    if !database {
+        return FAIL_WRITE.replace(false);
+    }
+    match FAIL_AFTER.take() {
+        Some(0) if EXIT_ON_FAILURE.get() => std::process::exit(76),
+        Some(0) => true,
+        Some(n) => {
+            FAIL_AFTER.set(Some(n - 1));
+            false
+        }
+        None => false,
+    }
+}
+
+pub(super) fn fail_sync() -> bool {
+    FAIL_SYNC.replace(false)
 }
 
 fn create(dir: &Path) -> Store {
@@ -140,4 +158,103 @@ fn repeated_spills_can_rollback_and_commit_on_the_same_connection() {
             )
             .unwrap()
     );
+}
+
+#[test]
+fn interrupted_page_flush_recovers_through_native_sqlite() {
+    const CHILD: &str = "FIRESHARK_TEST_PAGE_CHILD";
+    if let Some(dir) = std::env::var_os(CHILD) {
+        let dir = Path::new(&dir);
+        std::fs::DirBuilder::new().mode(0o700).create(dir).unwrap();
+        let mut store = create(dir);
+        let tx = store.db.transaction().unwrap();
+        tx.execute_batch(
+            "DELETE FROM pins; UPDATE records SET run='new',data=randomblob(1048576);",
+        )
+        .unwrap();
+        // Exit after two native page writes, before SQLite can sync the
+        // database or remove the rollback journal.
+        EXIT_ON_FAILURE.set(true);
+        FAIL_AFTER.set(Some(2));
+        let _ = commit(tx);
+        panic!("child missed the mid-commit interruption");
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("store");
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "store::journal::tests::interrupted_page_flush_recovers_through_native_sqlite",
+        ])
+        .env(CHILD, &dir)
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(76));
+    assert!(dir.join("packets.sqlite-journal").metadata().unwrap().len() > LIMIT as u64);
+    verify_original(&dir);
+    assert!(!dir.join("packets.sqlite-journal").exists());
+}
+
+fn failed_replacement(fail_sync: bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("store");
+    private_dir(&dir, true).unwrap();
+    let mut store = create(&dir);
+    store
+        .db
+        .execute_batch(
+            "INSERT INTO records VALUES (2,'old',3,4,1,zeroblob(1048576));
+                            INSERT INTO records VALUES (3,'old',5,6,1,zeroblob(1048576));",
+        )
+        .unwrap();
+    // Require eviction, then fail after real database pages have reached
+    // the file. Neither the eviction nor the new blob can be published.
+    if fail_sync {
+        FAIL_SYNC.set(true);
+    } else {
+        FAIL_AFTER.set(Some(2));
+    }
+    let mut expired = 0;
+    let data = vec![37; 1 << 20];
+    let row = crate::store::Record {
+        run: "replace",
+        first: 7,
+        last: 8,
+        frames: 1,
+        data: &data,
+    };
+    let err = store.append(&[row], &mut expired).unwrap_err();
+    let crate::Error::Database(err) = err else {
+        panic!("expected database error")
+    };
+    assert_eq!(
+        err.sqlite_error().unwrap().extended_code,
+        if fail_sync {
+            ffi::SQLITE_IOERR_FSYNC
+        } else {
+            ffi::SQLITE_IOERR_WRITE
+        }
+    );
+    assert_eq!(expired, 0);
+    drop(store);
+    verify_original(&dir);
+    let db = Connection::open(dir.join("packets.sqlite")).unwrap();
+    let count: u64 = db
+        .query_row(
+            "SELECT count(*) FROM records WHERE run='old' AND data=zeroblob(1048576)",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 3);
+}
+
+#[test]
+fn failed_database_write_preserves_old_segments() {
+    failed_replacement(false);
+}
+
+#[test]
+fn failed_database_sync_preserves_old_segments() {
+    failed_replacement(true);
 }

@@ -274,6 +274,39 @@ mod tests {
     }
 
     #[test]
+    fn stalled_writer_loses_only_batches_beyond_the_existing_budget() {
+        let slots = QUEUE_SLOTS - SPARES;
+        for len in [512, 1500] {
+            let (mut writer, rx) = writer(slots);
+            let f = frame(len);
+            let per_batch = BATCH_BYTES / (len + std::mem::size_of::<Snapshot>());
+            let queued = slots * per_batch;
+            // Do not schedule a receiver until the producer has submitted
+            // two full batches beyond capacity and started the final batch.
+            let end = queued + 2 * per_batch;
+            for ts in 0..=end {
+                writer.push(&f, ts as u64).unwrap();
+            }
+            let mut retained = 0;
+            let mut reserved = 0;
+            for job in rx.try_iter() {
+                retained += job.batch.frames.len();
+                reserved += job.batch.bytes();
+                assert!(job.lost.is_none());
+            }
+            assert_eq!(retained, queued);
+            assert_eq!(reserved, slots * BATCH_BYTES);
+            writer.dispatch(None).unwrap();
+            let last = rx.try_recv().unwrap();
+            assert_eq!(
+                last.lost,
+                Some((queued as u64, (end - 1) as u64, (2 * per_batch) as u64))
+            );
+            assert_eq!(last.batch.frames[0].received, end as u64);
+        }
+    }
+
+    #[test]
     fn full_writer_queue_reports_lost_range_on_drain() {
         let (mut writer, rx) = writer(1);
         let f = frame(3);

@@ -1,5 +1,5 @@
-//! Combine adjacent writes to SQLite's rollback journal. The Unix VFS still
-//! owns the file, locking, syncs and deletion. Never buffer the database.
+//! Combine adjacent writes to SQLite's rollback journal and packet pages.
+//! The Unix VFS still owns the file, locking, syncs and deletion.
 use rusqlite::ffi::{
     self, SQLITE_OK, sqlite3_file as File, sqlite3_io_methods as Methods, sqlite3_vfs as Vfs,
 };
@@ -43,10 +43,29 @@ pub(super) fn name() -> Option<&'static str> {
     }
 }
 
+// Only combine database pages during the packet writer's synchronous
+// commit. Startup, cache spills and recovery use the normal Unix writes.
+// The journal has its own buffer from xOpen through xClose.
+thread_local! {
+    static COMMITTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(super) fn commit(tx: rusqlite::Transaction<'_>) -> rusqlite::Result<()> {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            COMMITTING.set(self.0);
+        }
+    }
+    let _scope = Restore(COMMITTING.replace(true));
+    tx.commit()
+}
+
 #[repr(C)]
-struct Journal {
+struct BufferedFile {
     methods: Methods,
     native: *const Methods,
+    database: bool,
     error: c_int,
     offset: i64,
     bytes: Vec<u8>,
@@ -59,9 +78,9 @@ unsafe extern "C" fn open(
     flags: c_int,
     out: *mut c_int,
 ) -> c_int {
-    // SAFETY: SQLite supplies a native-sized file
-    // and calls close once after a successful open. Only replace pMethods
-    // for writable rollback journals, leaving hot-journal recovery alone.
+    // SAFETY: SQLite supplies a native-sized file and calls close once
+    // after a successful open. Only MAIN_JOURNAL filenames may be passed
+    // to sqlite3_database_file_object here.
     unsafe {
         let unix = ffi::sqlite3_vfs_find(c"unix".as_ptr());
         if unix.is_null() {
@@ -73,21 +92,38 @@ unsafe extern "C" fn open(
         let rc = open(unix, path, file, flags, out);
         let mask =
             ffi::SQLITE_OPEN_MAIN_JOURNAL | ffi::SQLITE_OPEN_CREATE | ffi::SQLITE_OPEN_READWRITE;
-        if rc != SQLITE_OK || flags & mask != mask {
+        let database =
+            flags & ffi::SQLITE_OPEN_MAIN_DB != 0 && flags & ffi::SQLITE_OPEN_READWRITE != 0;
+        if rc != SQLITE_OK || (!database && flags & mask != mask) {
             return rc;
         }
         // SQLite can omit journal syncs on a sequential device. We rely
         // on those barriers before database writes, so keep native I/O there.
-        let db = ffi::sqlite3_database_file_object(path);
+        let db = if database {
+            file
+        } else {
+            ffi::sqlite3_database_file_object(path)
+        };
         let Some(capabilities) = (*(*db).pMethods).xDeviceCharacteristics else {
             return rc;
         };
-        if capabilities(db) & ffi::SQLITE_IOCAP_SEQUENTIAL != 0 {
+        if capabilities(db) & (ffi::SQLITE_IOCAP_SEQUENTIAL | ffi::SQLITE_IOCAP_BATCH_ATOMIC) != 0 {
             return rc;
         }
         let native = (*file).pMethods;
+        // Keep native locking and shared memory. Do not expose xFetch
+        // (v3) because a mapped read could bypass the pending-write drain.
         let methods = Methods {
-            iVersion: 1,
+            iVersion: if database {
+                (*native).iVersion.min(2)
+            } else {
+                1
+            },
+            xUnlock: if database {
+                Some(unlock)
+            } else {
+                (*native).xUnlock
+            },
             xWrite: Some(write),
             xRead: Some(read),
             xSync: Some(sync),
@@ -97,24 +133,25 @@ unsafe extern "C" fn open(
             xClose: Some(close),
             ..*native
         };
-        let journal = Box::new(Journal {
+        let buffered = Box::new(BufferedFile {
             methods,
             native,
+            database,
             error: SQLITE_OK,
             offset: 0,
             bytes: Vec::with_capacity(LIMIT),
         });
-        (*file).pMethods = Box::into_raw(journal).cast();
+        (*file).pMethods = Box::into_raw(buffered).cast();
         rc
     }
 }
 
-// SAFETY for the callbacks below: SQLite serializes access to a journal.
-// Its pMethods points to the first field of the live Journal allocation.
+// SAFETY for the callbacks below: SQLite serializes access to each file.
+// Its pMethods points to the first field of the live BufferedFile allocation.
 // The original Unix methods operate on the unmodified native file layout.
 unsafe fn drain(file: *mut File) -> c_int {
     unsafe {
-        let j = (*file).pMethods.cast_mut().cast::<Journal>();
+        let j = (*file).pMethods.cast_mut().cast::<BufferedFile>();
         if (*j).error != SQLITE_OK {
             return (*j).error;
         }
@@ -126,12 +163,12 @@ unsafe fn drain(file: *mut File) -> c_int {
             return ffi::SQLITE_IOERR_WRITE;
         };
         #[cfg(test)]
-        if tests::fail_write() {
+        if tests::fail_write((*j).database) {
             (*j).error = ffi::SQLITE_IOERR_WRITE;
             return (*j).error;
         }
         #[cfg(test)]
-        crate::packets::profile::journal_write(bytes.len());
+        crate::packets::profile::write((*j).database, bytes.len());
         let rc = write(
             file,
             bytes.as_ptr().cast(),
@@ -153,25 +190,29 @@ unsafe extern "C" fn write(file: *mut File, src: *const c_void, len: c_int, offs
         return ffi::SQLITE_IOERR_WRITE;
     }
     unsafe {
-        let j = (*file).pMethods.cast_mut().cast::<Journal>();
+        let j = (*file).pMethods.cast_mut().cast::<BufferedFile>();
         if (*j).error != SQLITE_OK {
             return (*j).error;
         }
         #[cfg(test)]
-        crate::packets::profile::journal_request();
+        crate::packets::profile::request((*j).database);
         let used = (*j).bytes.len();
-        if (*j).offset.checked_add(used as i64) != Some(offset) || len as usize > LIMIT - used {
+        let direct = len as usize > LIMIT || ((*j).database && !COMMITTING.get());
+        if direct
+            || (*j).offset.checked_add(used as i64) != Some(offset)
+            || len as usize > LIMIT - used
+        {
             let rc = drain(file);
             if rc != SQLITE_OK {
                 return rc;
             }
         }
-        if len as usize > LIMIT {
+        if direct {
             let Some(write) = (*(*j).native).xWrite else {
                 return ffi::SQLITE_IOERR_WRITE;
             };
             #[cfg(test)]
-            crate::packets::profile::journal_write(len as usize);
+            crate::packets::profile::write((*j).database, len as usize);
             return write(file, src, len, offset);
         }
         if (*j).bytes.is_empty() {
@@ -191,11 +232,12 @@ macro_rules! forward {
             unsafe {
                 let rc = drain(file);
                 if rc != SQLITE_OK { return rc }
-                let j = (*file).pMethods.cast::<Journal>();
+                let j = (*file).pMethods.cast::<BufferedFile>();
                 let Some(call) = (*(*j).native).$method else { return ffi::SQLITE_IOERR };
                 #[cfg(test)]
                 if stringify!($method) == "xSync" {
-                    crate::packets::profile::journal_sync();
+                    crate::packets::profile::sync((*j).database);
+                    if (*j).database && tests::fail_sync() { return ffi::SQLITE_IOERR_FSYNC; }
                 }
                 call(file, $($arg),*)
             }
@@ -209,12 +251,28 @@ forward!(truncate, xTruncate, len: i64);
 forward!(control, xFileControl, op: c_int, arg: *mut c_void);
 forward!(sync, xSync, flags: c_int);
 
+unsafe extern "C" fn unlock(file: *mut File, level: c_int) -> c_int {
+    unsafe {
+        let rc = drain(file);
+        let j = (*file).pMethods.cast_mut().cast::<BufferedFile>();
+        let Some(unlock) = (*(*j).native).xUnlock else {
+            return ffi::SQLITE_IOERR_UNLOCK;
+        };
+        // Never hold the lock on a failed drain or let a partial write
+        // escape into the next transaction. SQLite can recover the journal.
+        (*j).bytes.clear();
+        (*j).error = SQLITE_OK;
+        let unlocked = unlock(file, level);
+        if rc == SQLITE_OK { unlocked } else { rc }
+    }
+}
+
 unsafe extern "C" fn close(file: *mut File) -> c_int {
     unsafe {
         let rc = drain(file);
-        let journal = Box::from_raw((*file).pMethods.cast_mut().cast::<Journal>());
-        (*file).pMethods = journal.native;
-        let Some(close) = (*journal.native).xClose else {
+        let buffered = Box::from_raw((*file).pMethods.cast_mut().cast::<BufferedFile>());
+        (*file).pMethods = buffered.native;
+        let Some(close) = (*buffered.native).xClose else {
             return ffi::SQLITE_IOERR_CLOSE;
         };
         let closed = close(file);

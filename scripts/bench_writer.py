@@ -25,6 +25,8 @@ def profile(exe, root):
         row["total_ns"] = sum(value for key, value in row.items() if key.endswith("_ns"))
         for key, value in row.pop("journal_io", {}).items():
             row["vfs_" + key] = value
+        for key, value in row.pop("database_io", {}).items():
+            row["db_" + key] = value
     return rows
 
 
