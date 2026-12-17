@@ -21,18 +21,23 @@ fireshark monitor stop /absolute/private/history
 
 Replay ends at EOF by default. For pacing, set either `delay_ms` from 0–1000 or `rate_mbps` from 1–100000 in the replay source. The latter schedules frames by original length against elapsed time from reader startup. Optional `idle_secs` pauses after EOF within the duration limit. See [offline measurements](benchmarks/monitor.md). A start returns once the worker owns the directory and opens the source. It can finish before the next status query. Stop targets that worker generation. A missing worker with a running checkpoint is reported as interrupted. The last checkpoint may omit recent frames. The default retains only state and counts. Use 1–86400 seconds, a snapshot of 64–65535 bytes, 1–1024 queued frames and an optional positive packet limit.
 
-Rate-paced replay groups up to 32 frames for decoding. Each frame uses one configured slot, including frames waiting in a partial group. On a full queue the reader can wait for space until 1 ms after the frame's scheduled time. Later deadlines stay fixed. A timeout counts as `queue_loss`. Live, unpaced and fixed-delay sources still drop immediately when full.
+Rate-paced replay groups up to 32 frames for decoding. Each frame uses one configured slot through the end of decoding, including frames waiting in a partial group. On a full queue the reader can wait for space until 1 ms after the frame's scheduled time. Later deadlines stay fixed. A timeout counts as `queue_loss`. Live, unpaced and fixed-delay sources still drop immediately when full.
+
+When all older groups have finished and at least one slot is spare, the reader can decode an admitted group itself. The reader tries the decoder lock once. It hands off the group if a checkpoint owns the decoder or if flow observation could flush to disk. At 4 ms of reader lateness, it leaves decoding to the worker until lateness falls below 1 ms. These thresholds select which thread does the work. They add no queue space or time to a frame’s admission deadline. See the [offline scheduler study](benchmarks/monitor-load.md).
 
 For rate-paced files, final status includes `pacing.scheduled_ns` (nominal wire time), `pacing.delivery_ns` (reader elapsed time excluding setup, idle and final drain) and `pacing.recovered` (frames admitted after waiting for space). Compare delivery time, loss and total `elapsed_ms` together. See the [paired replay study](benchmarks/monitor-pacing.md) for measurements and limitations.
 
-The [stall measurements](benchmarks/monitor-stalls.md) use additional fields in the final `pacing` object. All durations are maxima in nanoseconds. Older workers omit these fields. A zero value when reading an older status can mean the measurement was unavailable.
+The [stall measurements](benchmarks/monitor-stalls.md) use additional fields in the final `pacing` object. The duration fields report nanoseconds. Each maximum can come from a different group. Older workers omit these fields. A zero value when reading an older status can mean the measurement was unavailable.
 
 | Field | Meaning |
 |---|---|
+| `inline_frames` | Frames decoded by the paced reader. Included in `processed`. |
+| `expired_on_arrival` | Full-queue drops already at or past the admission deadline before waiting. Included in `queue_loss`. |
+| `cpu_at_max_decode_ns` | CPU time of the thread processing the slowest group. Available with the `replay-profile` feature when the thread clock succeeds. |
 | `max_reader_lag_ns` | Lateness against the wire schedule before attempting queue admission. Includes earlier stalls. |
 | `max_wake_lag_ns` | Lateness when returning from a pacing sleep. |
-| `max_queue_ns` | Time from handing off a group to starting its decode. |
-| `max_decode_ns` | Processing time for a group, including flow observation and handoff to the writer. |
+| `max_queue_ns` | Time from handing off a group to starting its decode. Groups decoded on the reader have no handoff. |
+| `max_decode_ns` | Processing time for a group on either thread, including flow observation and handoff to the writer. |
 | `max_checkpoint_ns` | Time the decoder spent servicing one periodic checkpoint. |
 | `checkpoint_drops` | Input drops observed during checkpoints. These are already included in `queue_loss`. |
 
