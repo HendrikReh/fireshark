@@ -2,6 +2,79 @@ use fireshark_core::Frame;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ProcessIdentity {
+    #[default]
+    Missing,
+    Invalid {
+        index: Option<u32>,
+    },
+    Conflicting {
+        indices: [u32; 2],
+    },
+    Unresolved {
+        index: u32,
+    },
+    Observed {
+        index: u32,
+        record_offset: u64,
+        pid: u32,
+        name: Option<String>,
+        path: Option<String>,
+        uuid: Option<String>,
+    },
+}
+
+impl From<&fireshark_core::ProcessReference> for ProcessIdentity {
+    fn from(reference: &fireshark_core::ProcessReference) -> Self {
+        use fireshark_core::ProcessReference::*;
+        match reference {
+            Missing => Self::Missing,
+            Invalid(i) => Self::Invalid { index: *i },
+            Conflicting(a, b) => Self::Conflicting { indices: [*a, *b] },
+            Unresolved(i) => Self::Unresolved { index: *i },
+            Observed { index, info } => Self::Observed {
+                index: *index,
+                record_offset: info.record_offset,
+                pid: info.pid,
+                name: info.name.clone(),
+                path: info.path.clone(),
+                uuid: info.uuid.map(|uuid| {
+                    let s = format!("{:032x}", u128::from_be_bytes(uuid));
+                    format!(
+                        "{}-{}-{}-{}-{}",
+                        &s[..8],
+                        &s[8..12],
+                        &s[12..16],
+                        &s[16..20],
+                        &s[20..]
+                    )
+                }),
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DirectionView {
+    #[default]
+    Unknown,
+    Inbound,
+    Outbound,
+}
+impl From<fireshark_core::PacketDirection> for DirectionView {
+    fn from(d: fireshark_core::PacketDirection) -> Self {
+        use fireshark_core::PacketDirection::*;
+        match d {
+            Unknown => Self::Unknown,
+            Inbound => Self::Inbound,
+            Outbound => Self::Outbound,
+        }
+    }
+}
+
 /// Stable coordinates in the original file, independent of the decoded packet index.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -13,6 +86,16 @@ pub struct FrameReference {
     pub interface_name: Option<String>,
     #[serde(default = "ethernet")]
     pub link_type: u32,
+    #[serde(default)]
+    pub process: ProcessIdentity,
+    #[serde(default)]
+    pub effective_process: ProcessIdentity,
+    #[serde(default)]
+    pub direction: DirectionView,
+    pub flow_id: Option<u32>,
+    pub service_class: Option<u32>,
+    pub metadata_flags: Option<u32>,
+    pub trace_tag: Option<u16>,
     pub record_offset: u64,
     pub captured_len: usize,
     pub original_len: usize,
@@ -37,6 +120,13 @@ impl FrameReference {
             interface_id: origin.interface_id,
             interface_name: origin.interface.name.as_deref().map(str::to_owned),
             link_type: origin.interface.link_type,
+            process: (&origin.metadata.process).into(),
+            effective_process: (&origin.metadata.effective_process).into(),
+            direction: origin.metadata.direction.into(),
+            flow_id: origin.metadata.flow_id,
+            service_class: origin.metadata.service_class,
+            metadata_flags: origin.metadata.metadata_flags,
+            trace_tag: origin.metadata.trace_tag,
             record_offset: origin.record_offset,
             captured_len: frame.captured_len(),
             original_len: frame.original_len(),

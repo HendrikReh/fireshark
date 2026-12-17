@@ -63,6 +63,16 @@ fn render_header<W: Write>(
             decoded.frame().original_len()
         )?;
     }
+    if let Some(frame) = fireshark_backend::FrameReference::from_frame(decoded.frame()) {
+        for (role, identity) in [
+            ("Process", frame.process),
+            ("Effective process", frame.effective_process),
+        ] {
+            if identity != fireshark_backend::ProcessIdentity::Missing {
+                writeln!(w, "{role} {}", serde_json::to_string(&identity)?)?;
+            }
+        }
+    }
     writeln!(w, "─────────────────────────────────────────────────")
 }
 

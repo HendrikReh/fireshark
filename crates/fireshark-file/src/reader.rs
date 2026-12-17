@@ -87,6 +87,7 @@ impl CaptureReader {
             failed: false,
             inner,
             position: Position {
+                processes: Default::default(),
                 interfaces,
                 source: Arc::from(
                     path.file_name()
@@ -115,6 +116,7 @@ fn read_magic_prefix<R: Read>(reader: &mut R) -> Result<[u8; 4], CaptureError> {
 }
 
 struct Position {
+    processes: crate::apple::ProcessTable,
     interfaces: Vec<CaptureInterface>,
     reports: Option<Reports>,
     source: Arc<str>,
@@ -131,6 +133,7 @@ impl Position {
         clock: Option<CaptureTimestamp>,
         original_len: u32,
         data: Vec<u8>,
+        metadata: fireshark_core::PacketMetadata,
     ) -> Result<Frame, CaptureError> {
         self.frame_number += 1;
         let mut builder = Frame::builder()
@@ -144,6 +147,7 @@ impl Position {
                     .get(interface_id as usize)
                     .ok_or(PcapError::InvalidInterfaceId(interface_id))?
                     .clone(),
+                metadata,
                 record_offset: offset,
                 clock,
             })
@@ -197,6 +201,7 @@ impl CaptureReader {
                         Some(clock),
                         packet.orig_len,
                         packet.data.into_owned(),
+                        Default::default(),
                     )
                 })
             }
@@ -226,6 +231,7 @@ fn next_ng(
         if let Some(reports) = &mut pos.reports {
             reports.observe(pos.section_id, offset, &block)?;
         }
+        let metadata = pos.processes.observe(&block, offset, endian)?;
         let (interface_id, ticks, original_len, mut data) = match block {
             Block::SectionHeader(_) => {
                 pos.section_id += 1;
@@ -303,7 +309,7 @@ fn next_ng(
             None
         };
         return pos
-            .frame(offset, interface_id, clock, original_len, data)
+            .frame(offset, interface_id, clock, original_len, data, metadata)
             .map(Some);
     }
 }

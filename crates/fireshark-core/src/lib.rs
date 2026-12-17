@@ -1,4 +1,6 @@
 mod frame;
+mod metadata;
+pub use metadata::{PacketDirection, PacketMetadata, ProcessInfo, ProcessReference};
 mod issues;
 mod layer;
 mod names;

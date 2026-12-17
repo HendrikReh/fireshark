@@ -98,3 +98,12 @@ The trace repeats one synthetic TCP SYN across Ethernet, raw IP on utun3
 and big-endian loopback, with a Darwin IPv6 loopback record and an intentionally
 unsupported LINKTYPE_PKTAP record in between. The PKTAP record contains
 Ethernet-shaped bytes to detect accidental fallback. No network traffic was captured.
+
+## apple-processes.pcapng and apple-conflicts.pcapng
+
+The same generator writes synthetic [Apple process blocks and packet options](https://github.com/apple-oss-distributions/libpcap/blob/main/libpcap/pcap/pcap-ng.h#L287-L324).
+All names, identifiers and paths are invented. The first file exercises delegated
+traffic, absent identity and PID reuse in a second section. Cross-check with
+`/usr/sbin/tcpdump -n -k INPDUft -r fixtures/smoke/apple-processes.pcapng`.
+The negative control has conflicting, malformed and stale references, an
+invalid process block followed by a valid one, and a big-endian section.

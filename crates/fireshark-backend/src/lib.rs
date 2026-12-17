@@ -7,7 +7,7 @@
 //! MCP internals.
 
 mod reference;
-pub use reference::FrameReference;
+pub use reference::{DirectionView, FrameReference, ProcessIdentity};
 pub mod analysis;
 pub mod audit;
 mod backend;

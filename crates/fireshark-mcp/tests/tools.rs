@@ -3,6 +3,30 @@ mod support;
 use fireshark_mcp::tools::ToolService;
 
 #[tokio::test]
+async fn apple_process_roles_are_kept_in_packet_detail_and_summary() {
+    let service = ToolService::new_default();
+    let session = service
+        .open_capture(
+            support::repo_root().join("fixtures/smoke/apple-processes.pcapng"),
+            None,
+        )
+        .await
+        .unwrap();
+    let packet = service.get_packet(&session.session_id, 0).await.unwrap();
+    let row = serde_json::to_value(packet).unwrap();
+    let packets = service
+        .list_packets(&session.session_id, 0, 10, None, None, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        row["frame"],
+        serde_json::to_value(&packets[0]).unwrap()["frame"]
+    );
+    assert_eq!(row["frame"]["process"]["name"], "TraceHelper");
+    assert_eq!(row["frame"]["effective_process"]["pid"], 41);
+}
+
+#[tokio::test]
 async fn mixed_interfaces_preserve_vpn_copies_and_report_partial_coverage() {
     let service = ToolService::new_default();
     let path = support::repo_root().join("fixtures/smoke/mixed-interfaces.pcapng");

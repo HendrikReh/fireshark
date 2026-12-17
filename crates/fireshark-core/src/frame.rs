@@ -18,6 +18,7 @@ pub struct FrameOrigin {
     pub section_id: u32,
     pub interface_id: u32,
     pub interface: CaptureInterface,
+    pub metadata: crate::PacketMetadata,
     pub record_offset: u64,
     pub clock: Option<CaptureTimestamp>,
 }

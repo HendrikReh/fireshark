@@ -43,3 +43,41 @@ mixed = (section() + interface(1, "en0") + interface(0, "lo0")
          + section(">") + interface(108, "lo0", ">")
          + packet(0, pack(">I", 2) + tcp[14:], 5, order=">"))
 (HERE / "mixed-interfaces.pcapng").write_bytes(mixed)
+
+def process(pid, name, ident=None, path=None, order="<"):
+    data = pack(order + "I", pid) + option(2, name.encode(), order)
+    if path:
+        data += option(3, path.encode(), order)
+    if ident:
+        data += option(4, bytes.fromhex(ident), order)
+    return block(0x80000001, data + bytes(4), order)
+
+
+def refs(process_id=None, effective=None, direction=0, flow=None, order="<"):
+    return b"".join(option(tag, pack(order + "I", value), order)
+                    for tag, value in [(0x8001, process_id), (0x8003, effective),
+                                       (2, direction), (0x8005, flow)] if value is not None)
+
+
+client = process(41, "TraceClient", "00112233445566778899aabbccddeeff",
+                 "/Applications/Trace.app/Contents/MacOS/TraceClient")
+helper = process(52, "TraceHelper")
+start = section() + interface(1, "en0")
+apple = (start + client + helper
+         + packet(0, tcp, 1, refs(1, 0, 2, 99))
+         + packet(0, tcp, 2, refs(0, None, 1))
+         + packet(0, tcp, 3)
+         + start + process(41, "NewProcess")
+         + packet(0, tcp, 4, refs(0, None, 2)))
+(HERE / "apple-processes.pcapng").write_bytes(apple)
+
+conflicts = (start + client + helper
+             + packet(0, tcp, 1, refs(0, 1) + option(0x8001, pack("<I", 1)))
+             + packet(0, tcp, 2, option(0x8001, b"x"))
+             + start + packet(0, tcp, 3, refs(1))
+             + block(0x80000001, pack("<IHH", 12, 2, 256))
+             + process(41, "ReusedPID") + packet(0, tcp, 4, refs(0, 1))
+             + section(">") + interface(1, "en0", ">")
+             + process(9, "BigEndian", order=">")
+             + packet(0, tcp, 5, refs(0, None, 2, 123, ">"), ">"))
+(HERE / "apple-conflicts.pcapng").write_bytes(conflicts) # invalid references are intentional
