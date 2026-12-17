@@ -246,6 +246,7 @@ impl PacketSummaryView {
 
         Self {
             index,
+            stream_id: packet.stream_id(),
             frame: fireshark_backend::FrameReference::from_frame(packet.frame()),
             timestamp: packet.frame().timestamp().map(format_timestamp),
             protocol: summary.protocol,
@@ -264,6 +265,7 @@ impl PacketDetailView {
 
         Self {
             index: summary.index,
+            stream_id: summary.stream_id,
             frame: summary.frame,
             timestamp: summary.timestamp,
             protocol: summary.protocol,

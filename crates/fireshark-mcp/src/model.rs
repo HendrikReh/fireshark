@@ -54,6 +54,7 @@ pub struct NamedGroupView {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct PacketSummaryView {
+    pub stream_id: Option<u32>,
     pub frame: Option<fireshark_backend::FrameReference>,
     pub index: usize,
     pub timestamp: Option<String>,
@@ -67,6 +68,7 @@ pub struct PacketSummaryView {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct PacketDetailView {
+    pub stream_id: Option<u32>,
     pub frame: Option<fireshark_backend::FrameReference>,
     pub index: usize,
     pub timestamp: Option<String>,

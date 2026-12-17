@@ -55,20 +55,50 @@ fn payload_rejects_udp_and_missing_native_ids() {
 }
 
 #[test]
-fn payload_rejects_reused_tuple_when_tshark_separates_connections() {
+fn reused_tcp_tuple_has_two_independently_followable_native_ids() {
+    let path = support::repo_root().join("fixtures/smoke/reused-tcp.pcap");
+    let rows = Command::cargo_bin("fireshark")
+        .unwrap()
+        .args(["summary", "--json"])
+        .arg(&path)
+        .assert()
+        .success();
+    let ids = serde_json::Deserializer::from_slice(&rows.get_output().stdout)
+        .into_iter::<serde_json::Value>()
+        .map(|row| row.unwrap()["stream_id"].as_u64().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(ids, [0, 0, 1]);
     if !fireshark_tshark::is_available() {
         return;
     }
+    for id in ["0", "1"] {
+        Command::cargo_bin("fireshark")
+            .unwrap()
+            .arg("follow")
+            .arg(&path)
+            .args([id, "--payload"])
+            .assert()
+            .success()
+            .stdout(contains(format!("Stream {id}:")))
+            .stdout(contains("(no payload data)"));
+    }
+}
+
+#[test]
+fn refuses_a_selection_with_disagreeing_tshark_membership() {
+    let Ok((binary, _)) = fireshark_tshark::discover() else {
+        return;
+    };
     let path = support::repo_root().join("fixtures/smoke/reused-tcp.pcap");
-    Command::cargo_bin("fireshark")
-        .unwrap()
-        .arg("follow")
-        .arg(path)
-        .args(["0", "--payload"])
-        .assert()
-        .failure()
-        .stderr(contains("ambiguous TCP stream"))
-        .stdout("");
+    let error = fireshark_tshark::follow::follow_selection(
+        &binary,
+        std::fs::File::open(path).unwrap(),
+        3,
+        42,
+        fireshark_tshark::FollowMode::Tcp,
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("ambiguous TCP stream 42"));
 }
 
 #[test]

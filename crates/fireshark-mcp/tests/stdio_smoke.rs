@@ -4,6 +4,55 @@ use assert_cmd::cargo::cargo_bin;
 use rmcp::{ServiceExt, model::CallToolRequestParams, transport::TokioChildProcess};
 use tokio::process::Command;
 
+fn request(name: &'static str, args: serde_json::Value) -> CallToolRequestParams {
+    CallToolRequestParams {
+        name: name.into(),
+        arguments: args.as_object().cloned(),
+        meta: None,
+        task: None,
+    }
+}
+
+#[tokio::test]
+async fn reused_tuple_is_separate_in_mcp_streams_and_payloads() {
+    let path = support::repo_root().join("fixtures/smoke/reused-tcp.pcap");
+    let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
+    let client = ().serve(transport).await.unwrap();
+    let opened = client
+        .call_tool(request("open_capture", serde_json::json!({"path":path})))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    for (id, expected) in [(0, vec![1, 2]), (1, vec![3])] {
+        let args = serde_json::json!({"session_id":opened["session_id"],"stream_id":id});
+        let stream = client
+            .call_tool(request("get_stream", args.clone()))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        let numbers = stream["packets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["frame"]["frame_number"].as_u64().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(numbers, expected);
+        if fireshark_tshark::is_available() {
+            let payload = client
+                .call_tool(request("get_stream_payload", args))
+                .await
+                .unwrap()
+                .structured_content
+                .unwrap();
+            assert_eq!(payload["stream_id"], id);
+            assert_eq!(payload["segments"], serde_json::json!([]));
+        }
+    }
+    client.cancel().await.unwrap();
+}
+
 #[tokio::test]
 async fn payload_uses_the_open_session_stream_even_if_the_file_changes() {
     if !fireshark_tshark::is_available() {
@@ -14,12 +63,6 @@ async fn payload_uses_the_open_session_stream_even_if_the_file_changes() {
     std::fs::copy(fixture, input.path()).unwrap();
     let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
     let client = ().serve(transport).await.unwrap();
-    let request = |name: &'static str, args: serde_json::Value| CallToolRequestParams {
-        name: name.into(),
-        arguments: args.as_object().cloned(),
-        meta: None,
-        task: None,
-    };
     let opened = client
         .call_tool(request(
             "open_capture",

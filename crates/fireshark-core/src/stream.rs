@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 use std::time::Duration;
 
-use crate::{DecodedFrame, Layer};
+use crate::{DecodedFrame, Layer, TcpLayer};
 
 /// Canonical 5-tuple identifying a bidirectional conversation.
 ///
@@ -79,14 +79,47 @@ pub struct StreamMetadata {
     pub rst_count: u16,
 }
 
-/// Assigns and tracks stream IDs for TCP/UDP conversations.
-///
-/// Each unique `StreamKey` receives a monotonically increasing `u32` stream ID
-/// starting at 0. Call `assign()` for each decoded frame; packets without a
-/// transport layer receive `None`.
+/// Only the current connection for a tuple needs handshake state. Older
+/// connections retain their own metadata and packet IDs.
+#[derive(Debug, Clone, Default)]
+struct ActiveStream {
+    id: u32,
+    initial_seq: [Option<u32>; 2],
+    closing: bool,
+}
+
+impl ActiveStream {
+    fn starts_connection(&self, tcp: &TcpLayer, side: usize) -> bool {
+        if !tcp.flags.syn {
+            // FIN/ACK tails, retransmissions and ordinary data cannot by
+            // themselves establish a new connection.
+            return false;
+        }
+        if self.closing || self.initial_seq == [None, None] {
+            return true;
+        }
+        // An unseen direction may be the peer's SYN+ACK or a simultaneous
+        // open. An observed SYN is stronger evidence than an inferred ISN.
+        self.initial_seq[side].is_some_and(|seq| seq != tcp.seq)
+    }
+
+    fn observe(&mut self, tcp: &TcpLayer, side: usize) {
+        if tcp.flags.syn {
+            self.initial_seq[side] = Some(tcp.seq);
+            if tcp.flags.ack {
+                // Capture may begin with the reply. Account for SYN consuming
+                // one sequence number, including at the u32 wrap boundary.
+                self.initial_seq[1 - side].get_or_insert(tcp.ack.wrapping_sub(1));
+            }
+        }
+        self.closing |= tcp.flags.fin || tcp.flags.rst;
+    }
+}
+
+/// Assigns monotonically increasing IDs to TCP connections and UDP tuples.
 #[derive(Debug, Clone)]
 pub struct StreamTracker {
-    streams: HashMap<StreamKey, u32>,
+    streams: HashMap<StreamKey, ActiveStream>,
     metadata: Vec<StreamMetadata>,
 }
 
@@ -107,15 +140,33 @@ impl StreamTracker {
         let (src, dst, protocol) = decoded.packet().transport_endpoints()?;
         let key = StreamKey::new(src.ip(), src.port(), dst.ip(), dst.port(), protocol);
 
-        let id = if let Some(&id) = self.streams.get(&key) {
-            id
+        let tcp = decoded
+            .packet()
+            .layers()
+            .iter()
+            .find_map(|layer| match layer {
+                Layer::Tcp(tcp) => Some(tcp),
+                _ => None,
+            });
+        let side = usize::from((src.ip(), src.port()) != (key.addr_lo, key.port_lo));
+        let active = self.streams.get_mut(&key);
+        let id = if let Some(active) = active
+            && !tcp.is_some_and(|t| active.starts_connection(t, side))
+        {
+            if let Some(tcp) = tcp {
+                active.observe(tcp, side);
+            }
+            active.id
         } else {
-            let id: u32 = self
-                .metadata
-                .len()
-                .try_into()
-                .expect("stream count exceeds u32::MAX");
-            self.streams.insert(key.clone(), id);
+            let id = u32::try_from(self.metadata.len()).ok()?;
+            let mut active = ActiveStream {
+                id,
+                ..Default::default()
+            };
+            if let Some(tcp) = tcp {
+                active.observe(tcp, side);
+            }
+            self.streams.insert(key.clone(), active);
             self.metadata.push(StreamMetadata {
                 id,
                 key,
@@ -139,12 +190,7 @@ impl StreamTracker {
         }
         meta.last_seen = ts;
 
-        if let Some(Layer::Tcp(tcp)) = decoded
-            .packet()
-            .layers()
-            .iter()
-            .find(|l| matches!(l, Layer::Tcp(_)))
-        {
+        if let Some(tcp) = tcp {
             let flags_byte = (tcp.flags.fin as u8)
                 | ((tcp.flags.syn as u8) << 1)
                 | ((tcp.flags.rst as u8) << 2)

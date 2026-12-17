@@ -123,9 +123,13 @@ The `--payload` flag shows the reassembled TCP payload as a hex dump, reconstruc
 
 Use the same native stream ID with either flag. Fireshark writes the selected
 Ethernet frames to an anonymous temporary file and passes it to TShark.
-Allow temporary space for the selected conversation. UDP and ambiguous
-conversations, including a reused tuple that TShark splits into multiple
-connections, produce an error. Ordinary `follow` still works without TShark.
+Allow temporary space for the selected conversation. Fireshark assigns a
+new TCP stream ID when a SYN follows FIN or RST, when a new handshake
+follows a midstream capture, or when an opener's initial sequence changes.
+Repeated SYNs with the same sequence stay together during an active connection.
+If the capture misses every opener, reuse can be indistinguishable from
+continuing traffic. Payload requests reject UDP and any selection that TShark
+splits or cannot match. Ordinary `follow` still works without TShark.
 
 ### Interpret cleartext findings
 
