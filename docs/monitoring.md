@@ -25,6 +25,17 @@ Rate-paced replay groups up to 32 frames for decoding. Each frame uses one confi
 
 For rate-paced files, final status includes `pacing.scheduled_ns` (nominal wire time), `pacing.delivery_ns` (reader elapsed time excluding setup, idle and final drain) and `pacing.recovered` (frames admitted after waiting for space). Compare delivery time, loss and total `elapsed_ms` together. See the [paired replay study](benchmarks/monitor-pacing.md) for measurements and limitations.
 
+The [stall measurements](benchmarks/monitor-stalls.md) use additional fields in the final `pacing` object. All durations are maxima in nanoseconds. Older workers omit these fields. A zero value when reading an older status can mean the measurement was unavailable.
+
+| Field | Meaning |
+|---|---|
+| `max_reader_lag_ns` | Lateness against the wire schedule before attempting queue admission. Includes earlier stalls. |
+| `max_wake_lag_ns` | Lateness when returning from a pacing sleep. |
+| `max_queue_ns` | Time from handing off a group to starting its decode. |
+| `max_decode_ns` | Processing time for a group, including flow observation and handoff to the writer. |
+| `max_checkpoint_ns` | Time the decoder spent servicing one periodic checkpoint. |
+| `checkpoint_drops` | Input drops observed during checkpoints. These are already included in `queue_loss`. |
+
 The MCP server accepts `--monitor-grant grant.json` at startup. The operator fixes the policy. Clients can request one start with `start_monitor`, inspect `monitor_status` and request `stop_monitor`. A worker continues after the launching process exits until its own stop condition. Operators can always inspect and stop it locally.
 
 ## Capture boundary

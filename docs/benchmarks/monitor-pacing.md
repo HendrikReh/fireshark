@@ -4,6 +4,8 @@ The [recording study](monitor-writer.md) found increased 64-byte loss before dec
 
 The separate comparison with the build preceding the regression recorded all 1,048,576 paced frames. Longer workloads still produced intermittent loss. All measurements used synthetic files on a 64 GiB Apple M4 Pro running macOS 27.0.1. Scheduling, thermal state and background work were uncontrolled. Compare builds within each experiment. These measurements establish no live capture rate.
 
+The [replay stall study](monitor-stalls.md) follows up on these losses with measurements of checkpoints, wake delays and concurrent storage pressure.
+
 ## Diagnosis and changes
 
 At 1,000 Mbit/s, each 64-byte frame accounts for 512 ns of replay time. The 1,024-frame queue covers about 524 µs. A temporary timing probe found the reader starting roughly a millisecond behind schedule in several trials. Setup and the initial status write were already consuming replay time. Drops also occurred well into the file and in decode-only trials. Moving the clock alone or spinning for individual deadlines gave inconsistent results.
