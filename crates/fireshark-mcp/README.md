@@ -51,6 +51,8 @@ The server speaks MCP over stdin/stdout. Connect with any MCP-compatible client.
 
 ### Offline Cases
 
+Use `process_history` to [query an open snapshot](../../docs/references/mcp-server.md#process-history) by process, role or app candidate.
+
 | Tool | Purpose |
 |------|---------|
 | `export_case` | Return the session's [JSON manifest](../../docs/references/mcp-server.md#offline-cases) without notes or payload bytes |

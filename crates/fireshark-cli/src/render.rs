@@ -29,6 +29,11 @@ pub fn render_layer<W: Write>(w: &mut W, layer: &Layer) -> io::Result<()> {
         Layer::Udp(l) => render_udp(w, l),
         Layer::Icmp(l) => render_icmp(w, l),
         Layer::Dns(l) => render_dns(w, l),
+        Layer::Quic(l) => writeln!(
+            w,
+            "▸ QUIC {} · version {:#010x} · DCID {} · SCID {}",
+            l.packet_type, l.version, l.destination_id, l.source_id
+        ),
         Layer::TlsClientHello(l) => render_tls_client_hello(w, l),
         Layer::TlsServerHello(l) => render_tls_server_hello(w, l),
         Layer::Http(l) => render_http(w, l),

@@ -108,11 +108,11 @@ fireshark/
   CLAUDE.md               # AI agent conventions
   crates/
     fireshark-core/       # Domain types: Layer, Packet, Frame, Pipeline, StreamTracker, TrackingPipeline, PacketSummary
-    fireshark-dissectors/  # Protocol decoders: Ethernet, ARP, IPv4, IPv6, TCP, UDP, ICMP, DNS, TLS, HTTP (11 protocols)
+    fireshark-dissectors/  # Protocol decoders: Ethernet, ARP, IPv4, IPv6, TCP, UDP, ICMP, DNS, TLS, HTTP, QUIC long headers
     fireshark-file/       # pcap and pcapng file ingestion (CaptureReader)
     fireshark-filter/     # Display filter parser and evaluator (including tcp.stream/udp.stream)
-    fireshark-cli/        # CLI binary with 10 commands including case export and replay
-    fireshark-mcp/        # MCP server binary (21 tools) for LLM-driven capture analysis, stream reassembly, certificate extraction, finding escalation, and capture comparison
+    fireshark-cli/        # CLI binary with 11 commands including history, case export and replay
+    fireshark-mcp/        # MCP server binary (22 tools) for LLM-driven capture analysis, stream reassembly, certificate extraction, finding escalation, and capture comparison
   fixtures/
     bytes/                # Handcrafted binary blobs for unit tests
     smoke/                # Small pcap/pcapng files for integration tests

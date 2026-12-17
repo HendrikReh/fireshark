@@ -1,4 +1,4 @@
-//! Source evidence collected during the actual decoding pass, after preflight.
+//! Source evidence collected during the single decoding pass.
 use std::fs::File;
 use std::io::{self, Read};
 
@@ -12,16 +12,16 @@ use sha2::{Digest, Sha256};
 use crate::CaptureError;
 
 pub(crate) struct SourceReader {
-    file: File,
+    file: io::Chain<io::Cursor<Vec<u8>>, File>,
     digest: Option<Sha256>,
     bytes: u64,
     eof: bool,
 }
 
 impl SourceReader {
-    pub fn new(file: File, hash: bool) -> Self {
+    pub fn new(file: File, prefix: Vec<u8>, hash: bool) -> Self {
         Self {
-            file,
+            file: io::Cursor::new(prefix).chain(file),
             digest: hash.then(Sha256::new),
             bytes: 0,
             eof: false,

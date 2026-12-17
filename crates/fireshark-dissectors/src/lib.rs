@@ -1,6 +1,6 @@
-//! Protocol dissectors for Ethernet-framed packet decoding.
+//! Protocol dissectors for Ethernet, loopback and raw IP frames.
 //!
-//! The main entry point is [`decode_packet`], which chains dissectors from
+//! Use [`decode_frame`] for captures or [`decode_packet`] for bytes starting at
 //! Ethernet through network (IPv4/IPv6/ARP) to transport (TCP/UDP/ICMP) layers.
 //! Each dissector validates its header, extracts typed fields, and reports
 //! decode issues (truncation, malformation) rather than panicking.
@@ -17,6 +17,7 @@ mod http;
 mod icmp;
 mod ipv4;
 mod ipv6;
+mod quic;
 mod tcp;
 mod tls;
 mod udp;
@@ -443,6 +444,15 @@ fn append_network_layer(
                                 issues.push(DecodeIssue::malformed(transport_end));
                             }
                         }
+                    } else if !is_tcp && quic::candidate(app_payload) {
+                        append_layer_with_span(
+                            quic::parse(app_payload, transport_end),
+                            transport_end,
+                            app_span,
+                            layers,
+                            spans,
+                            issues,
+                        );
                     } else if is_tcp
                         && app_payload.len() >= 9
                         && app_payload[0] == 0x16

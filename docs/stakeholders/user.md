@@ -202,6 +202,58 @@ and stderr for record numbers. MCP reports counts by unsupported link type
 when opening or describing a capture. A malformed record boundary stops
 the reader because subsequent record positions cannot be trusted.
 
+### Investigate a process on macOS
+
+Use an existing Apple pcapng trace. The [synthetic example](../../fixtures/smoke/apple-history.pcapng)
+works offline without a system extension or capture permissions.
+
+```bash
+fireshark history fixtures/smoke/apple-history.pcapng
+fireshark history fixtures/smoke/apple-history.pcapng --app Trace --role effective
+fireshark history fixtures/smoke/apple-history.pcapng --process TraceHelper --json
+fireshark history fixtures/smoke/apple-history.pcapng --section 0 --process-index 0
+fireshark detail fixtures/smoke/apple-history.pcapng 5
+fireshark summary fixtures/smoke/apple-history.pcapng -f quic
+```
+
+Frames 3, 5 and 6 show a helper acting for TraceClient. Two packets went
+out and one came in. Frame 5 contains the TLS ClientHello, and frame 6 has
+a reset. Frame 4 is a second observation on a VPN with no reported process.
+Fireshark keeps that observation separate. Byte counts include each observed
+frame and can exceed the bytes transferred by the application.
+
+**Choosing an identity.** `--process`, `--pid`, `--app` and `--process-index`
+must match the same role. Choose `--role direct`, `effective` or `either`
+(the default). Use `--section` and `--process-index` together to revisit a
+specific process block. A PID may recur. Names are exact and case sensitive.
+An app candidate such as `Trace` comes from a recorded path containing
+`Trace.app/`. It does not establish a bundle identifier or signing identity.
+
+**Reading the evidence.** Each row groups one native stream, section,
+interface, flow ID and pair of process references. Records without streams
+stand alone. Times are Unix nanoseconds in decimal text. Direction comes
+from packet flags and can be unknown. Outcomes describe observed TCP flags.
+Use `frame_numbers` with CLI detail and `packet_indexes` with MCP get_packet.
+Page through groups with `--offset` and `--limit` (100 by default, up to 1000).
+Coverage counts refer to the whole capture, including when a filter is active.
+One direct and one effective identity can coexist on the same frame.
+
+**Interpreting names.** Earlier successful DNS answers become candidates
+when their A or AAAA address, client, interface, section and TTL match the
+first observation in a group. The response can belong to a resolver process.
+At most 32 names are shown, with `dns_candidates_truncated` indicating more.
+A shared IP can suggest several names. TLS fields come from visible hello
+messages. The QUIC decoder reads the first recognizable v1 or v2 long header
+of a UDP datagram. It does not decrypt traffic or correlate short headers.
+See [RFC 9000 §17.2](https://www.rfc-editor.org/rfc/rfc9000.html#section-17.2)
+and [RFC 9369 §3](https://www.rfc-editor.org/rfc/rfc9369.html#section-3).
+
+**Unknowns.** The [Apple pcapng metadata format](https://github.com/apple-oss-distributions/libpcap/blob/main/libpcap/pcap/pcap-ng.h#L287-L324)
+uses section-local process blocks and independent direct and effective
+references. Check the status of each role. Missing, invalid, unresolved
+and conflicting references do not yield a PID. A valid role remains usable
+if the other role is ambiguous. Process names and paths in exports may be sensitive.
+
 ### Export and verify an offline case
 
 Keep the original capture unchanged and save the manifest to a new file.
@@ -250,7 +302,7 @@ fireshark supports two analysis backends. The choice affects which features are 
 
 The native backend uses fireshark's built-in Rust dissectors. This is the default and provides the full feature set:
 
-- Deep protocol analysis with typed field extraction (11 protocols)
+- Deep protocol analysis with typed field extraction, including visible QUIC headers
 - Security audit heuristics (scan detection, DNS tunneling, cleartext credentials, etc.)
 - TCP/UDP stream tracking with `follow` command and `tcp.stream`/`udp.stream` filters
 - Display filter evaluation on all supported fields (`tcp.flags.syn and ip.ttl > 64`)
@@ -775,11 +827,11 @@ Server: { status: "closed" }
 | Surface | Packet limit | Behavior |
 |---------|-------------|----------|
 | `summary`, `detail`, `stats`, `issues`, `follow` | None -- streaming | Processes any capture size |
-| `audit` and `case` CLI commands | 100,000 (configurable via `--max-packets`) | Rejects capture if exceeded |
+| `audit`, `case` and `history` CLI commands | 100,000 (configurable via `--max-packets`) | Rejects capture if exceeded |
 | MCP `open_capture` | 100,000 (configurable via `max_packets` parameter) | Rejects capture if exceeded |
 | tshark backend | None | Loads whatever tshark outputs |
 
-The streaming CLI commands (`summary`, `detail`, `stats`, `issues`, `follow`) iterate packets one at a time and have no memory limit. The `audit` and `case` commands and MCP tools load all packets into memory for indexing and cross-referencing, so they enforce a configurable packet limit (default 100,000).
+The streaming CLI commands (`summary`, `detail`, `stats`, `issues`, `follow`) iterate packets one at a time and have no memory limit. The `audit`, `case` and `history` commands and MCP tools load all packets into memory for indexing and cross-referencing, so they enforce a configurable packet limit (default 100,000).
 
 To analyze larger captures:
 

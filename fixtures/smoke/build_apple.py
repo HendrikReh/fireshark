@@ -81,3 +81,39 @@ conflicts = (start + client + helper
              + process(9, "BigEndian", order=">")
              + packet(0, tcp, 5, refs(0, None, 2, 123, ">"), ">"))
 (HERE / "apple-conflicts.pcapng").write_bytes(conflicts) # invalid references are intentional
+
+def udp(payload):
+    ip = bytearray(tcp[:34])
+    ip[16:18] = pack("!H", 28 + len(payload))
+    ip[23] = 17
+    return bytes(ip) + pack("!HHHH", 55000, 443, 8 + len(payload), 0) + payload
+
+
+# Visible fields only. Bytes following the length are opaque test data.
+long_header = bytes.fromhex("e000000001040102030402aabb20") + bytes(32)
+quic = udp(long_header)
+(BYTES / "ethernet_ipv4_udp_quic.bin").write_bytes(quic)
+(BYTES / "ethernet_ipv4_udp_quic_v2.bin").write_bytes(
+    udp(bytes.fromhex("f06b3343cf") + long_header[5:]))
+(BYTES / "ethernet_ipv4_udp_quic_short.bin").write_bytes(udp(long_header[:9]))
+(BYTES / "ethernet_ipv4_udp_quic_bad.bin").write_bytes(udp(long_header[:5] + bytes([21, 0])))
+(BYTES / "ethernet_ipv4_udp_not_quic.bin").write_bytes(udp(b"unrelated UDP data"))
+
+dns = (BYTES / "ethernet_ipv4_udp_dns_response.bin").read_bytes()[:-4] + tcp[30:34]
+tls = (BYTES / "ethernet_ipv4_tcp_tls_client_hello.bin").read_bytes()
+syn = tcp[:34] + tls[34:36] + tcp[36:]
+reset = bytearray(syn)
+reset[26:34] = syn[30:34] + syn[26:30]
+reset[34:38] = syn[36:38] + syn[34:36]
+reset[47] = 0x14
+history = (start + interface(101, "utun3") + client + helper + process(7, "Resolver")
+           + packet(0, dns, 1_000_000, refs(2, None, 1))
+           + packet(0, dns.replace(b"example", b"another"), 2_000_000, refs(2, None, 1))
+           + packet(0, syn, 3_000_000, refs(1, 0, 2, 81))
+           + packet(1, syn[14:], 3_000_001, refs(None, None, 2))
+           + packet(0, tls, 3_000_002, refs(1, 0, 2, 81))
+           + packet(0, reset, 4_000_000, refs(1, 0, 1, 81))
+           + packet(0, quic, 303_000_000, refs(0, None, 2, 82))
+           + packet(0, syn, 304_000_000, refs(0) + option(0x8001, pack("<I", 1)))
+           + start + process(41, "NewProcess") + packet(0, tcp, 305_000_000, refs(0, None, 2)))
+(HERE / "apple-history.pcapng").write_bytes(history)

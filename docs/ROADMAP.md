@@ -6,7 +6,7 @@
 
 Give people and assistants the same way to answer that question. An analyst should be able to select a time window, compare an app's behavior with a previous version, examine individual connections and hand a second analyst a reproducible case. A trace from another machine may support only host-level conclusions. Show what was recorded, what was inferred and where coverage ends.
 
-Fireshark v0.10.0 is the offline baseline. **v0.11 is in development.** The following releases describe intended outcomes. Beads holds live status, priorities and blocking dependencies. Use `bd show fireshark-tau --json` for the first epic and `bd ready --json` for available work.
+Fireshark v0.10.0 is the offline baseline. **v0.12 is in development on the v0.11 evidence foundation.** The following releases describe intended outcomes. Beads holds live status, priorities and blocking dependencies. Use `bd show fireshark-tau --json` for the first epic and `bd ready --json` for available work.
 
 | Release | Outcome | Beads epic | Priority |
 |---|---|---|---|
@@ -43,7 +43,7 @@ Stable references underpin both connection identity and case export. Export also
 
 Read mixed Ethernet, loopback and raw IP interfaces incrementally. Retain the section and interface for each observation and report unsupported records. Handle [Apple's experimental pcapng process options](https://github.com/apple-oss-distributions/libpcap/blob/main/libpcap/pcap/pcap-ng.h#L287-L324) separately from raw PKTAP. Reset process references at section boundaries. Preserve process, effective process and missing identity independently of later app attribution.
 
-Demonstrate this without a system extension. Open an Apple trace, choose a process, inspect directional counts, DNS candidates, connection outcomes and visible TLS or QUIC metadata, then open the source frames. Test delegated processes, PID reuse, shared addresses and VPN duplicates. Measure both attribution coverage and errors.
+Use the [offline investigation guide](stakeholders/user.md#investigate-a-process-on-macos) and [labeled trace](../fixtures/smoke/apple-history.pcapng) to test this without a system extension. Open an Apple trace, choose a process, inspect directional counts, DNS candidates, connection outcomes and visible TLS or QUIC metadata, then open the source frames. Test delegated processes, PID reuse, shared addresses and VPN duplicates. Measure both attribution coverage and errors.
 
 ## v0.13 — Indexed local history
 

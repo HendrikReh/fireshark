@@ -80,6 +80,10 @@ fireshark audit --profile quality capture.pcap
 
 Available profiles: `security`, `dns`, `quality`. Omitting `--profile` runs all heuristics.
 
+### `history`
+
+Query [process and app history](../../docs/stakeholders/user.md#investigate-a-process-on-macos) with `fireshark history trace.pcapng --process TraceHelper --json`.
+
 ### `case`
 
 Save metadata, queries and findings to a new manifest. Keep the original capture alongside it for [verification](../../docs/stakeholders/user.md#export-and-verify-an-offline-case).

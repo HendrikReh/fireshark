@@ -1,6 +1,6 @@
 # Fireshark MCP Server Reference
 
-Complete reference for the fireshark MCP server — installation, configuration, and all 21 tools.
+Complete reference for the fireshark MCP server — installation, configuration, and all 22 tools.
 
 ## Table of Contents
 
@@ -10,12 +10,13 @@ Complete reference for the fireshark MCP server — installation, configuration,
   - [Codex](#codex)
   - [Generic MCP Clients](#generic-mcp-clients)
 - [Server Constraints](#server-constraints)
-- [Tools Reference (21 tools)](#tools-reference-21-tools)
+- [Tools Reference (22 tools)](#tools-reference-22-tools)
   - [Session Management](#session-management) — `open_capture`, `describe_capture`, `close_capture`
   - [Packet Queries](#packet-queries) — `list_packets`, `get_packet`, `search_packets`, `list_decode_issues`, `summarize_protocols`, `top_endpoints`
   - [Streams](#streams) — `list_streams`, `get_stream`
   - [Capture Overview](#capture-overview) — `summarize_capture`
   - [Security Audit](#security-audit) — `audit_capture`, `list_findings`, `explain_finding`, `escalate_finding`
+  - [Process History](#process-history) — `process_history`
   - [Offline Cases](#offline-cases) — `export_case`, `verify_case`
   - [Capture Comparison](#capture-comparison) — `compare_captures`
   - [tshark-Backed Tools](#tshark-backed-tools) — `get_stream_payload`, `get_certificates`
@@ -87,7 +88,7 @@ echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | ./target/release/firesha
 | Idle timeout | 15 minutes per session |
 | Page size | 1,000 results maximum per paginated response |
 
-## Tools Reference (21 tools)
+## Tools Reference (22 tools)
 
 ### Session Management
 
@@ -312,6 +313,26 @@ Mark a finding as escalated with analyst notes.
 | `notes` | string | yes | Analyst notes |
 
 Returns: updated `FindingView` with `escalated: true`
+
+### Process History
+
+#### `process_history`
+
+Pass `session_id` and optional `process`, `pid`, `app`, `role`, `section`,
+`process_index`, `offset` and `limit` at the top level. Selectors match
+one role. See the [history guide](../stakeholders/user.md#investigate-a-process-on-macos)
+for evidence limits and an offline example.
+
+```json
+{"session_id":"abc123","app":"Trace","role":"effective","limit":20}
+```
+
+The result includes the source digest, capture-wide coverage, matching row
+count and a page of connection observations. Use `get_packet` with a value
+from `packet_indexes`. Each frame reference includes its section, interface,
+link type, direction, both process roles and optional Apple identifiers.
+`open_capture` and `describe_capture` report `skipped_frames` and
+`unsupported_link_types` for partial captures.
 
 ### Offline Cases
 

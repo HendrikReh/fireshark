@@ -6,6 +6,7 @@ mod detail;
 mod diff;
 mod follow;
 mod hexdump;
+mod history;
 mod issues;
 mod json;
 mod render;
@@ -32,6 +33,8 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Query offline process and application history with packet evidence
+    History(history::HistoryArgs),
     /// Export or verify an offline case against its original capture
     #[command(subcommand)]
     Case(case::CaseCommand),
@@ -190,6 +193,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
 
     match cli.command {
+        Command::History(args) => history::run(args)?,
         Command::Case(command) => command.run()?,
         Command::Summary {
             path,

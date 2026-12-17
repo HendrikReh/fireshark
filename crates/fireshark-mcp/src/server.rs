@@ -1,4 +1,5 @@
 use fireshark_backend::case::{CaseManifest, CaseQuery, CaseVerification};
+use fireshark_backend::history::{History, HistoryQuery, history};
 use rmcp::{
     ErrorData, Json, ServerHandler, ServiceExt,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
@@ -132,6 +133,25 @@ impl FiresharkMcpServer {
             .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
             .map(Json)
             .map_err(|e| ErrorData::invalid_params(e.to_string(), None))
+    }
+
+    #[tool(
+        description = "Query offline app and process history with packet references, direction counts and visible metadata. App and DNS candidates are inferences. Coverage is for the full capture."
+    )]
+    async fn process_history(
+        &self,
+        Parameters(request): Parameters<HistoryRequest>,
+    ) -> McpResult<History> {
+        let capture = self
+            .tools
+            .acquire_capture(&request.session_id)
+            .await
+            .map_err(tool_error)?;
+        tokio::task::spawn_blocking(move || history(&capture, &request.query))
+            .await
+            .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
+            .map(Json)
+            .map_err(|e| ErrorData::invalid_params(e, None))
     }
 
     #[tool(description = "Describe an existing analysis session")]
@@ -499,6 +519,13 @@ struct OpenCaptureRequest {
     backend: Option<String>,
     /// Maximum number of packets to load (default 100,000, capped at 1,000,000).
     max_packets: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+struct HistoryRequest {
+    session_id: String,
+    #[serde(flatten)]
+    query: HistoryQuery,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

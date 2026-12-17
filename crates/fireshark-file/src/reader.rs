@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::io::{ErrorKind, Read, Seek, SeekFrom};
+use std::io::{ErrorKind, Read};
 use std::path::Path;
 
 use fireshark_core::{CaptureInterface, CaptureTimestamp, Frame, FrameOrigin};
@@ -57,12 +57,17 @@ impl CaptureReader {
         if magic == PCAPNG_MAGIC {
             file.read_exact(&mut section_length)?;
         }
-        file.seek(SeekFrom::Start(0))?;
+        // Feed the format probe to the parser and hasher once, without a rewind.
+        let mut prefix = magic.to_vec();
+        if magic == PCAPNG_MAGIC {
+            prefix.extend_from_slice(&section_length);
+        }
+        let source = SourceReader::new(file, prefix, analysis);
 
         let inner = if magic == PCAPNG_MAGIC {
-            ReaderKind::PcapNg(PcapNgReader::new(SourceReader::new(file, analysis))?)
+            ReaderKind::PcapNg(PcapNgReader::new(source)?)
         } else if is_pcap_magic(magic) {
-            let reader = PcapReader::new(SourceReader::new(file, analysis))?;
+            let reader = PcapReader::new(source)?;
             ReaderKind::Pcap(reader)
         } else {
             return Err(CaptureError::UnsupportedFormat);

@@ -42,6 +42,7 @@ pub enum Protocol {
     Ethernet,
     Dns,
     Tls,
+    Quic,
     Http,
 }
 

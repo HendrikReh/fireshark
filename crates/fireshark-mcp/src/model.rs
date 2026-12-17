@@ -358,6 +358,13 @@ pub enum LayerView {
         alpn: Option<String>,
         key_share_group: Option<NamedGroupView>,
     },
+    #[serde(rename = "QUIC")]
+    Quic {
+        version: u32,
+        packet_type: String,
+        source_id: String,
+        destination_id: String,
+    },
     #[serde(rename = "HTTP")]
     Http {
         is_request: bool,
@@ -535,6 +542,12 @@ impl LayerView {
                     id,
                     name: named_group_name(id).to_string(),
                 }),
+            },
+            Layer::Quic(l) => Self::Quic {
+                version: l.version,
+                packet_type: l.packet_type.to_owned(),
+                source_id: l.source_id.clone(),
+                destination_id: l.destination_id.clone(),
             },
             Layer::Http(layer) => Self::Http {
                 is_request: layer.is_request,

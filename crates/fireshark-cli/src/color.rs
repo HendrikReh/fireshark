@@ -12,7 +12,7 @@ pub fn protocol_color(protocol: &str) -> Color {
         Color::Cyan
     } else if protocol.eq_ignore_ascii_case("dns") {
         Color::Magenta
-    } else if protocol.eq_ignore_ascii_case("tls") {
+    } else if protocol.eq_ignore_ascii_case("tls") || protocol.eq_ignore_ascii_case("quic") {
         Color::BrightGreen
     } else if protocol.eq_ignore_ascii_case("http") {
         Color::BrightCyan

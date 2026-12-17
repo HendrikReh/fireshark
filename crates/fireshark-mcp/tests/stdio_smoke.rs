@@ -14,6 +14,52 @@ fn request(name: &'static str, args: serde_json::Value) -> CallToolRequestParams
 }
 
 #[tokio::test]
+async fn process_history_links_an_app_to_its_original_frames() {
+    let path = support::repo_root().join("fixtures/smoke/apple-history.pcapng");
+    let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
+    let client = ().serve(transport).await.unwrap();
+    let opened = client
+        .call_tool(request("open_capture", serde_json::json!({"path":path})))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    let session = &opened["session_id"];
+    let result = client
+        .call_tool(request(
+            "process_history",
+            serde_json::json!({"session_id":session,"app":"Trace","role":"effective"}),
+        ))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(result["total_connections"], 1);
+    let row = &result["connections"][0];
+    assert_eq!(row["frame_numbers"], serde_json::json!([3, 5, 6]));
+    assert_eq!(row["dns_candidates"].as_array().unwrap().len(), 2);
+    assert_eq!(row["outcome"], "reset_observed");
+    let detail = client
+        .call_tool(request(
+            "get_packet",
+            serde_json::json!({"session_id":session,"packet_index":row["packet_indexes"][1]}),
+        ))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(
+        detail["frame"]["frame_number"],
+        row["tls"][0]["frame_number"]
+    );
+    assert_eq!(
+        detail["frame"]["effective_process"],
+        row["effective_process"]
+    );
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
 async fn case_replays_the_open_snapshot_and_detects_a_changed_source_on_reopen() {
     let path = support::repo_root().join("fixtures/smoke/cleartext-observations.pcap");
     let input = tempfile::NamedTempFile::new().unwrap();

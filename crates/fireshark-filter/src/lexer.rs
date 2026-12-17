@@ -19,6 +19,7 @@ pub enum Token {
     Ethernet,
     Dns,
     Tls,
+    Quic,
     Http,
     // Shorthand keywords
     Port,
@@ -340,6 +341,7 @@ fn scan_identifier(input: &str, pos: &mut usize) -> Result<Token, FilterError> {
         "eth" | "ethernet" => Token::Ethernet,
         "dns" => Token::Dns,
         "tls" => Token::Tls,
+        "quic" => Token::Quic,
         "http" => Token::Http,
         "port" => Token::Port,
         "src" => Token::Src,
