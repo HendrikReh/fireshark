@@ -2,6 +2,40 @@
 
 use std::time::Duration;
 
+/// Source coordinates assigned before decoding. Sections and interfaces are zero-based.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FrameOrigin {
+    pub source: std::sync::Arc<str>,
+    pub frame_number: u64,
+    pub section_id: u32,
+    pub interface_id: u32,
+    pub record_offset: u64,
+    pub clock: Option<CaptureTimestamp>,
+}
+
+/// Exact capture clock. The high bit of the resolution selects base 2 instead of 10.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CaptureTimestamp {
+    pub ticks: u64,
+    pub resolution: u8,
+    pub offset_seconds: i64,
+}
+
+impl CaptureTimestamp {
+    /// Nonnegative Unix time at nanosecond precision for legacy displays.
+    pub fn duration(self) -> Option<Duration> {
+        let base: u128 = if self.resolution & 128 == 0 { 10 } else { 2 };
+        let exponent = u32::from(self.resolution & 127);
+        let nanos = u128::from(self.ticks) * 1_000_000_000;
+        let elapsed = base.checked_pow(exponent).map_or(0, |scale| nanos / scale);
+        let seconds = (elapsed / 1_000_000_000) as i128 + i128::from(self.offset_seconds);
+        Some(Duration::new(
+            seconds.try_into().ok()?,
+            (elapsed % 1_000_000_000) as u32,
+        ))
+    }
+}
+
 /// Error returned when `FrameBuilder::build()` detects invalid field combinations.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum FrameBuildError {
@@ -28,6 +62,7 @@ pub enum FrameBuildError {
 pub struct Frame {
     captured_len: usize,
     original_len: usize,
+    origin: Option<FrameOrigin>,
     timestamp: Option<Duration>,
     protocol: String,
     data: Vec<u8>,
@@ -39,10 +74,16 @@ impl Frame {
         FrameBuilder {
             captured_len: None,
             original_len: None,
+            origin: None,
             timestamp: None,
             protocol: String::from("UNKNOWN"),
             data: Vec::new(),
         }
+    }
+
+    /// Original capture location, absent for synthetic frames.
+    pub fn origin(&self) -> Option<&FrameOrigin> {
+        self.origin.as_ref()
     }
 
     /// Number of bytes actually captured.
@@ -76,12 +117,18 @@ impl Frame {
 pub struct FrameBuilder {
     captured_len: Option<usize>,
     original_len: Option<usize>,
+    origin: Option<FrameOrigin>,
     timestamp: Option<Duration>,
     protocol: String,
     data: Vec<u8>,
 }
 
 impl FrameBuilder {
+    pub fn origin(mut self, origin: FrameOrigin) -> Self {
+        self.origin = Some(origin);
+        self
+    }
+
     /// Set the captured byte count.
     pub fn captured_len(mut self, captured_len: usize) -> Self {
         self.captured_len = Some(captured_len);
@@ -137,6 +184,7 @@ impl FrameBuilder {
         Ok(Frame {
             captured_len,
             original_len,
+            origin: self.origin,
             timestamp: self.timestamp,
             protocol: self.protocol,
             data: self.data,

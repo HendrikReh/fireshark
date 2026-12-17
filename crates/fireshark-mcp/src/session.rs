@@ -82,7 +82,7 @@ impl CaptureSession {
             .get_or_insert_with(|| {
                 AuditEngine::audit(&self.capture)
                     .into_iter()
-                    .map(FindingView::from)
+                    .map(|finding| FindingView::from_capture(finding, &self.capture))
                     .collect()
             })
             .as_slice()

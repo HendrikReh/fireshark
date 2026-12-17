@@ -289,7 +289,7 @@ impl ToolService {
         let capture = self.acquire_capture(session_id).await?;
         let findings = AuditEngine::audit_with_profile(&capture, profile)
             .into_iter()
-            .map(FindingView::from)
+            .map(|finding| FindingView::from_capture(finding, &capture))
             .collect();
         Ok(findings)
     }

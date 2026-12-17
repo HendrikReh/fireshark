@@ -6,6 +6,8 @@
 //! CLI and MCP can share analysis logic without the CLI depending on
 //! MCP internals.
 
+mod reference;
+pub use reference::FrameReference;
 pub mod analysis;
 pub mod audit;
 mod backend;

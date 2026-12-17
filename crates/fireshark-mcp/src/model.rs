@@ -54,6 +54,7 @@ pub struct NamedGroupView {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct PacketSummaryView {
+    pub frame: Option<fireshark_backend::FrameReference>,
     pub index: usize,
     pub timestamp: Option<String>,
     pub protocol: String,
@@ -66,6 +67,7 @@ pub struct PacketSummaryView {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct PacketDetailView {
+    pub frame: Option<fireshark_backend::FrameReference>,
     pub index: usize,
     pub timestamp: Option<String>,
     pub protocol: String,
@@ -86,6 +88,7 @@ pub struct DecodeIssueView {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct DecodeIssueEntryView {
+    pub frame: Option<fireshark_backend::FrameReference>,
     pub packet_index: usize,
     pub kind: String,
     pub offset: usize,
@@ -178,11 +181,15 @@ pub struct FindingView {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct FindingEvidenceView {
     pub packet_indexes: Vec<usize>,
+    pub frame_numbers: Vec<u64>,
     pub description: String,
 }
 
-impl From<fireshark_backend::Finding> for FindingView {
-    fn from(f: fireshark_backend::Finding) -> Self {
+impl FindingView {
+    pub(crate) fn from_capture(
+        f: fireshark_backend::Finding,
+        capture: &fireshark_backend::AnalyzedCapture,
+    ) -> Self {
         Self {
             id: f.id,
             severity: f.severity,
@@ -192,19 +199,14 @@ impl From<fireshark_backend::Finding> for FindingView {
             evidence: f
                 .evidence
                 .into_iter()
-                .map(FindingEvidenceView::from)
+                .map(|e| FindingEvidenceView {
+                    frame_numbers: capture.frame_numbers(&e.packet_indexes),
+                    packet_indexes: e.packet_indexes,
+                    description: e.description,
+                })
                 .collect(),
             escalated: f.escalated,
             notes: f.notes,
-        }
-    }
-}
-
-impl From<fireshark_backend::FindingEvidence> for FindingEvidenceView {
-    fn from(e: fireshark_backend::FindingEvidence) -> Self {
-        Self {
-            packet_indexes: e.packet_indexes,
-            description: e.description,
         }
     }
 }

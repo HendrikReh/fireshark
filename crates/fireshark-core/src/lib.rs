@@ -9,7 +9,7 @@ mod summary;
 mod timestamp;
 mod workspace;
 
-pub use frame::{Frame, FrameBuildError, FrameBuilder};
+pub use frame::{CaptureTimestamp, Frame, FrameBuildError, FrameBuilder, FrameOrigin};
 pub use issues::{DecodeIssue, DecodeIssueKind};
 pub use layer::{
     ArpLayer, DnsAnswer, DnsAnswerData, DnsLayer, EthernetLayer, HttpLayer, IcmpDetail, IcmpLayer,

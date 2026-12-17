@@ -5,6 +5,8 @@ edition.workspace = true
 license-file.workspace = true
 
 [dependencies]
+serde = { version = "1", features = ["derive"] }
+schemars = "1"
 fireshark-core = { path = "../fireshark-core" }
 fireshark-dissectors = { path = "../fireshark-dissectors" }
 fireshark-file = { path = "../fireshark-file" }

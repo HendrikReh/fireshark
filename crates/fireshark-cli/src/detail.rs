@@ -53,6 +53,16 @@ fn render_header<W: Write>(
         None => String::from("-"),
     };
     writeln!(w, "Packet {packet_number} · {len} bytes · {ts}")?;
+    if let Some(origin) = decoded.frame().origin() {
+        writeln!(
+            w,
+            "Section {} · interface {} · record offset {} · {} wire bytes",
+            origin.section_id,
+            origin.interface_id,
+            origin.record_offset,
+            decoded.frame().original_len()
+        )?;
+    }
     writeln!(w, "─────────────────────────────────────────────────")
 }
 

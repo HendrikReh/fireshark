@@ -14,7 +14,7 @@ pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn std::error::Error>> {
 
     let mut frame_index: usize = 0;
     let mut decoded_packet_count: usize = 0;
-    let mut issues: Vec<(usize, String, usize)> = Vec::new();
+    let mut issues = Vec::new();
 
     for result in Pipeline::new(reader, decode_packet) {
         frame_index += 1;
@@ -30,24 +30,30 @@ pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn std::error::Error>> {
 
         for issue in decoded.packet().issues() {
             let kind = issue.kind().to_string();
-            issues.push((frame_index, kind, issue.offset()));
+            issues.push(IssueJson {
+                packet_index: frame_index,
+                frame: fireshark_backend::FrameReference::from_frame(decoded.frame()),
+                kind,
+                offset: issue.offset(),
+            });
         }
     }
 
     if json {
-        for (packet_num, kind, offset) in &issues {
-            let issue = IssueJson {
-                packet_index: *packet_num,
-                kind: kind.clone(),
-                offset: *offset,
-            };
-            println!("{}", serde_json::to_string(&issue).unwrap());
+        for issue in &issues {
+            println!("{}", serde_json::to_string(issue)?);
         }
     } else {
         println!("Decode Issues");
         println!("{}", "\u{2500}".repeat(38));
 
-        for (packet_num, kind, offset) in &issues {
+        for IssueJson {
+            packet_index: packet_num,
+            kind,
+            offset,
+            ..
+        } in &issues
+        {
             let kind_colored = match kind.as_str() {
                 "Malformed" => kind.red().to_string(),
                 _ => kind.yellow().to_string(),

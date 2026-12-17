@@ -14,6 +14,23 @@ async fn open_capture_tool_returns_session_metadata() {
 }
 
 #[tokio::test]
+async fn packet_reference_survives_skipped_frame_and_dense_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("short.pcap");
+    let mut bytes =
+        std::fs::read(support::repo_root().join("fixtures/smoke/minimal.pcap")).unwrap();
+    bytes.splice(24..24, [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 60, 0, 0, 0, 0]);
+    std::fs::write(&path, bytes).unwrap();
+    let service = ToolService::new_default();
+    let session = service.open_capture(path, None).await.unwrap();
+    let packet = service.get_packet(&session.session_id, 0).await.unwrap();
+    let row = serde_json::to_value(packet).unwrap();
+    assert_eq!(row["index"], 0);
+    assert_eq!(row["frame"]["frame_number"], 2);
+    assert_eq!(row["frame"]["record_offset"], 41);
+}
+
+#[tokio::test]
 async fn list_packets_tool_returns_capture_packets() {
     let fixture = support::repo_root().join("fixtures/smoke/minimal.pcap");
     let service = ToolService::new_default();

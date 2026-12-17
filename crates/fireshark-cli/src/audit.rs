@@ -39,6 +39,11 @@ pub fn run(
                 category: finding.category.clone(),
                 title: finding.title.clone(),
                 evidence_count,
+                frame_numbers: finding
+                    .evidence
+                    .iter()
+                    .flat_map(|e| capture.frame_numbers(&e.packet_indexes))
+                    .collect(),
                 escalated: finding.escalated,
                 notes: finding.notes.clone(),
             };

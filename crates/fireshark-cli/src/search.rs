@@ -103,6 +103,7 @@ pub fn run(
             let ts = pkt_summary.timestamp.map(format_utc);
             let pkt = PacketJson {
                 index: index + 1,
+                frame: fireshark_backend::FrameReference::from_frame(decoded.frame()),
                 timestamp: ts,
                 protocol: pkt_summary.protocol,
                 source: pkt_summary.source,

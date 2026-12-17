@@ -2,11 +2,14 @@ use std::fs::File;
 use std::io::{ErrorKind, Read, Seek, SeekFrom};
 use std::path::Path;
 
-use fireshark_core::Frame;
+use fireshark_core::{CaptureTimestamp, Frame, FrameOrigin};
 use pcap_file::pcap::PcapReader;
 use pcap_file::pcapng::PcapNgReader;
 use pcap_file::pcapng::blocks::Block;
+use pcap_file::pcapng::blocks::interface_description::InterfaceDescriptionOption;
 use pcap_file::{DataLink, PcapError};
+use pcap_file::{Endianness, TsResolution};
+use std::sync::Arc;
 
 use crate::CaptureError;
 
@@ -18,6 +21,7 @@ const PCAPNG_MAGIC: [u8; 4] = [0x0a, 0x0d, 0x0d, 0x0a];
 /// then consumed as an iterator of [`Frame`] results.
 pub struct CaptureReader {
     inner: ReaderKind,
+    position: Position,
 }
 
 enum ReaderKind {
@@ -27,8 +31,13 @@ enum ReaderKind {
 
 impl CaptureReader {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, CaptureError> {
+        let path = path.as_ref();
         let mut file = File::open(path)?;
         let magic = read_magic_prefix(&mut file)?;
+        let mut section_length = [0; 4];
+        if magic == PCAPNG_MAGIC {
+            file.read_exact(&mut section_length)?;
+        }
         file.seek(SeekFrom::Start(0))?;
 
         let inner = if magic == PCAPNG_MAGIC {
@@ -47,7 +56,27 @@ impl CaptureReader {
             return Err(CaptureError::UnsupportedFormat);
         };
 
-        Ok(Self { inner })
+        let offset = match &inner {
+            ReaderKind::Pcap(_) => 24,
+            ReaderKind::PcapNg(reader) => u64::from(match reader.section().endianness {
+                Endianness::Big => u32::from_be_bytes(section_length),
+                Endianness::Little => u32::from_le_bytes(section_length),
+            }),
+        };
+        Ok(Self {
+            inner,
+            position: Position {
+                source: Arc::from(
+                    path.file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .as_ref(),
+                ),
+                offset,
+                section_id: 0,
+                frame_number: 0,
+            },
+        })
     }
 }
 
@@ -62,64 +91,162 @@ fn read_magic_prefix<R: Read>(reader: &mut R) -> Result<[u8; 4], CaptureError> {
     }
 }
 
-fn build_frame(
-    captured_len: usize,
-    original_len: usize,
-    timestamp: Option<std::time::Duration>,
-) -> Result<fireshark_core::FrameBuilder, CaptureError> {
-    let mut builder = Frame::builder()
-        .captured_len(captured_len)
-        .original_len(original_len)
-        .protocol("UNKNOWN");
-    if let Some(ts) = timestamp {
-        builder = builder.timestamp(ts);
+struct Position {
+    source: Arc<str>,
+    offset: u64,
+    frame_number: u64,
+    section_id: u32,
+}
+
+impl Position {
+    fn frame(
+        &mut self,
+        offset: u64,
+        interface_id: u32,
+        clock: Option<CaptureTimestamp>,
+        original_len: u32,
+        data: Vec<u8>,
+    ) -> Result<Frame, CaptureError> {
+        self.frame_number += 1;
+        let mut builder = Frame::builder()
+            .origin(FrameOrigin {
+                source: self.source.clone(),
+                frame_number: self.frame_number,
+                section_id: self.section_id,
+                interface_id,
+                record_offset: offset,
+                clock,
+            })
+            .original_len(original_len as usize);
+        if let Some(ts) = clock.and_then(CaptureTimestamp::duration) {
+            builder = builder.timestamp(ts);
+        }
+        Ok(builder.data(data).build()?)
     }
-    Ok(builder)
 }
 
 impl Iterator for CaptureReader {
     type Item = Result<Frame, CaptureError>;
 
     fn next(&mut self) -> Option<Self::Item> {
+        let pos = &mut self.position;
         match &mut self.inner {
-            ReaderKind::Pcap(reader) => reader.next_packet().map(|packet| {
-                let packet = packet?;
-                let captured_len = packet.data.len();
-                let original_len = (packet.orig_len as usize).max(captured_len);
-                build_frame(captured_len, original_len, Some(packet.timestamp))?
-                    .data(packet.data.into_owned())
-                    .build()
-                    .map_err(CaptureError::from)
-            }),
-            ReaderKind::PcapNg(reader) => loop {
-                let next_block = reader.next_block()?;
-                match next_block {
-                    Ok(Block::EnhancedPacket(packet)) => {
-                        let captured_len = packet.data.len();
-                        let original_len = (packet.original_len as usize).max(captured_len);
-                        return Some(
-                            build_frame(captured_len, original_len, Some(packet.timestamp))
-                                .and_then(|b| {
-                                    b.data(packet.data.into_owned())
-                                        .build()
-                                        .map_err(CaptureError::from)
-                                }),
-                        );
-                    }
-                    Ok(Block::SimplePacket(packet)) => {
-                        let captured_len = packet.data.len();
-                        let original_len = (packet.original_len as usize).max(captured_len);
-                        return Some(build_frame(captured_len, original_len, None).and_then(|b| {
-                            b.data(packet.data.into_owned())
-                                .build()
-                                .map_err(CaptureError::from)
-                        }));
-                    }
-                    Ok(_) => continue,
-                    Err(error) => return Some(Err(CaptureError::from(error))),
-                }
-            },
+            ReaderKind::Pcap(reader) => {
+                let resolution = match reader.header().ts_resolution {
+                    TsResolution::MicroSecond => 6,
+                    TsResolution::NanoSecond => 9,
+                };
+                reader.next_packet().map(|packet| {
+                    let packet = packet?;
+                    let offset = pos.offset;
+                    pos.offset += 16 + packet.data.len() as u64;
+                    let ticks = if resolution == 6 {
+                        packet.timestamp.as_micros()
+                    } else {
+                        packet.timestamp.as_nanos()
+                    };
+                    let clock = CaptureTimestamp {
+                        ticks: ticks as u64,
+                        resolution,
+                        offset_seconds: 0,
+                    };
+                    pos.frame(
+                        offset,
+                        0,
+                        Some(clock),
+                        packet.orig_len,
+                        packet.data.into_owned(),
+                    )
+                })
+            }
+            ReaderKind::PcapNg(reader) => next_ng(reader, pos).transpose(),
         }
+    }
+}
+
+// Use declared block lengths, including options and padding. File position can be
+// many blocks ahead due to buffering. The high-level parser also rounds binary clocks.
+fn next_ng(
+    reader: &mut PcapNgReader<File>,
+    pos: &mut Position,
+) -> Result<Option<Frame>, CaptureError> {
+    loop {
+        let endian = reader.section().endianness;
+        let Some(raw) = reader.next_raw_block() else {
+            return Ok(None);
+        };
+        let raw = raw?;
+        let offset = pos.offset;
+        pos.offset += u64::from(raw.initial_len);
+        let block = match endian {
+            Endianness::Big => raw.try_into_block::<byteorder::BigEndian>()?,
+            Endianness::Little => raw.try_into_block::<byteorder::LittleEndian>()?,
+        };
+        let (interface_id, ticks, original_len, mut data) = match block {
+            Block::SectionHeader(_) => {
+                pos.section_id += 1;
+                continue;
+            }
+            // Without the parser's resolution adjustment this is exactly the raw tick count.
+            Block::EnhancedPacket(p) => (
+                p.interface_id,
+                Some(p.timestamp.as_nanos() as u64),
+                p.original_len,
+                p.data.into_owned(),
+            ),
+            Block::Packet(p) => {
+                // Obsolete PB timestamps are also high word first, even in LE sections.
+                let ticks = match endian {
+                    Endianness::Big => p.timestamp,
+                    Endianness::Little => p.timestamp.rotate_left(32),
+                };
+                (
+                    u32::from(p.interface_id),
+                    Some(ticks),
+                    p.original_len,
+                    p.data.into_owned(),
+                )
+            }
+            Block::SimplePacket(p) => (0, None, p.original_len, p.data.into_owned()),
+            _ => continue,
+        };
+        let interface = reader
+            .interfaces()
+            .get(interface_id as usize)
+            .ok_or(PcapError::InvalidInterfaceId(interface_id))?;
+        validate_linktype(interface.linktype)?;
+        let clock = if let Some(ticks) = ticks {
+            let mut clock = CaptureTimestamp {
+                ticks,
+                resolution: 6,
+                offset_seconds: 0,
+            };
+            for option in &interface.options {
+                match option {
+                    InterfaceDescriptionOption::IfTsResol(value) => clock.resolution = *value,
+                    InterfaceDescriptionOption::IfTsOffset(value) => {
+                        clock.offset_seconds = *value as i64
+                    }
+                    _ => {}
+                }
+            }
+            Some(clock)
+        } else {
+            // SPBs have no captured length field. Word alignment is not packet data.
+            let cap = if interface.snaplen == 0 {
+                original_len
+            } else {
+                interface.snaplen.min(original_len)
+            } as usize;
+            if data.len() != cap.next_multiple_of(4) {
+                return Err(PcapError::InvalidField("invalid simple packet length").into());
+            }
+            data.truncate(cap);
+            None
+        };
+        return pos
+            .frame(offset, interface_id, clock, original_len, data)
+            .map(Some);
     }
 }
 

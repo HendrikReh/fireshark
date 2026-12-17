@@ -349,6 +349,8 @@ dependencies = [
  "fireshark-file",
  "fireshark-tshark",
  "pcap-file",
+ "schemars",
+ "serde",
  "tempfile",
  "thiserror 2.0.18",
 ]
@@ -394,8 +396,10 @@ dependencies = [
 name = "fireshark-file"
 version = "0.10.0"
 dependencies = [
+ "byteorder",
  "fireshark-core",
  "pcap-file",
+ "tempfile",
  "thiserror 2.0.18",
 ]
 

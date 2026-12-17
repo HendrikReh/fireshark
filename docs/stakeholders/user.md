@@ -174,7 +174,17 @@ fireshark issues capture.pcap --json
 fireshark audit capture.pcap --json
 ```
 
-This is useful for piping into `jq`, feeding into scripts, or integrating with other tools.
+Native packet and issue JSON includes a `frame` reference. Use its one-based
+`frame_number` with `detail`. CLI packet numbers count source records. MCP
+`index` counts successfully decoded packets from zero. Filtering preserves both.
+Audit evidence cites original records in `frame_numbers`.
+
+The reference gives the source basename, zero-based section and interface,
+byte offset of the record header, captured length and original wire length.
+For precise timing, read `timestamp_ticks` as a decimal integer. Divide by
+10 raised to `timestamp_resolution`, or by 2 raised to its low seven bits
+when the high bit is set. Add `timestamp_offset_seconds` to get Unix seconds.
+Simple packet blocks have no timestamp. Classic pcap uses section and interface 0.
 
 ### Checksum Validation
 

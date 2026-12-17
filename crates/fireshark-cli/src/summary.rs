@@ -75,6 +75,7 @@ fn run_native(
             let ts = summary.timestamp.map(format_utc);
             let pkt = PacketJson {
                 index: index + 1,
+                frame: fireshark_backend::FrameReference::from_frame(decoded.frame()),
                 timestamp: ts,
                 protocol: summary.protocol,
                 source: summary.source,
@@ -115,6 +116,7 @@ fn run_tshark(
             let ts = packet.summary.timestamp.map(format_utc);
             let pkt = PacketJson {
                 index: packet.index + 1,
+                frame: None,
                 timestamp: ts,
                 protocol: packet.summary.protocol.clone(),
                 source: packet.summary.source.clone(),

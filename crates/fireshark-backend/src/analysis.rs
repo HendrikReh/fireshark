@@ -93,6 +93,14 @@ impl AnalyzedCapture {
         &self.packets
     }
 
+    /// Translate dense analysis indexes to original capture records.
+    pub fn frame_numbers(&self, indexes: &[usize]) -> Vec<u64> {
+        indexes
+            .iter()
+            .filter_map(|&i| Some(self.packets.get(i)?.frame().origin()?.frame_number))
+            .collect()
+    }
+
     pub fn packet_count(&self) -> usize {
         self.packets.len()
     }
