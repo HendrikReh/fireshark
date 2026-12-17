@@ -71,6 +71,7 @@ fn paced_limit_drains_the_last_frames_and_reports_wire_time() {
     }
     assert!(timing["max_wake_lag_ns"].as_u64() <= timing["max_reader_lag_ns"].as_u64());
     assert_eq!(timing["checkpoint_drops"], 0);
+    assert_eq!(timing["expired_on_arrival"], 0);
 }
 
 fn recording(file: &Path) -> Value {

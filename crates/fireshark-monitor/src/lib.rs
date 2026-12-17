@@ -242,6 +242,11 @@ pub struct ReplayTiming {
     pub delivery_ns: u64,
     /// Frames accepted after waiting for a full input queue.
     pub recovered: u64,
+    /// Full-queue drops already past the admission cutoff before waiting.
+    pub expired_on_arrival: u64,
+    /// CPU time on the decoder thread for the longest group (diagnostic builds).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_at_max_decode_ns: Option<u64>,
     /// Worst lateness before requesting input space, including previous stalls.
     pub max_reader_lag_ns: u64,
     /// Worst overshoot of a planned pacing sleep.

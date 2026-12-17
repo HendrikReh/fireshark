@@ -137,6 +137,7 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
                 scheduled_ns,
                 delivery_ns: replay_start.elapsed().as_nanos() as u64,
                 recovered: send.recovered(),
+                expired_on_arrival: send.expired(),
                 max_reader_lag_ns: max_reader_lag.as_nanos() as u64,
                 max_wake_lag_ns: max_wake_lag.as_nanos() as u64,
                 ..Default::default()

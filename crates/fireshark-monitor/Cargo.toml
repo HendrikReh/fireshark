@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 license-file.workspace = true
 
+[features]
+replay-profile = []
+
 [dependencies]
 ring = "0.17.14"
 zeroize = "1"

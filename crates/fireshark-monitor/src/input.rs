@@ -25,6 +25,7 @@ pub(super) enum Input {
         current: Block,
         free: usize,
         recovered: u64,
+        expired: u64,
     },
 }
 
@@ -34,6 +35,7 @@ pub(super) enum Reader {
         ready: Receiver<(Instant, Block)>,
         max_queue: Duration,
         max_decode: Duration,
+        cpu_at_max: Option<u64>,
         recycle: SyncSender<(usize, Block)>,
     },
 }
@@ -54,12 +56,14 @@ pub(super) fn channel(capacity: usize, paced: bool) -> (Input, Reader) {
             current: Block::new(),
             free: capacity,
             recovered: 0,
+            expired: 0,
         },
         Reader::Paced {
             ready,
             recycle,
             max_queue: Duration::ZERO,
             max_decode: Duration::ZERO,
+            cpu_at_max: None,
         },
     )
 }
@@ -69,10 +73,12 @@ pub(super) fn channel(capacity: usize, paced: bool) -> (Input, Reader) {
 fn wait_for_space(
     completed: &Receiver<(usize, Block)>,
     due: Option<Instant>,
+    expired: &mut u64,
 ) -> Result<(usize, Block), RecvTimeoutError> {
     let until = due.ok_or(RecvTimeoutError::Timeout)? + GRACE;
     let wait = until.saturating_duration_since(Instant::now());
     if wait.is_zero() {
+        *expired += 1;
         return Err(RecvTimeoutError::Timeout);
     }
     completed.recv_timeout(wait)
@@ -86,15 +92,16 @@ impl Input {
         due: Option<Instant>,
         stats: &Counters,
     ) -> bool {
-        let (completed, current, free, recovered) = match self {
+        let (completed, current, free, recovered, expired) = match self {
             Self::Direct(send) => return source::enqueue(send, frame, ts, stats),
             Self::Paced {
                 completed,
                 current,
                 free,
                 recovered,
+                expired,
                 ..
-            } => (completed, current, free, recovered),
+            } => (completed, current, free, recovered, expired),
         };
         stats.received.fetch_add(1, Relaxed);
         if current.is_empty() {
@@ -102,7 +109,7 @@ impl Input {
                 Ok(block) => Some(block),
                 Err(TryRecvError::Disconnected) => return false,
                 Err(TryRecvError::Empty) if *free > 0 => None,
-                Err(TryRecvError::Empty) => match wait_for_space(completed, due) {
+                Err(TryRecvError::Empty) => match wait_for_space(completed, due, expired) {
                     Ok(block) => {
                         *recovered += 1;
                         Some(block)
@@ -135,6 +142,13 @@ impl Input {
         *free -= 1;
         current.push((frame, ts));
         (current.len() < GROUP && *free > 0) || self.flush()
+    }
+
+    pub fn expired(&self) -> u64 {
+        match self {
+            Self::Direct(_) => 0,
+            Self::Paced { expired, .. } => *expired,
+        }
     }
 
     pub fn recovered(&self) -> u64 {
@@ -173,14 +187,33 @@ fn receive<T>(rx: &Receiver<T>) -> Result<T, RecvTimeoutError> {
     }
 }
 
+// The optional probe samples each group on the decoder thread. Keep these
+// clock calls out of ordinary release builds and out of the replay reader.
+#[cfg(feature = "replay-profile")]
+fn thread_cpu_ns() -> Option<u64> {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        let mut time = std::mem::MaybeUninit::uninit();
+        // SAFETY: the thread CPU clock identifies the caller and time is a
+        // writable timespec. Only read it on success.
+        if unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, time.as_mut_ptr()) } == 0 {
+            let time = unsafe { time.assume_init() };
+            return Some(time.tv_sec as u64 * 1_000_000_000 + time.tv_nsec as u64);
+        }
+    }
+    None
+}
+
 impl Reader {
     pub fn report(&self, timing: &mut super::ReplayTiming) {
         if let Self::Paced {
             max_queue,
             max_decode,
+            cpu_at_max,
             ..
         } = self
         {
+            timing.cpu_at_max_decode_ns = *cpu_at_max;
             timing.max_queue_ns = max_queue.as_nanos() as u64;
             timing.max_decode_ns = max_decode.as_nanos() as u64;
         }
@@ -200,8 +233,11 @@ impl Reader {
                 recycle,
                 max_queue,
                 max_decode,
+                cpu_at_max: _cpu_at_max,
             } => {
                 let (sent, mut block) = receive(ready)?;
+                #[cfg(feature = "replay-profile")]
+                let cpu = thread_cpu_ns();
                 let begin = Instant::now();
                 *max_queue = (*max_queue).max(begin.saturating_duration_since(sent));
                 for (frame, ts) in &block {
@@ -209,7 +245,14 @@ impl Reader {
                 }
                 let count = block.len();
                 block.clear();
-                *max_decode = (*max_decode).max(begin.elapsed());
+                let elapsed = begin.elapsed();
+                if elapsed > *max_decode {
+                    *max_decode = elapsed;
+                    #[cfg(feature = "replay-profile")]
+                    {
+                        *_cpu_at_max = cpu.and_then(|start| thread_cpu_ns()?.checked_sub(start));
+                    }
+                }
                 let _ = recycle.try_send((count, block));
             }
         }
@@ -229,24 +272,34 @@ mod tests {
     fn only_a_current_deadline_can_recover_a_waiting_frame() {
         let (send, completed) = mpsc::sync_channel(1);
         send.try_send((1, Block::new())).unwrap();
+        let mut expired = 0;
         let past = Instant::now() - Duration::from_secs(1);
         assert_eq!(
-            wait_for_space(&completed, Some(past)),
+            wait_for_space(&completed, Some(past), &mut expired),
             Err(RecvTimeoutError::Timeout)
         );
         assert_eq!(
-            wait_for_space(&completed, None),
+            wait_for_space(&completed, None, &mut expired),
             Err(RecvTimeoutError::Timeout)
         );
         assert_eq!(
-            wait_for_space(&completed, Some(Instant::now() + Duration::from_secs(1)))
-                .unwrap()
-                .0,
+            wait_for_space(
+                &completed,
+                Some(Instant::now() + Duration::from_secs(1)),
+                &mut expired
+            )
+            .unwrap()
+            .0,
             1
         );
+        assert_eq!(expired, 1);
         drop(send);
         assert_eq!(
-            wait_for_space(&completed, Some(Instant::now() + Duration::from_secs(1))),
+            wait_for_space(
+                &completed,
+                Some(Instant::now() + Duration::from_secs(1)),
+                &mut expired
+            ),
             Err(RecvTimeoutError::Disconnected)
         );
     }
@@ -262,6 +315,7 @@ mod tests {
                 assert!(send.flush());
             }
         }
+        assert_eq!(send.expired(), 1);
         // Exactly 37 frames fit including the incomplete final group. The
         // next deadline has expired, so loss must remain visible.
         assert_eq!(counts.queue_loss.load(Relaxed), 1);
@@ -341,6 +395,7 @@ mod tests {
         }
         assert_eq!(counts.queue_loss.load(Relaxed), 1);
         assert_eq!(send.recovered(), 0);
+        assert_eq!(send.expired(), 0);
         recv.visit(|f, ts| {
             assert_eq!(f.data(), [1; 64]);
             assert_eq!(ts, Some(11));
