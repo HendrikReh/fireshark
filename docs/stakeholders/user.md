@@ -886,7 +886,7 @@ Server: { status: "closed" }
 ### Constraints
 
 - Stdio transport only -- no HTTP or WebSocket
-- Offline captures only -- no live packet capture
+- [Monitoring](../monitoring.md) requires an explicit grant. The macOS collector still needs live validation.
 - Default packet limit: 100,000 (configurable via `max_packets` parameter in `open_capture`, capped at 1,000,000)
 - Maximum 8 concurrent sessions
 - Sessions expire after 15 minutes of inactivity

@@ -69,7 +69,7 @@ If tshark is not found when `--backend tshark` is requested, fireshark will exit
 
 ## CLI Operation
 
-The CLI has 7 commands:
+The [command reference](../references/feature-parity.md#command-reference) lists the full CLI. Common commands follow.
 
 ```bash
 # List all packets with color-coded protocol summary
@@ -128,7 +128,7 @@ Connect from any MCP-compatible client (e.g., Claude Desktop, an LLM agent) by w
 
 A session is created by calling `open_capture` with a file path. The server returns a `session_id` that must be passed to all subsequent queries. Sessions are closed explicitly with `close_capture` or automatically after 15 minutes of inactivity.
 
-### MCP Tool Families (27 tools)
+### MCP Tool Families (34 tools)
 
 | Family | Tools |
 |--------|-------|
@@ -138,6 +138,7 @@ A session is created by calling `open_capture` with a file path. The server retu
 | Capture overview | `summarize_capture` |
 | Comparison | `compare_captures` |
 | Process history | `process_history` |
+| [Monitoring](../monitoring.md) | `start_monitor`, `monitor_status`, `stop_monitor`, `monitor_flows`, `packet_window`, `pin_incident`, `export_incident` |
 | Disk-backed captures | `build_index`, `verify_index`, `query_index`, `index_packet`, `audit_index` |
 | Cases | `export_case`, `verify_case` |
 | Audit | `audit_capture`, `list_findings`, `explain_finding`, `escalate_finding` |
@@ -168,7 +169,7 @@ guide](user.md#index-large-captures).
 
 | Limitation | Detail |
 |------------|--------|
-| Offline only | No live capture support. Fireshark reads pcap and pcapng files only. |
+| Capture scope | File input is the default. Live monitoring requires the macOS helper, an operator grant and explicit permission. |
 | Capture links | Native decoding covers Ethernet, loopback and raw IP. Other links contribute to skipped record counts. |
 | Protocol coverage | Ethernet, ARP, IPv4, IPv6, TCP, UDP, ICMP, DNS, TLS (ClientHello/ServerHello), HTTP (first-packet parsing). |
 | No native reassembly | TCP/UDP stream tracking (conversation identity by 5-tuple) is supported natively, but native byte-level TCP stream reassembly or IP fragment reassembly is not implemented. The tshark backend provides TCP stream reassembly (`follow --payload`, `follow --http`) and TLS certificate extraction (`get_certificates`). These features require tshark to be installed. |

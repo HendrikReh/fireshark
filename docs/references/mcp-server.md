@@ -1,6 +1,6 @@
 # Fireshark MCP Server Reference
 
-Complete reference for the fireshark MCP server — installation, configuration, and all 27 tools.
+Complete reference for the fireshark MCP server — installation, configuration, and all 34 tools.
 
 ## Table of Contents
 
@@ -10,7 +10,8 @@ Complete reference for the fireshark MCP server — installation, configuration,
   - [Codex](#codex)
   - [Generic MCP Clients](#generic-mcp-clients)
 - [Server Constraints](#server-constraints)
-- [Tools Reference (27 tools)](#tools-reference-27-tools)
+- [Tools Reference (34 tools)](#tools-reference-34-tools)
+  - [Monitoring](#monitoring) — recording controls, flow history and incident windows
   - [Session Management](#session-management) — `open_capture`, `describe_capture`, `close_capture`
   - [Packet Queries](#packet-queries) — `list_packets`, `get_packet`, `search_packets`, `list_decode_issues`, `summarize_protocols`, `top_endpoints`
   - [Streams](#streams) — `list_streams`, `get_stream`
@@ -83,13 +84,29 @@ echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | ./target/release/firesha
 | Constraint | Value |
 |-----------|-------|
 | Transport | stdio only (no HTTP/WebSocket) |
-| Captures | Offline pcap/pcapng only |
+| Captures | File sessions and optional operator-authorized monitoring |
 | Packet limit | 100,000 per session (configurable, max 1,000,000) |
 | Sessions | 8 concurrent maximum |
 | Idle timeout | 15 minutes per session |
 | Page size | 1,000 results maximum per paginated response |
 
-## Tools Reference (27 tools)
+## Tools Reference (34 tools)
+
+### Monitoring
+
+Monitoring is disabled by default. Launch the server with `--monitor-grant FILE` and an [operator policy](../monitoring.md). Allow live input, encrypted packet retention and plaintext export individually with `--allow-live`, `--allow-packets` and `--allow-export`. The client cannot specify source, directory, retention limits, keys or output paths. Treat a packet grant as permission to pin data against the ring's budget.
+
+| Tool | Arguments | Result |
+|---|---|---|
+| `start_monitor` | None | One start per server launch, worker ID and initial counters |
+| `monitor_status` | None | State, loss by stage and final worker usage |
+| `stop_monitor` | None | Stop the selected worker and wait for its final checkpoint |
+| `monitor_flows` | Optional `limit` from 1–100 and `before` cursor | Newest flow samples and `next_before` |
+| `packet_window` | Optional `after` cursor | Up to 100 segment summaries, recent gaps and `next_after` |
+| `pin_incident` | Inclusive `start_ms` and `end_ms` | Preserve overlapping segments, including future arrivals |
+| `export_incident` | Inclusive `start_ms` and `end_ms` | Write new pcapng at operator path and return counts and SHA-256 |
+
+Intervals use Unix milliseconds on the monitor clock. The worker has its own lifecycle outside MCP sessions. Use a dedicated private directory for each operator grant.
 
 ### Session Management
 

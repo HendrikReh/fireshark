@@ -533,13 +533,13 @@ All ANSI color output, protocol-to-color mapping, hex dump formatting, and times
 | Constraint | Detail |
 |-----------|--------|
 | **Unsupported links** | The native decoder accepts Ethernet, loopback and raw IP. It reports skipped records individually. |
-| **No live capture** | File-only ingestion. No `libpcap`/`npcap` binding, no `AF_PACKET`, no BPF. Planned for walk phase. |
+| **Monitoring** | An optional macOS helper owns libpcap. Its bounded worker also accepts offline replay. See [monitoring](../monitoring.md). |
 | **No native TCP/IP reassembly** | Each packet is decoded independently by the native pipeline. Stream tracking identifies conversations by 5-tuple, but native TCP stream reassembly or IP fragment reassembly is not implemented (non-initial fragments skip transport decoding). The tshark backend provides TCP stream reassembly via `follow --payload` and `follow --http`. |
 | **String filter operators** | Filter language supports `contains` (case-insensitive substring) and `matches` (regex) operators on any field type via string conversion. String-typed fields: `dns.qname`, `tls.sni`. |
 | **No IPv6 CIDR filtering** | IPv4 CIDR (`ip.dst == 10.0.0.0/8`, `src 10.0.0.0/8`) is supported. IPv6 CIDR is not implemented -- only exact IPv6 address matching works. |
 | **No MAC address filtering** | `eth.type` is filterable as an integer, but there is no `eth.src` or `eth.dst` field for MAC address comparison. |
 | **Limited application-layer dissectors** | DNS over UDP port 53, TLS ClientHello/ServerHello over any TCP port, and HTTP first-packet parsing via ASCII signature heuristic are supported. No TCP-based DNS. |
-| **MCP: offline only** | Use disk-backed tools for large segments. Ordinary capture sessions hold packets in memory. |
+| **MCP capture sessions** | Use disk-backed tools for large segments. Ordinary capture sessions hold packets in memory. |
 | **MCP: 8 sessions, 15-min timeout** | Concurrency is capped at 8 sessions. Sessions expire after 15 minutes of inactivity. |
 | **MCP: stdio transport only** | No HTTP, WebSocket, or SSE transport. |
 

@@ -4,8 +4,8 @@
 
 [![Version](https://img.shields.io/badge/version-0.10.0-blue)]()
 [![Rust](https://img.shields.io/badge/rust-1.85%2B-orange?logo=rust)](https://www.rust-lang.org/)
-[![Tests](https://img.shields.io/badge/tests-557%20passing-brightgreen)]()
-[![Status](https://img.shields.io/badge/development-v0.13-blue)](docs/ROADMAP.md)
+[![Tests](https://img.shields.io/badge/tests-574%20passing-brightgreen)]()
+[![Status](https://img.shields.io/badge/development-v1.0-blue)](docs/ROADMAP.md)
 
 Packet analyzer built for LLMs and humans. Rust-native protocol dissection with an MCP server for AI-driven security audits and a color-coded CLI for direct analysis.
 
@@ -78,7 +78,7 @@ Both backends matter. `tshark` gives Fireshark reach. The native dissectors give
 
 ### Runtime
 
-The native backend (default) has **zero external runtime dependencies** — no Wireshark, libpcap, or other system libraries required. All protocol dissection is pure Rust. A pre-built `fireshark` or `fireshark-mcp` binary is all you need.
+Native offline analysis requires no Wireshark or libpcap installation. The optional macOS collector links system libpcap. Build the workspace together so the helper resides beside the CLI and MCP server.
 
 **Pre-built binaries** for macOS (Apple Silicon) are available on the [GitHub Releases](https://github.com/HendrikReh/fireshark/releases) page.
 
@@ -119,6 +119,7 @@ tshark --version   # must be >= 3.0.0
 - **[Indexed local history](docs/stakeholders/user.md#index-large-captures)** — search multiple immutable captures by time, app, DNS or TLS name and connection, then decode a single original frame. See the [10 GiB Apple silicon benchmark](docs/benchmarks/index.md).
 - **[Apple process history](docs/stakeholders/user.md#investigate-a-process-on-macos)** — resolve process and effective process references in pcapng, inspect directional traffic, and follow DNS, TLS and QUIC evidence to original frames
 - **Capture references** — original frame numbers, record offsets, section and interface IDs, exact capture clocks, captured and wire lengths
+- **[Monitoring](docs/monitoring.md)** — replay fixtures, inspect bounded flow history and opt into encrypted packet recording. [Offline trials](docs/benchmarks/monitor.md) cover worker loss and attribution. Live capture still needs validation.
 - **[Offline cases](docs/stakeholders/user.md#export-and-verify-an-offline-case)** — verify a source by SHA-256 and replay saved packet filters and audit profiles with CLI or MCP
 - **Protocol dissection** — Ethernet, ARP, IPv4, IPv6, TCP, UDP, ICMP, DNS, TLS (ClientHello + ServerHello), HTTP with full RFC field extraction
 - **Checksum validation** — IPv4 header, TCP, and UDP checksums verified for both IPv4 and IPv6; zero checksums skipped for NIC offload (IPv4) or flagged as invalid (IPv6 UDP per RFC 8200)
@@ -135,7 +136,7 @@ tshark --version   # must be >= 3.0.0
 - **Display filters** — Wireshark-style expression language (`-f "tcp and port 443"`, `tcp.stream == 0`) with string operators (`contains`, `matches` for regex) and field name typo detection
 - **JSON export** — `--json` flag on `summary`, `stats`, `issues`, `audit`, `search`, `certificates` for JSONL output (one JSON object per line, no color codes)
 - **Capture comparison** — `fireshark diff <file1> <file2>` shows new/missing hosts, protocols, and ports between two captures
-- **MCP server** — offline capture analysis for LLM-driven workflows and security audits with 27 tools across sessions, packets, streams, audit, comparison, and TLS
+- **MCP server** — offline capture analysis for LLM-driven workflows and security audits with 34 tools across sessions, packets, streams, audit, comparison, and TLS
 - **Fuzz testing** — cargo-fuzz infrastructure with two fuzz targets
 
 ## Quick Start
@@ -305,10 +306,12 @@ Shows a decoded layer tree with field values and a color-coded hex dump where ea
 | `fireshark-file` | pcap and pcapng ingestion with timestamp/length extraction |
 | `fireshark-dissectors` | Typed protocol decoders including visible QUIC v1 and v2 long headers |
 | `fireshark-filter` | Display filter language: lexer, parser, evaluator (including `tcp.stream`/`udp.stream`, `contains`/`matches` string operators) |
-| `fireshark-cli` | 12 CLI commands including `index`, `history`, `case`, `summary`, `detail`, `stats`, `issues`, `audit`, `follow`, `diff`, `search`, `certificates` |
+| `fireshark-monitor` | Shared worker, flow history and encrypted packet recording |
+| `fireshark-collector` | Isolated macOS libpcap helper |
+| `fireshark-cli` | 13 CLI commands including `monitor`, `index`, `history`, `case`, `summary`, `detail`, `stats`, `issues`, `audit`, `follow`, `diff`, `search`, `certificates` |
 | `fireshark-backend` | Backend abstraction, `AnalyzedCapture`, `AuditEngine`, native pipeline and tshark subprocess adapters |
 | `fireshark-tshark` | tshark subprocess discovery, execution, and output normalization |
-| `fireshark-mcp` | Offline MCP server (27 tools) for LLM-driven capture analysis, security audits, stream reassembly, certificate extraction, finding escalation, and capture comparison |
+| `fireshark-mcp` | MCP server (34 tools) for LLM-driven capture analysis, security audits, stream reassembly, certificate extraction, finding escalation, and capture comparison |
 
 Other directories:
 
@@ -318,7 +321,7 @@ Other directories:
 
 ## MCP Server
 
-Offline MCP server for LLM-driven packet analysis and security audits. Stateful: open a capture once, get a `session_id`, reuse it for queries. For complete tool reference, see [MCP Server Reference](docs/references/mcp-server.md).
+The MCP server supports offline packet analysis, security audits and optional operator-authorized monitoring. Open a file once and reuse its session ID for queries. For complete tool reference, see [MCP Server Reference](docs/references/mcp-server.md).
 
 ```bash
 cargo run -p fireshark-mcp
@@ -332,12 +335,13 @@ cargo run -p fireshark-mcp
 | Capture overview | `summarize_capture` |
 | Comparison | `compare_captures` |
 | Process history | `process_history` |
+| [Monitoring](docs/monitoring.md) | `start_monitor`, `monitor_status`, `stop_monitor`, `monitor_flows`, `packet_window`, `pin_incident`, `export_incident` |
 | Disk-backed captures | `build_index`, `verify_index`, `query_index`, `index_packet`, `audit_index` |
 | Cases | `export_case`, `verify_case` |
 | Audit | `audit_capture`, `list_findings`, `explain_finding`, `escalate_finding` |
 | TLS | `get_certificates` |
 
-Constraints: stdio transport, offline captures, configurable packet limit (default 100k), 8 concurrent sessions, 15-minute idle timeout.
+File sessions use stdio, a configurable packet limit (default 100k), up to 8 concurrent sessions and a 15-minute idle timeout. Monitoring requires an operator grant and has independent limits.
 
 ### Connecting to Claude Code
 
@@ -465,7 +469,7 @@ cargo fuzz run fuzz_capture_reader -- -max_total_time=60
 | **v0.11** | Forensic correctness, reliable reassembly, evidence-based audit and case verification | Implemented on branch |
 | **v0.12** | Apple trace import and offline process history | Implemented on branch |
 | **v0.13** | Indexed local history and large captures | In development |
-| **v1.0** | Live monitoring, BPF capture filters and bounded packet recording | Planned |
+| **v1.0** | Monitoring, BPF capture filters and bounded packet recording | Offline validation in progress |
 | **v1.1–2.0** | Native macOS timeline, behavioral comparisons and optional local AI assistance | Planned |
 
 ## Design Rules
@@ -489,7 +493,7 @@ Detailed documentation by audience:
 | [Tester Guide](docs/stakeholders/tester.md) | Test architecture, fixtures, coverage by crate, fuzz workflow |
 | [DevOps Guide](docs/stakeholders/devops.md) | CI pipeline, release checklist, dependency inventory |
 | [Ops Guide](docs/stakeholders/ops.md) | Deployment, MCP server operation, runtime requirements, troubleshooting |
-| [MCP Server Reference](docs/references/mcp-server.md) | MCP installation, all 27 tools with parameters, example workflow |
+| [MCP Server Reference](docs/references/mcp-server.md) | MCP installation, all 34 tools with parameters, example workflow |
 | [CLI / MCP Feature Parity](docs/references/feature-parity.md) | Side-by-side comparison of CLI and MCP capabilities |
 | [RFC Compliance Audit](docs/references/rfc-compliance-audit.md) | Canonical RFC-level protocol compliance audit summary and source list |
 | [Roadmap](docs/ROADMAP.md) | Version history, planned features, current metrics |

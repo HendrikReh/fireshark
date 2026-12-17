@@ -1,6 +1,6 @@
 # CLI / MCP Feature Parity
 
-Fireshark ships two binaries: `fireshark` (CLI) and `fireshark-mcp` (MCP server). This document tracks feature parity between them.
+The CLI and MCP server share the same monitoring worker. Only the optional macOS capture helper opens a live interface.
 
 ## Parity Matrix
 
@@ -10,8 +10,9 @@ Fireshark ships two binaries: `fireshark` (CLI) and `fireshark-mcp` (MCP server)
 | Packet detail | `detail` (layer tree + color hex dump) | `get_packet` (structured JSON) | Parity (different format) |
 | Capture statistics | `stats` | `summarize_capture` + `summarize_protocols` + `top_endpoints` | Parity |
 | Decode issue listing | `issues` | `list_decode_issues` | Parity |
-| Process and app history | `index` | Build and verify SQLite indexes, search across segments, audit and seek frames |
-| `history` | `process_history` | Parity |
+| Process and app history | `history` | `process_history` | Parity |
+| Disk-backed captures | `index` | `build_index`, `verify_index`, `query_index`, `index_packet`, `audit_index` | Parity |
+| Monitoring and retention | `monitor` | [Monitoring](mcp-server.md#monitoring) | CLI generates keys locally. MCP uses a fixed operator grant. |
 | Offline case handoff | `case export`, `case verify` | `export_case`, `verify_case` | Parity |
 | Security audit | `audit --profile` | `audit_capture` with profile | Parity |
 | Stream follow | `follow <id>` | `get_stream` | Parity |
@@ -37,7 +38,7 @@ Fireshark ships two binaries: `fireshark` (CLI) and `fireshark-mcp` (MCP server)
 
 ## Command Reference
 
-### CLI (12 commands)
+### CLI (13 commands)
 
 | Command | Purpose |
 |---------|---------|
@@ -46,6 +47,8 @@ Fireshark ships two binaries: `fireshark` (CLI) and `fireshark-mcp` (MCP server)
 | `stats` | Capture statistics (packets, streams, protocols, endpoints) |
 | `issues` | List decode issues |
 | `audit` | Run security audit heuristics |
+| `monitor` | Control authorized recording, inspect history and preserve incidents |
+| `index` | Build and verify disk-backed indexes, query and audit frames |
 | `history` | Query offline process and application observations |
 | `case` | Export a JSON manifest or verify it against the original source |
 | `follow` | Follow a TCP/UDP stream (with optional reassembly) |
@@ -53,7 +56,7 @@ Fireshark ships two binaries: `fireshark` (CLI) and `fireshark-mcp` (MCP server)
 | `search` | Multi-criteria packet search |
 | `certificates` | Extract TLS certificates (requires tshark) |
 
-### MCP (27 tools)
+### MCP (34 tools)
 
 | Family | Tools |
 |--------|-------|
@@ -63,6 +66,7 @@ Fireshark ships two binaries: `fireshark` (CLI) and `fireshark-mcp` (MCP server)
 | Overview | `summarize_capture` |
 | Comparison | `compare_captures` |
 | Process history | `process_history` |
+| [Monitoring](../monitoring.md) | `start_monitor`, `monitor_status`, `stop_monitor`, `monitor_flows`, `packet_window`, `pin_incident`, `export_incident` |
 | Disk-backed captures | `build_index`, `verify_index`, `query_index`, `index_packet`, `audit_index` |
 | Cases | `export_case`, `verify_case` |
 | Audit | `audit_capture`, `list_findings`, `explain_finding`, `escalate_finding` |

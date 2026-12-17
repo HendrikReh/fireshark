@@ -6,7 +6,7 @@
 
 Give people and assistants the same way to answer that question. An analyst should be able to select a time window, compare an app's behavior with a previous version, examine individual connections and hand a second analyst a reproducible case. A trace from another machine may support only host-level conclusions. Show what was recorded, what was inferred and where coverage ends.
 
-Fireshark v0.10.0 is the offline baseline. **v0.13 is in development on the v0.12 process attribution branch.** The following releases describe intended outcomes. Beads holds live status, priorities and blocking dependencies. Use `bd show fireshark-ipo --json` for the current epic and `bd ready --json` for available work.
+Fireshark v0.10.0 is the offline baseline. **v1.0 is in development on the v0.13 index branch.** The v0.13 hardware comparison remains open. The following releases describe intended outcomes. Beads holds live status, priorities and blocking dependencies. Use `bd show fireshark-uni --json` for the current epic and `bd ready --json` for available work.
 
 | Release | Outcome | Beads epic | Priority |
 |---|---|---|---|
@@ -53,7 +53,7 @@ The [10 GiB M4 Pro benchmark](benchmarks/index.md) measured a 35.196 s fresh imp
 
 ## v1.0 — Live monitoring
 
-A small collector will expose libpcap capture through a `CaptureSource` interface with BPF filters, interface selection, snap length and stop conditions. Give CLI and MCP permissioned start, status and stop operations. Keep analysis off the network decision path. Evaluate [Network Extension flow attribution](https://developer.apple.com/documentation/networkextension/nefilterflow/sourceprocessaudittoken) against its deployment cost and measured improvement in coverage.
+The [monitoring branch](monitoring.md) isolates macOS libpcap in a helper and exposes grant-scoped CLI and MCP operations. Offline replay exercises the bounded queue, flow attribution comparison, rotation, pinning and authenticated export. [Offline trials](benchmarks/monitor.md) measure worker overhead and loss. Live collector behavior, eight-hour energy and sleep/wake measurements, sustained line rate and a hardware comparison remain release gates. Network Extension metadata is evaluated through optional local reports.
 
 Offer two independent retention choices.
 
