@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fireshark — Packet analysis for humans and AI</title>
+  <meta name="description" content="Inspect PCAP and PCAPNG files, filter packets, follow streams, and run security audits with Fireshark’s Rust CLI and local MCP server.">
+  <meta name="theme-color" content="#fff0d3">
+  <link rel="canonical" href="https://hendrikreh.github.io/fireshark/">
+  <meta property="og:url" content="https://hendrikreh.github.io/fireshark/">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Fireshark — Packet analysis for humans and AI">
+  <meta property="og:description" content="Analyze packet captures from your terminal or connect your AI assistant through MCP.">
+  <meta property="og:image" content="https://hendrikreh.github.io/fireshark/assets/social-preview.jpg">
+  <meta property="og:image:alt" content="The Fireshark wordmark beside a shark leaping through waves and flames">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="assets/favicon.ico" sizes="16x16 32x32 48x48">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="site.css">
+  <script defer src="site.js"></script>
+</head>
+<body id="overview">
+  <a class="skip" href="#main">Skip to content</a>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="external" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+    <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h1"/></symbol>
+    <symbol id="terminal" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m6 9 3 3-3 3m6 0h5"/></symbol>
+    <symbol id="layers" viewBox="0 0 24 24"><path d="m12 2 10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+    <symbol id="shield" viewBox="0 0 24 24"><path d="M12 2c3 2 6 3 9 3v6c0 5-4 9-9 11-5-2-9-6-9-11V5c3 0 6-1 9-3Z"/><path d="m8 12 3 3 5-6"/></symbol>
+    <symbol id="network" viewBox="0 0 24 24"><circle cx="12" cy="5" r="3"/><circle cx="5" cy="18" r="3"/><circle cx="19" cy="18" r="3"/><path d="M12 8v4m-5 4 5-4 5 4"/></symbol>
+    <!-- Remove the warm paper tint when printing the illustration on the page. -->
+    <filter id="ink" color-interpolation-filters="sRGB">
+      <feComponentTransfer>
+        <feFuncR type="linear" slope="1.08"/>
+        <feFuncG type="linear" slope="1.21"/>
+        <feFuncB type="linear" slope="1.57"/>
+      </feComponentTransfer>
+    </filter>
+  </svg>
+
+  <header class="wrap">
+    <a class="brand" href="#overview"><img src="assets/fireshark-logo.svg" alt="" width="44" height="44">Fireshark</a>
+    <nav aria-label="Main">
+      <a href="#overview">Overview</a>
+      <a href="#examples">CLI examples</a>
+      <a href="#quick-start">Quick start</a>
+      <a href="#docs">Documentation</a>
+    </nav>
+    <a class="github" href="https://github.com/HendrikReh/fireshark">
+      <svg viewBox="0 0 16 16" aria-hidden="true" fill="currentColor" width="21" height="21"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.49c-2.23.49-2.7-1.07-2.7-1.07-.36-.93-.89-1.18-.89-1.18-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.71 1.22 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.22 2.2.82A7.6 7.6 0 0 1 8 3.73c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.43 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.88 3.75-3.66 3.95.29.25.54.73.54 1.48v2.33c0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+      GitHub <svg class="icon" aria-hidden="true"><use href="#external"/></svg>
+    </a>
+  </header>
+
+  <main id="main">
+    <div class="hero">
+      <div class="wrap">
+        <p class="label">Rust-native packet analyzer</p>
+        <h1>Fireshark</h1>
+        <p class="intro">Filter packets, follow streams, and audit traffic from your terminal or an AI assistant connected via MCP.</p>
+        <div class="actions">
+          <a class="button primary" href="#quick-start">Get started <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+          <a class="button" href="https://github.com/HendrikReh/fireshark/releases/latest"><svg class="icon" aria-hidden="true"><use href="#download"/></svg>Download</a>
+        </div>
+      </div>
+    </div>
+
+    <div class="features">
+      <ul class="wrap">
+        <li><svg class="icon" aria-hidden="true"><use href="#layers"/></svg><strong>Native decoding</strong>PCAP &amp; PCAPNG</li>
+        <li><svg class="icon" aria-hidden="true"><use href="#terminal"/></svg><strong>Command line</strong>Filters &amp; JSON export</li>
+        <li><svg class="icon" aria-hidden="true"><use href="#shield"/></svg><strong>Security audits</strong>Port scans &amp; DNS tunnels</li>
+        <li><svg class="icon" aria-hidden="true"><use href="#network"/></svg><strong>MCP server</strong>Tools for AI assistants</li>
+      </ul>
+    </div>
+
+    <section class="wrap" id="examples" aria-labelledby="example-title">
+      <p class="label">CLI examples</p>
+      <h2 id="example-title">Explore a TCP handshake</h2>
+      <p>Try these commands from the <a href="https://github.com/HendrikReh/fireshark/tree/master/fixtures/smoke">sample captures directory</a> after installing the CLI.</p>
+      <div class="examples">
+        <article>
+          <h3>Summary</h3>
+          <div class="console">
+            <code>fireshark summary ppa-tcp-handshake.pcapng</code>
+            <pre tabindex="0" aria-label="Packet summary output">1  2010-01-07T19:38:34.341Z  <b>TCP</b>  172.16.16.128:2826  → 212.58.226.142:80   66
+2  2010-01-07T19:38:34.474Z  <b>TCP</b>  212.58.226.142:80   → 172.16.16.128:2826  66
+3  2010-01-07T19:38:34.474Z  <b>TCP</b>  172.16.16.128:2826  → 212.58.226.142:80   54</pre>
+          </div>
+          <p>Three packets open the connection. Each row gives the time, protocol, endpoints, and captured length in bytes.</p>
+        </article>
+        <article>
+          <h3>Filter</h3>
+          <div class="console">
+            <code>fireshark summary ppa-tcp-handshake.pcapng -f "tcp.flags.syn"</code>
+            <pre tabindex="0" aria-label="Filtered packets">1  2010-01-07T19:38:34.341Z  <b>TCP</b>  172.16.16.128:2826  → 212.58.226.142:80   66
+2  2010-01-07T19:38:34.474Z  <b>TCP</b>  212.58.226.142:80   → 172.16.16.128:2826  66</pre>
+          </div>
+          <p>The SYN flag appears on the initial request and the server’s reply. The final acknowledgment drops out of the results.</p>
+        </article>
+        <article>
+          <h3>Follow</h3>
+          <div class="console">
+            <code>fireshark follow ppa-tcp-handshake.pcapng 0</code>
+            <pre tabindex="0" aria-label="Stream header">Stream 0: <b>TCP</b> 172.16.16.128:2826 ↔ 212.58.226.142:80
+3 packets, 186 bytes, duration 0.133s</pre>
+          </div>
+          <p>The stream header groups both directions of the conversation. Use <code>fireshark stats</code> to find stream IDs in a larger capture.</p>
+        </article>
+        <article>
+          <h3>Audit</h3>
+          <div class="console">
+            <code>fireshark audit ppa-tcp-handshake.pcapng</code>
+            <pre tabindex="0" aria-label="Audit excerpt">Security Audit
+──────────────────────────────────────
+<strong>[HIGH]</strong> HTTP traffic on port 80 may expose credentials in cleartext</pre>
+          </div>
+          <p>The port number triggers a warning. This capture contains only a handshake, so the warning alone cannot establish that credentials were sent.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="wrap" id="quick-start" aria-labelledby="start-title">
+      <div>
+        <p class="label">Quick start</p>
+        <h2 id="start-title">Get Fireshark</h2>
+        <p>On Apple Silicon Macs, <a href="https://github.com/HendrikReh/fireshark/releases/latest">download the latest release</a> and unpack the ZIP. Put <code>fireshark</code> and <code>fireshark-mcp</code> on your <code>PATH</code>.</p>
+        <p>The native decoder runs offline. Install <a href="https://www.wireshark.org/">tshark</a> for TCP payload reassembly and TLS certificate extraction.</p>
+      </div>
+      <div>
+        <h3>Build from source</h3>
+        <p>With Git and <a href="https://www.rust-lang.org/tools/install">Rust</a> installed, build both binaries and add them to your current shell’s search path.</p>
+        <div class="console"><code>git clone https://github.com/HendrikReh/fireshark.git
+cd fireshark
+cargo build --release --locked
+export PATH="$PWD/target/release:$PATH"
+cd fixtures/smoke
+fireshark summary ppa-tcp-handshake.pcapng</code></div>
+        <h3>Connect an AI assistant</h3>
+        <p>Set your MCP client’s stdio command to the absolute path of <code>fireshark-mcp</code>. Give your assistant the path to the sample capture and ask it to list the streams and summarize stream 0.</p>
+        <a class="more" href="https://github.com/HendrikReh/fireshark/blob/master/docs/references/mcp-server.md">MCP setup guide <svg class="icon" aria-hidden="true"><use href="#external"/></svg></a>
+      </div>
+    </section>
+
+    <section class="wrap" id="docs" aria-labelledby="docs-title">
+      <h2 id="docs-title">Documentation</h2>
+      <div class="guides">
+        <a href="https://github.com/HendrikReh/fireshark/blob/master/docs/stakeholders/user.md">User guide <svg class="icon" aria-hidden="true"><use href="#external"/></svg><span>Commands, filters, and packet detail</span></a>
+        <a href="https://github.com/HendrikReh/fireshark/blob/master/docs/references/mcp-server.md">MCP reference <svg class="icon" aria-hidden="true"><use href="#external"/></svg><span>Sessions, tools, and example requests</span></a>
+        <a href="https://github.com/HendrikReh/fireshark/blob/master/docs/stakeholders/developer.md">Developer guide <svg class="icon" aria-hidden="true"><use href="#external"/></svg><span>Rust crates, dissectors, and tests</span></a>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <a class="brand" href="#overview"><img src="assets/fireshark-logo.svg" alt="" width="36" height="36">Fireshark</a>
+      <a href="https://github.com/HendrikReh/fireshark/blob/master/LICENSE">Noncommercial license</a>
+      <a href="https://github.com/HendrikReh/fireshark/issues">Issues</a>
+      <a href="https://github.com/HendrikReh/fireshark/releases">Releases</a>
+    </div>
+  </footer>
+</body>
+</html>

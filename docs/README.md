@@ -1,5 +1,13 @@
 # Fireshark Documentation
 
+## Project website
+
+GitHub Pages publishes the [Fireshark website](https://hendrikreh.github.io/fireshark/)
+from `/docs` on the `gh-pages` branch. Preview it from the repository root with
+`python3 -m http.server 8000 --bind 127.0.0.1 --directory docs` and open
+[localhost:8000](http://localhost:8000/). Keep asset paths relative so they also
+work under `/fireshark/` on GitHub.
+
 ## Stakeholder Guides
 
 Audience-specific guides covering the same product from different perspectives.
