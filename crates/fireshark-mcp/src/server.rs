@@ -33,6 +33,13 @@ fn parse_filter_opt(
     }
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct FlowPage {
+    limit: Option<u32>,
+    before: Option<u64>,
+}
+
 type McpResult<T> = Result<Json<T>, ErrorData>;
 
 #[tool_handler(router = self.tool_router)]
@@ -96,6 +103,17 @@ impl FiresharkMcpServer {
             ));
         }
         monitor_call(move || grant.start()).await
+    }
+
+    #[tool(
+        description = "Page through flow observations in the operator-authorized history. Limit 1–100. Pass next_before as before."
+    )]
+    async fn monitor_flows(
+        &self,
+        Parameters(page): Parameters<FlowPage>,
+    ) -> McpResult<fireshark_monitor::flows::History> {
+        let grant = self.grant()?;
+        monitor_call(move || grant.grant.flows(page.limit.unwrap_or(50), page.before)).await
     }
 
     #[tool(description = "Read loss and monitoring state for the operator-selected directory.")]

@@ -1,0 +1,356 @@
+//! Fixed-duration observations keyed by both capture coordinates and process roles.
+use super::*;
+use crate::store::{Record, Store};
+use fireshark_backend::ProcessIdentity;
+use fireshark_core::{Layer, Packet, PacketDirection, ProcessReference, StreamKey};
+use std::collections::HashMap;
+use std::net::SocketAddr;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FlowPolicy {
+    pub max_bytes: u64,
+    pub max_age_secs: u64,
+    pub reports: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Report {
+    pub section: u32,
+    pub interface: u32,
+    pub protocol: u8,
+    pub source: SocketAddr,
+    pub destination: SocketAddr,
+    pub start_ns: u64,
+    pub end_ns: u64,
+    pub process_pid: u32,
+    pub app_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
+enum Match {
+    None,
+    Single(usize),
+    Ambiguous,
+}
+
+#[derive(Hash, PartialEq, Eq)]
+struct Key {
+    section: u32,
+    interface: u32,
+    stream: StreamKey,
+    flow_id: Option<u32>,
+    process: ProcessReference,
+    effective: ProcessReference,
+    matched: Match,
+}
+
+#[derive(Default, Serialize, Deserialize, JsonSchema)]
+pub struct Counts {
+    pub frames: u64,
+    pub wire_bytes: u64,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub struct Flow {
+    pub run: String,
+    pub section: u32,
+    pub interface: u32,
+    pub interface_name: Option<String>,
+    pub flow_id: Option<u32>,
+    pub first_frame: u64,
+    pub last_frame: u64,
+    pub first_ns: Option<u64>,
+    pub last_ns: Option<u64>,
+    pub first_source: SocketAddr,
+    pub first_destination: SocketAddr,
+    pub protocol: u8,
+    pub process: ProcessIdentity,
+    pub effective_process: ProcessIdentity,
+    pub comparison: String,
+    pub report: Option<Report>,
+    pub outbound: Counts,
+    pub inbound: Counts,
+    pub unknown: Counts,
+    pub saw_syn: bool,
+    pub saw_fin: bool,
+    pub saw_reset: bool,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct History {
+    pub rows: Vec<Flow>,
+    pub next_before: Option<u64>,
+}
+
+#[derive(Default, Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct FlowStats {
+    pub frames: u64,
+    pub rows: u64,
+    pub expired_rows: u64,
+    pub direct: u64,
+    pub effective: u64,
+    pub no_observed_role: u64,
+    pub report_matches: u64,
+    pub report_conflicts: u64,
+    pub ambiguous_reports: u64,
+    pub clock_gaps: u64,
+}
+
+pub(crate) struct Flows {
+    store: Store,
+    pending: HashMap<Key, Flow>,
+    reports: Vec<Report>,
+    since: u64,
+    previous: Option<u64>,
+    interval: u64,
+}
+
+impl FlowPolicy {
+    fn open(&self, dir: &Path, create: bool) -> Result<Store> {
+        Store::open(
+            dir,
+            "flows.sqlite",
+            self.max_bytes,
+            self.max_age_secs,
+            create,
+        )
+    }
+
+    fn load_reports(&self) -> Result<Vec<Report>> {
+        let Some(path) = &self.reports else {
+            return Ok(vec![]);
+        };
+        if !path.is_absolute() || !path.is_file() || path.metadata()?.len() > 1_048_576 {
+            return Err(Error::Invalid(
+                "expected an absolute report path up to 1 MiB",
+            ));
+        }
+        let reports: Vec<Report> = serde_json::from_reader(File::open(path)?.take(1_048_577))?;
+        if reports.len() > 1024
+            || reports.iter().any(|r| {
+                r.start_ns > r.end_ns
+                    || r.end_ns - r.start_ns > 60_000_000_000
+                    || !matches!(r.protocol, 6 | 17)
+                    || r.app_id.as_ref().is_some_and(|s| s.len() > 256)
+            })
+        {
+            return Err(Error::Invalid("invalid or oversized flow reports"));
+        }
+        Ok(reports)
+    }
+}
+
+impl Grant {
+    pub fn flows(&self, limit: u32, before: Option<u64>) -> Result<History> {
+        if !(1..=100).contains(&limit) {
+            return Err(Error::Invalid("limit must be 1–100"));
+        }
+        let policy = self
+            .flows
+            .as_ref()
+            .ok_or(Error::Invalid("flow history disabled"))?;
+        let store = policy.open(&self.directory, false)?;
+        store.expire(now_ms())?;
+        let mut stmt = store
+            .db
+            .prepare("SELECT id,data FROM records WHERE id<? ORDER BY id DESC LIMIT ?")?;
+        let mut cursor = stmt.query(rusqlite::params![
+            before.unwrap_or(i64::MAX as u64),
+            limit + 1
+        ])?;
+        let mut rows = Vec::new();
+        let mut last = None;
+        while let Some(row) = cursor.next()? {
+            if rows.len() == limit as usize {
+                return Ok(History {
+                    rows,
+                    next_before: last,
+                });
+            }
+            last = Some(row.get(0)?);
+            rows.push(serde_json::from_slice(
+                row.get_ref(1)?
+                    .as_blob()
+                    .map_err(|_| Error::Invalid("invalid flow record"))?,
+            )?);
+        }
+        Ok(History {
+            rows,
+            next_before: None,
+        })
+    }
+}
+
+impl Flows {
+    pub fn new(policy: &FlowPolicy, dir: &Path) -> Result<Self> {
+        let reports = policy.load_reports()?;
+        let store = policy.open(dir, true)?;
+        Ok(Self {
+            store,
+            pending: HashMap::new(),
+            reports,
+            since: now_ms(),
+            previous: None,
+            interval: (policy.max_age_secs * 1000).min(5000),
+        })
+    }
+
+    fn compare(&self, key: &Key, time: Option<u64>) -> Match {
+        let Some(t) = time else { return Match::None };
+        let mut matched = Match::None;
+        for (i, r) in self.reports.iter().enumerate() {
+            if r.section == key.section
+                && r.interface == key.interface
+                && (r.start_ns..=r.end_ns).contains(&t)
+                && key.stream == stream(r.source, r.destination, r.protocol)
+            {
+                if matched != Match::None {
+                    return Match::Ambiguous;
+                }
+                matched = Match::Single(i);
+            }
+        }
+        matched
+    }
+
+    pub fn observe(
+        &mut self,
+        frame: &Frame,
+        packet: &Packet,
+        run: &str,
+        stats: &mut FlowStats,
+    ) -> Result<()> {
+        let (Some(o), Some((src, dst, proto))) = (frame.origin(), packet.transport_endpoints())
+        else {
+            return Ok(());
+        };
+        let t = frame.timestamp().and_then(|d| d.as_nanos().try_into().ok());
+        let gap = matches!((self.previous,t),(Some(prev),Some(next)) if next<prev || next-prev>60_000_000_000);
+        self.previous = t;
+        if gap {
+            stats.clock_gaps += 1;
+        }
+        if gap || self.pending.len() >= 256 {
+            self.flush(now_ms(), stats)?
+        }
+        let m = &o.metadata;
+        let mut key = Key {
+            section: o.section_id,
+            interface: o.interface_id,
+            stream: stream(src, dst, proto),
+            flow_id: m.flow_id,
+            process: m.process.clone(),
+            effective: m.effective_process.clone(),
+            matched: Match::None,
+        };
+        key.matched = self.compare(&key, t);
+        let direct = matches!(m.process, ProcessReference::Observed { .. });
+        let effective = matches!(m.effective_process, ProcessReference::Observed { .. });
+        stats.frames += 1;
+        stats.direct += u64::from(direct);
+        stats.effective += u64::from(effective);
+        stats.no_observed_role += u64::from(!direct && !effective);
+        let (comparison, report) = match key.matched {
+            Match::None => ("unavailable", None),
+            Match::Ambiguous => {
+                stats.ambiguous_reports += 1;
+                ("ambiguous", None)
+            }
+            Match::Single(i) => {
+                let r = &self.reports[i];
+                stats.report_matches += 1;
+                let label = match &m.process {
+                    ProcessReference::Observed { info, .. } if info.pid == r.process_pid => {
+                        "same_pid"
+                    }
+                    ProcessReference::Observed { .. } => {
+                        stats.report_conflicts += 1;
+                        "different_pid"
+                    }
+                    _ => "report_only",
+                };
+                (label, Some(r))
+            }
+        };
+        let row = self.pending.entry(key).or_insert_with(|| Flow {
+            run: run.to_owned(),
+            section: o.section_id,
+            interface: o.interface_id,
+            interface_name: o.interface.name.as_deref().map(str::to_owned),
+            flow_id: m.flow_id,
+            first_frame: o.frame_number,
+            last_frame: o.frame_number,
+            first_ns: t,
+            last_ns: t,
+            first_source: src,
+            first_destination: dst,
+            protocol: proto,
+            process: (&m.process).into(),
+            effective_process: (&m.effective_process).into(),
+            comparison: comparison.to_string(),
+            report: report.cloned(),
+            outbound: Counts::default(),
+            inbound: Counts::default(),
+            unknown: Counts::default(),
+            saw_syn: false,
+            saw_fin: false,
+            saw_reset: false,
+        });
+        row.last_frame = o.frame_number;
+        row.last_ns = t;
+        let totals = match m.direction {
+            PacketDirection::Outbound => &mut row.outbound,
+            PacketDirection::Inbound => &mut row.inbound,
+            PacketDirection::Unknown => &mut row.unknown,
+        };
+        totals.frames += 1;
+        totals.wire_bytes += frame.original_len() as u64;
+        if let Some(flags) = packet.layers().iter().rev().find_map(|l| match l {
+            Layer::Tcp(t) => Some(t.flags),
+            _ => None,
+        }) {
+            row.saw_syn |= flags.syn;
+            row.saw_fin |= flags.fin;
+            row.saw_reset |= flags.rst;
+        }
+        Ok(())
+    }
+
+    pub fn tick(&mut self, now: u64, stats: &mut FlowStats) -> Result<()> {
+        if now.saturating_sub(self.since) >= self.interval || now < self.since {
+            self.flush(now, stats)?;
+        }
+        Ok(())
+    }
+
+    pub fn flush(&mut self, now: u64, stats: &mut FlowStats) -> Result<()> {
+        let mut batch: Vec<_> = self.pending.drain().map(|(_, row)| row).collect();
+        batch.sort_unstable_by_key(|row| row.first_frame);
+        let bytes = batch
+            .iter()
+            .map(serde_json::to_vec)
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let rows: Vec<_> = batch
+            .iter()
+            .zip(&bytes)
+            .map(|(row, data)| Record {
+                run: &row.run,
+                first: self.since,
+                last: now,
+                frames: row.inbound.frames + row.outbound.frames + row.unknown.frames,
+                data,
+            })
+            .collect();
+        self.store.append(&rows, &mut stats.expired_rows)?;
+        stats.rows += rows.len() as u64;
+        stats.expired_rows += self.store.expire(now)?;
+        self.since = now;
+        Ok(())
+    }
+}
+
+fn stream(a: SocketAddr, b: SocketAddr, p: u8) -> StreamKey {
+    StreamKey::new(a.ip(), a.port(), b.ip(), b.port(), p)
+}

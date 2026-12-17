@@ -1,5 +1,7 @@
 //! Explicitly authorized monitoring. The capture helper owns the only live handle.
+pub mod flows;
 mod source;
+mod store;
 mod worker;
 
 use fireshark_core::Frame;
@@ -15,6 +17,8 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum Error {
+    #[error(transparent)]
+    Database(#[from] rusqlite::Error),
     #[error("{0}")]
     Invalid(&'static str),
     #[error("{0}")]
@@ -46,6 +50,7 @@ pub enum Source {
 #[serde(deny_unknown_fields)]
 pub struct Grant {
     pub directory: PathBuf,
+    pub flows: Option<flows::FlowPolicy>,
     pub source: Source,
     pub duration_secs: u32,
     pub snaplen: u32,
@@ -64,13 +69,18 @@ pub struct Launch {
     allow_live: bool,
 }
 
-impl Launch {
-    pub fn load(path: &Path, allow_live: bool) -> Result<Self> {
+impl Grant {
+    pub fn read(path: &Path) -> Result<Self> {
         let file = File::open(path)?;
         if !file.metadata()?.is_file() || file.metadata()?.len() > 65536 {
             return Err(Error::Invalid("invalid monitor grant file"));
         }
-        let grant: Grant = serde_json::from_reader(file.take(65537))?;
+        Ok(serde_json::from_reader(file.take(65537))?)
+    }
+}
+impl Launch {
+    pub fn load(path: &Path, allow_live: bool) -> Result<Self> {
+        let grant = Grant::read(path)?;
         let launch = Self { grant, allow_live };
         launch.validate()?;
         Ok(launch)
@@ -89,6 +99,9 @@ impl Launch {
             return Err(Error::Invalid(
                 "expected 1–86400 seconds, snaplen 64–65535, positive packet limit and queue capacity 1–1024",
             ));
+        }
+        if let Some(p) = &g.flows {
+            store::validate(p.max_bytes, p.max_age_secs)?;
         }
         match &g.source {
             Source::Live { interface, bpf } => {
@@ -184,6 +197,7 @@ pub struct Status {
     pub truncated: u64,
     pub queue_loss: u64,
     pub decode_failures: u64,
+    pub flows: Option<flows::FlowStats>,
     pub kernel: Option<source::Kernel>,
     pub error: Option<String>,
 }

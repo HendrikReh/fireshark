@@ -12,6 +12,11 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
     let lock = lease(dir, true)?;
     lock.try_lock()
         .map_err(|_| Error::Invalid("monitor directory is busy"))?;
+    let mut flows = grant
+        .flows
+        .as_ref()
+        .map(|p| flows::Flows::new(p, dir))
+        .transpose()?;
     let mut feed = grant.open()?;
     let start = Instant::now();
     let mut status = Status {
@@ -27,6 +32,7 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
         truncated: 0,
         queue_loss: 0,
         decode_failures: 0,
+        flows: flows.as_ref().map(|_| Default::default()),
         kernel: None,
         error: None,
     };
@@ -80,8 +86,16 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
                 status.captured_bytes += f.captured_len() as u64;
                 status.wire_bytes += f.original_len() as u64;
                 status.truncated += u64::from(f.captured_len() < f.original_len());
-                if decode_frame(&f).is_err() {
-                    status.decode_failures += 1;
+                match decode_frame(&f) {
+                    Err(_) => status.decode_failures += 1,
+                    Ok(packet) => {
+                        if let (Some(store), Some(stats)) = (&mut flows, &mut status.flows)
+                            && let Err(e) = store.observe(&f, &packet, &status.id, stats)
+                        {
+                            error = Some(e);
+                            flows = None;
+                        }
+                    }
                 }
             }
             Err(RecvTimeoutError::Disconnected) => break,
@@ -89,6 +103,12 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
         }
         if !stopping && (checkpoint.elapsed() >= Duration::from_millis(250) || error.is_some()) {
             checkpoint = Instant::now();
+            if let (Some(store), Some(stats)) = (&mut flows, &mut status.flows)
+                && let Err(e) = store.tick(now_ms(), stats)
+            {
+                error = Some(e);
+                flows = None;
+            }
             let stop = File::open(dir.join("stop.json"))
                 .ok()
                 .and_then(|v| serde_json::from_reader::<_, String>(v.take(256)).ok());
@@ -136,6 +156,11 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
         error = Some(e);
     }
     update(&mut status);
+    if let (Some(store), Some(stats)) = (&mut flows, &mut status.flows)
+        && let Err(e) = store.flush(now_ms(), stats)
+    {
+        error = Some(e);
+    }
     status.state = if error.is_some() { "failed" } else { "stopped" }.into();
     status.error = error.map(|e| e.to_string());
     write_json(dir, "status.json", &status)?;

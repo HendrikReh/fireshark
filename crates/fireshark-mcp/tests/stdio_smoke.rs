@@ -21,6 +21,7 @@ async fn monitoring_uses_only_an_operator_grant_and_start_is_one_shot() {
     std::fs::write(
         &policy,
         serde_json::to_vec(&serde_json::json!({
+            "flows":{"max_bytes":65536,"max_age_secs":3600},
             "directory":dir.path().join("monitor"),"duration_secs":10,"snaplen":128,
             "source":{"kind":"replay","path":source,"delay_ms":400}
         }))
@@ -58,6 +59,13 @@ async fn monitoring_uses_only_an_operator_grant_and_start_is_one_shot() {
         .structured_content
         .unwrap();
     assert_eq!(stop["state"], "stopped");
+    let page = client
+        .call_tool(request("monitor_flows", serde_json::json!({"limit":1})))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(page["rows"][0]["process"]["pid"], 7);
     assert!(client.call_tool(start()).await.is_err());
     client.cancel().await.unwrap();
 }
