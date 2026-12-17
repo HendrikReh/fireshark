@@ -116,6 +116,12 @@ impl Frame {
         &self.protocol
     }
 
+    /// Heap capacity owned exclusively by this frame. Shared capture
+    /// metadata and the frame structure itself are accounted separately.
+    pub fn owned_buffer_bytes(&self) -> usize {
+        self.data.capacity() + self.protocol.capacity()
+    }
+
     /// Raw frame bytes.
     pub fn data(&self) -> &[u8] {
         &self.data

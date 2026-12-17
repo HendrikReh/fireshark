@@ -25,8 +25,7 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
         .map(|p| packets::Recorder::new(p, dir, &id, grant.snaplen, &mut packet_stats))
         .transpose()?;
     let mut feed = grant.open()?;
-    let mut packets =
-        recorder.map(|r| writer::Writer::spawn(r, grant.snaplen, packet_stats.clone()));
+    let mut packets = recorder.map(|r| writer::Writer::spawn(r, packet_stats.clone()));
     let start = Instant::now();
     let baseline = usage::Usage::sample();
     let mut status = Status {
@@ -125,7 +124,13 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
     let mut error = None;
     let mut last_counts = (0, 0, None, None, None);
     loop {
-        match recv.recv_timeout(Duration::from_millis(250)) {
+        // Avoid setting up a timeout for each frame in an incoming burst.
+        let next = match recv.try_recv() {
+            Ok(f) => Ok(f),
+            Err(mpsc::TryRecvError::Disconnected) => break,
+            Err(mpsc::TryRecvError::Empty) => recv.recv_timeout(Duration::from_millis(250)),
+        };
+        match next {
             Ok(f) => {
                 status.processed += 1;
                 status.captured_bytes += f.captured_len() as u64;

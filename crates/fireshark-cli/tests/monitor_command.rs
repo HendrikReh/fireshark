@@ -121,6 +121,67 @@ fn encrypted_packets_require_consent_and_round_trip_across_restarts() {
 }
 
 #[test]
+fn pinned_incident_survives_restart_and_repeated_rotation_under_budget() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("monitor");
+    let file = temp.path().join("policy");
+    let key = temp.path().join("key");
+    let out = temp.path().join("pinned.pcapng");
+    monitor("keygen", &key).assert().success();
+    let mut g = policy(&dir, "apple-history.pcapng", 0);
+    let source = std::path::PathBuf::from(g["source"]["path"].as_str().unwrap());
+    g["snaplen"] = json!(4096);
+    g["queue_capacity"] = json!(1024);
+    g["packets"] = json!({"key_file":key,"max_bytes":65536,"max_age_secs":3600,
+        "segment_bytes":8192,"rotate_secs":30,"export_path":out});
+    save(&file, &g);
+    recording(&file);
+    assert_eq!(finished(&dir)["packets"]["stored_frames"], 9);
+    let window = answer("window", &file);
+    let start = window["first_ms"].to_string();
+    let end = window["last_ms"].to_string();
+    let interval = ["--start-ms", &start, "--end-ms", &end];
+    monitor("pin", &file).args(interval).assert().success();
+    let before = answer("window", &file);
+
+    // Independent pcapng sections exercise interface rotation and force
+    // many replacements after the first incident has been pinned.
+    let pressure = temp.path().join("pressure.pcapng");
+    fs::write(&pressure, fs::read(&source).unwrap().repeat(80)).unwrap();
+    g["source"]["path"] = json!(pressure);
+    save(&file, &g);
+    let next = recording(&file);
+    assert!(next["started_ms"].as_u64().unwrap() > window["last_ms"].as_u64().unwrap());
+    let done = finished(&dir);
+    let stats = &done["packets"];
+    assert_eq!(done["queue_loss"], 0);
+    assert_eq!(stats["stored_frames"], 720);
+    assert_eq!(stats["storage_loss"], 0);
+    assert!(stats["writer_batches"].as_u64().unwrap() > 1);
+    assert!(stats["largest_batch_bytes"].as_u64().unwrap() <= 128 * 1024);
+    assert!(stats["expired_segments"].as_u64().unwrap() > 0);
+    assert!(dir.join("packets.sqlite").metadata().unwrap().len() <= 65536);
+    let after = answer("window", &file);
+    assert!(
+        after["segments"]
+            .as_array()
+            .unwrap()
+            .starts_with(before["segments"].as_array().unwrap())
+    );
+    monitor("export", &file).args(interval).assert().success();
+    let read = |path: &Path| {
+        fireshark_file::CaptureReader::open(path)
+            .unwrap()
+            .map(|frame| {
+                let f = frame.unwrap();
+                (f.timestamp(), f.original_len(), f.data().to_vec())
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(read(&out), read(&source));
+}
+
+#[test]
 fn packet_file_contains_no_cleartext_payload() {
     let t = tempfile::tempdir().unwrap();
     let dir = t.path().join("state");

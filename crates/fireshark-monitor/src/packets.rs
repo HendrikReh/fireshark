@@ -38,6 +38,12 @@ pub struct PacketStats {
     pub storage_loss: u64,
     #[serde(default)]
     pub writer_queue_loss: u64,
+    #[serde(default)]
+    pub writer_batches: u64,
+    #[serde(default)]
+    pub largest_batch_frames: usize,
+    #[serde(default)]
+    pub largest_batch_bytes: usize,
     pub gaps: Vec<Gap>,
 }
 

@@ -76,11 +76,20 @@ pub fn decode_legacy_ethernet(bytes: &[u8]) -> Result<Packet, DecodeError> {
 fn decode_ethernet(bytes: &[u8], profile: DecodeProfile) -> Result<Packet, DecodeError> {
     let (ethernet, payload) = ethernet::parse(bytes)?;
     let ether_type = ethernet.ether_type;
-    let layers = vec![Layer::Ethernet(ethernet)];
-    let spans = vec![LayerSpan {
+    // The common Ethernet/IP path grows to a transport and often an
+    // application layer. Allocate both parallel arrays once on this path.
+    let capacity = match ether_type {
+        ipv4::ETHER_TYPE | ipv6::ETHER_TYPE => 4,
+        arp::ETHER_TYPE => 2,
+        _ => 1,
+    };
+    let mut layers = Vec::with_capacity(capacity);
+    layers.push(Layer::Ethernet(ethernet));
+    let mut spans = Vec::with_capacity(capacity);
+    spans.push(LayerSpan {
         offset: 0,
         len: ethernet::HEADER_LEN,
-    }];
+    });
     Ok(network_packet(
         payload,
         ether_type,
