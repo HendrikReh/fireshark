@@ -57,6 +57,56 @@ fn legacy_ethernet_replay_uses_original_fields_while_new_cases_check_apple_ident
 }
 
 #[test]
+fn legacy_udp_replay_retains_checksum_evidence_before_quic_dissection() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = support::repo_root().join("fixtures/smoke/udp-headers.pcapng");
+    let file = dir.path().join("manifest.json");
+    let mut legacy: Value = serde_json::from_slice(include_bytes!(
+        "../../../fixtures/smoke/udp-headers-v1.json"
+    ))
+    .unwrap();
+    fs::write(&file, serde_json::to_vec(&legacy).unwrap()).unwrap();
+    case()
+        .arg("verify")
+        .arg(&source)
+        .arg(&file)
+        .assert()
+        .success();
+    legacy["frames"][3]["issues"] = serde_json::json!([]);
+    fs::write(&file, serde_json::to_vec(&legacy).unwrap()).unwrap();
+    case()
+        .arg("verify")
+        .arg(&source)
+        .arg(&file)
+        .assert()
+        .failure()
+        .stderr(contains("replay"));
+
+    let current = dir.path().join("current.json");
+    case()
+        .arg("export")
+        .arg(&source)
+        .arg(&current)
+        .assert()
+        .success();
+    let manifest: Value = serde_json::from_slice(&fs::read(&current).unwrap()).unwrap();
+    let rows = manifest["frames"].as_array().unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|r| r["issues"].as_array().unwrap().len())
+            .collect::<Vec<_>>(),
+        [0, 1, 1, 1]
+    );
+    assert_eq!(rows[3]["issues"][0]["kind"], "Checksum mismatch");
+    case()
+        .arg("verify")
+        .arg(&source)
+        .arg(&current)
+        .assert()
+        .success();
+}
+
+#[test]
 fn round_trip_is_reproducible_and_never_overwrites_sources() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("trace.pcap");

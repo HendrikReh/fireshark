@@ -99,6 +99,13 @@ quic = udp(long_header)
 (BYTES / "ethernet_ipv4_udp_quic_bad.bin").write_bytes(udp(long_header[:5] + bytes([21, 0])))
 (BYTES / "ethernet_ipv4_udp_not_quic.bin").write_bytes(udp(b"unrelated UDP data"))
 
+# An independent UDP checksum error must survive schema 1 replay.
+headers = (start + packet(0, quic, 1)
+           + packet(0, (BYTES / "ethernet_ipv4_udp_quic_short.bin").read_bytes(), 2)
+           + packet(0, (BYTES / "ethernet_ipv4_udp_quic_bad.bin").read_bytes(), 3)
+           + packet(0, (BYTES / "ipv4_udp_bad_checksum.bin").read_bytes(), 4))
+(HERE / "udp-headers.pcapng").write_bytes(headers)
+
 dns = (BYTES / "ethernet_ipv4_udp_dns_response.bin").read_bytes()[:-4] + tcp[30:34]
 tls = (BYTES / "ethernet_ipv4_tcp_tls_client_hello.bin").read_bytes()
 syn = tcp[:34] + tls[34:36] + tcp[36:]

@@ -1,4 +1,7 @@
 //! Deterministic, offline case handoff. No paths or commands are read from a case.
+use std::borrow::Cow;
+
+use fireshark_core::{DecodedFrame, Layer, StreamTracker};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -117,6 +120,45 @@ pub struct CaseVerification {
     pub source_sha256: String,
     pub frame_count: usize,
     pub findings: Vec<CaseFinding>,
+}
+
+/// Rebuild the old analysis from retained bytes only if interface scoping or
+/// QUIC dissection could have changed the results. Always leave the active
+/// analysis intact, including for a long-lived MCP session.
+fn legacy_input(capture: &AnalyzedCapture) -> Result<Cow<'_, AnalyzedCapture>, CaseError> {
+    let needs_replay = capture.packets().iter().any(|decoded| {
+        let packet = decoded.packet();
+        decoded
+            .frame()
+            .origin()
+            .is_some_and(|o| o.section_id != 0 || o.interface_id != 0)
+            || match packet.layers().last() {
+                Some(Layer::Quic(_)) => true,
+                // A failed QUIC decode leaves the UDP layer and a decode issue.
+                Some(Layer::Udp(_)) => !packet.issues().is_empty(),
+                _ => false,
+            }
+    });
+    if !needs_replay {
+        return Ok(Cow::Borrowed(capture));
+    }
+    let mut tracker = StreamTracker::new();
+    let mut packets = Vec::with_capacity(capture.packet_count());
+    for decoded in capture.packets() {
+        let frame = decoded.frame();
+        if frame.origin().is_none_or(|o| o.interface.link_type != 1) {
+            return Err(CaseError::Replay);
+        }
+        let packet = fireshark_dissectors::decode_legacy_ethernet(frame.data())
+            .map_err(|_| CaseError::Replay)?;
+        let legacy = DecodedFrame::new(frame.clone(), packet);
+        let id = tracker.assign_legacy(&legacy);
+        packets.push(legacy.with_stream_id(id));
+    }
+    let mut result = AnalyzedCapture::from_packets_with_tracker(packets, tracker);
+    result.source.clone_from(&capture.source);
+    result.decode_failures.clone_from(&capture.decode_failures);
+    Ok(Cow::Owned(result))
 }
 
 impl CaseManifest {
@@ -239,9 +281,9 @@ impl CaseManifest {
             return Err(CaseError::SourceChanged);
         }
         let input = if self.schema_version == ETHERNET_SCHEMA {
-            capture.legacy_streams()
+            legacy_input(capture)?
         } else {
-            std::borrow::Cow::Borrowed(capture)
+            Cow::Borrowed(capture)
         };
         let mut replay = Self::export(&input, self.query.clone())?;
         // Project the fresh result onto the evidence actually saved by v0.11.

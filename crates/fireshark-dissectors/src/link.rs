@@ -74,5 +74,6 @@ pub fn decode_frame(frame: &Frame) -> Result<Packet, CaptureDecodeError> {
         offset,
         Vec::new(),
         Vec::new(),
+        crate::DecodeProfile::Current,
     ))
 }

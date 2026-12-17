@@ -279,7 +279,8 @@ overlap. A null `drop_reports` means loss is unknown.
 
 Schema 2 records interface names, link types and Apple packet metadata.
 Fireshark verifies schema 1 Ethernet cases using the original capture-wide
-stream IDs. Current analysis keeps streams separate by section and interface.
+stream IDs and the UDP decoder that preceded QUIC support. Current analysis
+keeps streams separate by section and interface and checks QUIC long headers.
 It still checks the source hash, packet and stream mappings, query results
 and findings. New metadata cannot be verified against a case that omitted it.
 

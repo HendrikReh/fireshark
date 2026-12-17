@@ -57,7 +57,23 @@ pub(crate) struct NetworkPayload<'a> {
     pub(crate) is_fragmented: bool,
 }
 
+#[derive(Clone, Copy)]
+enum DecodeProfile {
+    Current,
+    LegacyEthernet,
+}
+
 pub fn decode_packet(bytes: &[u8]) -> Result<Packet, DecodeError> {
+    decode_ethernet(bytes, DecodeProfile::Current)
+}
+
+/// Reproduce Ethernet dissection before QUIC was introduced, including all
+/// transport checksums and DNS issues. Used only when verifying schema 1 cases.
+pub fn decode_legacy_ethernet(bytes: &[u8]) -> Result<Packet, DecodeError> {
+    decode_ethernet(bytes, DecodeProfile::LegacyEthernet)
+}
+
+fn decode_ethernet(bytes: &[u8], profile: DecodeProfile) -> Result<Packet, DecodeError> {
     let (ethernet, payload) = ethernet::parse(bytes)?;
     let ether_type = ethernet.ether_type;
     let layers = vec![Layer::Ethernet(ethernet)];
@@ -71,6 +87,7 @@ pub fn decode_packet(bytes: &[u8]) -> Result<Packet, DecodeError> {
         ethernet::HEADER_LEN,
         layers,
         spans,
+        profile,
     ))
 }
 
@@ -80,6 +97,7 @@ fn network_packet(
     offset: usize,
     mut layers: Vec<Layer>,
     mut spans: Vec<LayerSpan>,
+    profile: DecodeProfile,
 ) -> Packet {
     let mut issues = Vec::new();
     let mut observation = None;
@@ -105,6 +123,7 @@ fn network_packet(
                 &mut layers,
                 &mut spans,
                 &mut issues,
+                profile,
             );
         }
         ipv6::ETHER_TYPE => {
@@ -114,6 +133,7 @@ fn network_packet(
                 &mut layers,
                 &mut spans,
                 &mut issues,
+                profile,
             );
         }
         _ => {}
@@ -292,6 +312,7 @@ fn append_network_layer(
     layers: &mut Vec<Layer>,
     spans: &mut Vec<LayerSpan>,
     issues: &mut Vec<DecodeIssue>,
+    profile: DecodeProfile,
 ) -> Option<CleartextObservation> {
     match layer {
         Ok(NetworkPayload {
@@ -444,7 +465,10 @@ fn append_network_layer(
                                 issues.push(DecodeIssue::malformed(transport_end));
                             }
                         }
-                    } else if !is_tcp && quic::candidate(app_payload) {
+                    } else if !is_tcp
+                        && matches!(profile, DecodeProfile::Current)
+                        && quic::candidate(app_payload)
+                    {
                         append_layer_with_span(
                             quic::parse(app_payload, transport_end),
                             transport_end,
