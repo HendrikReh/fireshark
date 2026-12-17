@@ -125,7 +125,8 @@ impl Start {
 }
 
 // Sample outstanding jobs after a successful send. A simultaneous dequeue
-// can lower a sample. A failed try_send observes a full queue directly.
+// can lower a sample or free a slot before the receiver increments its
+// counter. A failed try_send observes a full queue directly.
 #[derive(Default)]
 pub(super) struct Queue {
     pub dequeued: Arc<std::sync::atomic::AtomicUsize>,
@@ -135,10 +136,10 @@ pub(super) struct Queue {
 }
 
 impl Queue {
-    pub fn sent(&mut self) {
+    pub fn sent(&mut self, capacity: usize) {
         self.sent += 1;
         let received = self.dequeued.load(std::sync::atomic::Ordering::Relaxed);
-        self.peak = self.peak.max(self.sent - received);
+        self.peak = self.peak.max((self.sent - received).min(capacity));
     }
 }
 

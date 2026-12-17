@@ -220,7 +220,7 @@ impl Writer {
         match self.sender.try_send(job) {
             Ok(()) => {
                 #[cfg(feature = "replay-profile")]
-                self.probe.sent();
+                self.probe.sent(QUEUE_SLOTS - SPARES);
                 Ok(())
             }
             Err(TrySendError::Disconnected(_)) => Err(Error::Invalid("packet writer stopped")),
@@ -333,6 +333,20 @@ mod tests {
         assert!(bytes[1..BATCH_BYTES - 1].iter().all(|b| *b == 0));
         assert_eq!((bytes[0], bytes[BATCH_BYTES - 1]), (1, 1));
         clear_bytes(&mut []);
+    }
+
+    #[cfg(feature = "replay-profile")]
+    #[test]
+    fn queue_peak_excludes_a_job_taken_before_the_receiver_counts_it() {
+        let slots = QUEUE_SLOTS - SPARES;
+        let (mut writer, rx) = writer(slots);
+        for _ in 0..slots {
+            writer.dispatch(None).unwrap();
+        }
+        let _in_flight = rx.try_recv().unwrap();
+        writer.dispatch(None).unwrap();
+        assert_eq!(writer.probe.full, 0);
+        assert_eq!(writer.probe.peak, slots);
     }
 
     #[test]
