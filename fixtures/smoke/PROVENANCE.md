@@ -1,5 +1,22 @@
 # Fixture Provenance
 
+## reused-tcp.pcap and ipv6-hop-tcp.pcap
+
+Both use the synthetic TCP header in minimal.pcap. The first records a SYN,
+a reset and another SYN with a different initial sequence number on the same
+tuple. The second wraps a SYN in IPv6 with a Hop-by-Hop extension header.
+
+## mixed-streams.pcapng
+
+Concatenate the existing PPA DNS, TCP handshake and retransmission files in
+that order, retaining the three pcapng sections and their original bytes.
+Frames 3–5 are native stream 1 but TShark TCP stream 0. Frames 6–11 belong
+to a different connection. This is a regression fixture for CLI and MCP.
+
+```sh
+cat ppa-dns-query-response.pcapng ppa-tcp-handshake.pcapng ppa-tcp-retransmissions.pcapng > mixed-streams.pcapng
+```
+
 ## wireshark-dns.pcap
 
 - **Source:** https://gitlab.com/wireshark/wireshark/-/wikis/SampleCaptures (dns.cap)

@@ -246,7 +246,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     )
                     .into());
                 }
-                follow::run_reassembly(&path, stream, payload, http)?;
+                follow::run_reassembly(&path, stream, payload, http).map_err(|e| e.to_string())?;
             } else {
                 if kind.is_some() && kind != Some(BackendKind::Native) {
                     return Err("the 'follow' command requires the native backend".into());

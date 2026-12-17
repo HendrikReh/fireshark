@@ -334,29 +334,22 @@ impl FiresharkMcpServer {
             }
         };
 
-        let (tshark_path, _version) = fireshark_tshark::discover().map_err(|e| {
-            ErrorData::internal_error(format!("tshark required for reassembly: {e}"), None)
-        })?;
-
         let capture = self
             .tools
-            .acquire_capture_for_reassembly(&request.session_id)
+            .acquire_capture(&request.session_id)
             .await
             .map_err(tool_error)?;
 
-        let capture_path = capture
-            .path()
-            .ok_or_else(|| {
-                ErrorData::internal_error("session has no capture path for reassembly", None)
-            })?
-            .to_path_buf();
-
-        let payload = fireshark_tshark::follow::follow_stream(
-            &tshark_path,
-            &capture_path,
-            request.stream_id,
-            mode,
-        )
+        // Use the immutable frames the analyst opened, even if the path changed.
+        let payload = tokio::task::spawn_blocking(move || {
+            fireshark_backend::reassembly::SelectedStream::from_capture(
+                &capture,
+                request.stream_id,
+            )?
+            .follow(mode)
+        })
+        .await
+        .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
         .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
 
         let segments = payload

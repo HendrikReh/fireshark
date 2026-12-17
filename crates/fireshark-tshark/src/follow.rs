@@ -8,6 +8,62 @@ use crate::reassembly::{Direction, FollowMode, StreamPayload, StreamSegment};
 
 use crate::TsharkError;
 
+/// Read a capture containing only the selected native frames. Require every
+/// frame to belong to the same TCP stream, including when a tuple is reused.
+pub fn follow_selection(
+    tshark_path: &Path,
+    input: std::fs::File,
+    frame_count: usize,
+    native_id: u32,
+    mode: FollowMode,
+) -> Result<StreamPayload, TsharkError> {
+    let follow = match mode {
+        FollowMode::Tcp => "follow,tcp,raw,0",
+        FollowMode::Http => "follow,http,ascii,0",
+    };
+    // Collect membership and payload in one dissection, using the same profile.
+    let mut cmd = Command::new(tshark_path);
+    cmd.stdin(input).args([
+        "-n",
+        "-r",
+        "-",
+        "-T",
+        "fields",
+        "-e",
+        "frame.number",
+        "-e",
+        "tcp.stream",
+        "-z",
+        follow,
+    ]);
+    let output = run_with_timeout(cmd, DEFAULT_TIMEOUT)?;
+    let stdout =
+        std::str::from_utf8(&output.stdout).map_err(|e| TsharkError::ParseOutput(e.to_string()))?;
+    let start = stdout
+        .find("===")
+        .ok_or_else(|| TsharkError::ParseOutput("missing follow output".into()))?;
+    let (rows, report) = stdout.split_at(start);
+    let mut count = 0;
+    for row in rows.lines().filter(|line| !line.is_empty()) {
+        count += 1;
+        if !matches!(row.split_once('\t'), Some((number, "0")) if number.parse::<usize>() == Ok(count))
+        {
+            return Err(TsharkError::ParseOutput(format!(
+                "ambiguous TCP stream {native_id}: tshark disagrees on frame membership"
+            )));
+        }
+    }
+    if count == 0 || count != frame_count {
+        return Err(TsharkError::ParseOutput(format!(
+            "incomplete TCP stream {native_id}: expected {frame_count} frames, got {count}"
+        )));
+    }
+    match mode {
+        FollowMode::Tcp => parse_follow_raw(report, native_id),
+        FollowMode::Http => parse_follow_ascii(report, native_id),
+    }
+}
+
 /// Execute tshark's follow mode and parse the reassembled stream.
 ///
 /// For [`FollowMode::Tcp`], runs `tshark -z follow,tcp,raw,<stream_id> -q`
@@ -175,6 +231,7 @@ fn parse_follow_header_and_data(output: &str) -> Result<(String, String, Vec<&st
         } else if let Some(addr) = line.strip_prefix("Node 1: ") {
             server = addr.trim().to_string();
             data_start = i + 1;
+            break; // HTTP content can itself contain lines resembling follow headers.
         } else if line.starts_with("Follow:") || line.starts_with("Filter:") {
             data_start = i + 1;
         }

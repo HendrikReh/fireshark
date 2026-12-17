@@ -74,7 +74,10 @@ impl ToolService {
 
     /// Acquire the lock, touch the session, and return an `Arc` to its
     /// capture. The lock is released as soon as this function returns.
-    async fn acquire_capture(&self, session_id: &str) -> Result<Arc<AnalyzedCapture>, ToolError> {
+    pub(crate) async fn acquire_capture(
+        &self,
+        session_id: &str,
+    ) -> Result<Arc<AnalyzedCapture>, ToolError> {
         let mut sessions = self.sessions.lock().await;
         sessions.expire_idle();
         let session = sessions
@@ -137,7 +140,7 @@ impl ToolService {
         })
     }
 
-    /// Acquire the session path for reassembly operations (tshark follow, certs).
+    /// Acquire the session path for certificate extraction.
     pub async fn acquire_capture_for_reassembly(
         &self,
         session_id: &str,

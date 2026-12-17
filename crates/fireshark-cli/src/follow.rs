@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use fireshark_backend::reassembly::{Direction, FollowMode};
+use fireshark_backend::reassembly::{Direction, FollowMode, SelectedStream};
 use fireshark_core::TrackingPipeline;
 use fireshark_dissectors::decode_packet;
 use fireshark_file::CaptureReader;
@@ -98,16 +98,10 @@ pub fn run_reassembly(
     payload: bool,
     http: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let (tshark_path, _version) =
-        fireshark_tshark::discover().map_err(|e| format!("tshark required for reassembly: {e}"))?;
+    let mut stream = SelectedStream::open(path, stream_id)?;
 
     if payload {
-        let stream_payload = fireshark_tshark::follow::follow_stream(
-            &tshark_path,
-            path,
-            stream_id,
-            FollowMode::Tcp,
-        )?;
+        let stream_payload = stream.follow(FollowMode::Tcp)?;
 
         println!(
             "Stream {}: {} <-> {}",
@@ -129,12 +123,7 @@ pub fn run_reassembly(
     }
 
     if http {
-        let stream_payload = fireshark_tshark::follow::follow_stream(
-            &tshark_path,
-            path,
-            stream_id,
-            FollowMode::Http,
-        )?;
+        let stream_payload = stream.follow(FollowMode::Http)?;
 
         println!(
             "Stream {}: {} <-> {}",

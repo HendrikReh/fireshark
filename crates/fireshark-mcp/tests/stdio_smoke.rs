@@ -5,6 +5,60 @@ use rmcp::{ServiceExt, model::CallToolRequestParams, transport::TokioChildProces
 use tokio::process::Command;
 
 #[tokio::test]
+async fn payload_uses_the_open_session_stream_even_if_the_file_changes() {
+    if !fireshark_tshark::is_available() {
+        return;
+    }
+    let fixture = support::repo_root().join("fixtures/smoke/mixed-streams.pcapng");
+    let input = tempfile::NamedTempFile::new().unwrap();
+    std::fs::copy(fixture, input.path()).unwrap();
+    let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
+    let client = ().serve(transport).await.unwrap();
+    let request = |name: &'static str, args: serde_json::Value| CallToolRequestParams {
+        name: name.into(),
+        arguments: args.as_object().cloned(),
+        meta: None,
+        task: None,
+    };
+    let opened = client
+        .call_tool(request(
+            "open_capture",
+            serde_json::json!({"path": input.path()}),
+        ))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    let session = opened["session_id"].as_str().unwrap();
+    let payload = |id: u32| {
+        request(
+            "get_stream_payload",
+            serde_json::json!({"session_id": session, "stream_id": id}),
+        )
+    };
+    let handshake = client
+        .call_tool(payload(1))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(handshake["server"], "212.58.226.142:80");
+    assert_eq!(handshake["segments"], serde_json::json!([]));
+
+    std::fs::write(input.path(), b"replaced").unwrap();
+    let data = client
+        .call_tool(payload(2))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(data["stream_id"], 2);
+    assert_eq!(data["server"], "10.3.71.7:1043");
+    assert_eq!(data["segments"][0]["data_len"], 648);
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
 async fn stdio_server_handles_open_capture_tool() {
     let fixture = support::repo_root().join("fixtures/smoke/minimal.pcap");
     let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
