@@ -1,0 +1,28 @@
+{
+  "cpu": "Apple M4 Pro",
+  "memory_bytes": 68719476736,
+  "macos": "27.0.1",
+  "arch": "arm64",
+  "binary_sha256": "d28824b92bf42b95b4819a8e54b9e3c87e22e08e6afb0e030f365e56e37e1e2d",
+  "corpus_digest": "d2112e45971f868210bbeaefb75ee6bb4be336aad6f742144e6b4c1f32377781",
+  "source_bytes": 10737418240,
+  "frames": 3022170,
+  "streams": 1133370,
+  "index_bytes": 1449463808,
+  "import_seconds": 35.196,
+  "peak_import_rss_bytes": 44613632,
+  "first_provisional_ms": 21.835,
+  "first_page_after_import_ms": 6.041,
+  "warm_samples_per_query": 20,
+  "warm_median_ms": 5.524,
+  "warm_p95_ms": 19.259,
+  "warm_p95_by_query_ms": {
+    "timeline": 5.955,
+    "continuation": 5.834,
+    "time": 5.502,
+    "app": 5.747,
+    "name": 5.887,
+    "connection": 19.46
+  },
+  "source_verification": "passed"
+}

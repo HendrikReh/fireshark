@@ -215,6 +215,10 @@ fireshark index detail trace.sqlite 0 5 fixtures/smoke/apple-history.pcapng
 fireshark index audit trace.sqlite 0 --profile security --limit 25
 ```
 
+Add `--progress` to `index build` for one provisional JSON record per
+segment on stderr. It shows the first decoded observation. Only a
+successful exit and the segment directory on stdout confirm completion.
+
 Detail seeks to one frame and supports `--json`. Supply the original capture
 path for that segment. An audit page includes a `next_offset` when more
 results exist. Pass it to `--offset`. The ordinary `audit` command now uses a

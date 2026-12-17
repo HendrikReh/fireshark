@@ -49,7 +49,7 @@ Use the [offline investigation guide](stakeholders/user.md#investigate-a-process
 
 [Index immutable capture segments](stakeholders/user.md#index-large-captures) with batched SQLite writes, bounded connection state and direct packet offsets. [Cross-segment searches](stakeholders/user.md#search-across-segments) return ordered evidence pages by time, connection, process, app and observed name. Tests compare results with direct scans and check missing sources, changed files and gaps in coverage.
 
-Measure fresh import, first answer and warm queries separately on Apple silicon.
+The [10 GiB M4 Pro benchmark](benchmarks/index.md) measured a 35.196 s fresh import, 21.835 ms to the first provisional observation, 19.259 ms warm-query p95 and 42.55 MiB peak import RSS. The same workload still needs a base 16 GiB Mac run.
 
 ## v1.0 — Live monitoring
 

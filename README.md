@@ -4,7 +4,7 @@
 
 [![Version](https://img.shields.io/badge/version-0.10.0-blue)]()
 [![Rust](https://img.shields.io/badge/rust-1.85%2B-orange?logo=rust)](https://www.rust-lang.org/)
-[![Tests](https://img.shields.io/badge/tests-555%20passing-brightgreen)]()
+[![Tests](https://img.shields.io/badge/tests-557%20passing-brightgreen)]()
 [![Status](https://img.shields.io/badge/development-v0.13-blue)](docs/ROADMAP.md)
 
 Packet analyzer built for LLMs and humans. Rust-native protocol dissection with an MCP server for AI-driven security audits and a color-coded CLI for direct analysis.
@@ -116,7 +116,7 @@ tshark --version   # must be >= 3.0.0
 
 ## Features
 
-- **[Indexed local history](docs/stakeholders/user.md#index-large-captures)** — search multiple immutable captures by time, app, DNS or TLS name and connection, then decode a single original frame
+- **[Indexed local history](docs/stakeholders/user.md#index-large-captures)** — search multiple immutable captures by time, app, DNS or TLS name and connection, then decode a single original frame. See the [10 GiB Apple silicon benchmark](docs/benchmarks/index.md).
 - **[Apple process history](docs/stakeholders/user.md#investigate-a-process-on-macos)** — resolve process and effective process references in pcapng, inspect directional traffic, and follow DNS, TLS and QUIC evidence to original frames
 - **Capture references** — original frame numbers, record offsets, section and interface IDs, exact capture clocks, captured and wire lengths
 - **[Offline cases](docs/stakeholders/user.md#export-and-verify-an-offline-case)** — verify a source by SHA-256 and replay saved packet filters and audit profiles with CLI or MCP
@@ -437,7 +437,7 @@ For MCP, pass `max_packets` when opening:
 
 ## Development
 
-Builds use Rust, `cargo`, [`just`](https://github.com/casey/just) and system SQLite with development headers.
+Builds use Rust, `cargo`, [`just`](https://github.com/casey/just) and a C compiler for bundled SQLite. On macOS, install the Command Line Tools.
 
 ```bash
 just fmt          # cargo fmt --all

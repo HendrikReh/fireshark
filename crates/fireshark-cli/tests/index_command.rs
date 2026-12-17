@@ -10,6 +10,37 @@ fn index(command: &str) -> Command {
 }
 
 #[test]
+fn provisional_output_is_opt_in_and_never_publishes_a_partial_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("db");
+    let source = support::repo_root().join("fixtures/smoke/apple-history.pcapng");
+    let damaged = dir.path().join("bad.pcap");
+    std::fs::write(&damaged, b"broken").unwrap();
+    let result = index("build")
+        .arg("--progress")
+        .arg(&path)
+        .arg(&source)
+        .arg(&damaged)
+        .assert()
+        .failure()
+        .stdout("");
+    let bytes = &result.get_output().stderr;
+    let first: Value =
+        serde_json::from_slice(bytes.split(|b| *b == b'\n').next().unwrap()).unwrap();
+    assert_eq!(first["provisional"], true);
+    assert_eq!(first["segment"], 0);
+    assert_eq!(first["frame"], 1);
+    assert_eq!(first["protocol"], "DNS");
+    assert!(!path.exists());
+    index("build")
+        .arg(&path)
+        .arg(&source)
+        .assert()
+        .success()
+        .stderr("");
+}
+
+#[test]
 fn index_cli_continues_filtered_pages() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");

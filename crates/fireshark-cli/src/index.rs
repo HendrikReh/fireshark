@@ -12,6 +12,9 @@ pub enum IndexCommand {
         /// Atomically replace an existing Fireshark index after a successful import
         #[arg(long)]
         rebuild: bool,
+        /// Emit the first provisional decoded observation per segment on stderr
+        #[arg(long)]
+        progress: bool,
     },
     /// Recompute every source SHA-256 and check SQLite integrity
     Verify { index: PathBuf },
@@ -71,8 +74,21 @@ pub fn run(args: IndexCommand) -> Result<(), Box<dyn std::error::Error>> {
             index,
             sources,
             rebuild,
+            progress,
         } => {
-            let db = Index::build(&index, &sources, rebuild)?;
+            let db = Index::build_with(&index, &sources, rebuild, None, |segment, packet| {
+                if progress && let Some(origin) = packet.frame().origin() {
+                    let summary = packet.summary();
+                    eprintln!(
+                        "{}",
+                        serde_json::json!({
+                            "provisional":true,"segment":segment,"frame":origin.frame_number,
+                            "protocol":summary.protocol,"source":summary.source,"destination":summary.destination,
+                            "stream_id":packet.stream_id()
+                        })
+                    );
+                }
+            })?;
             println!("{}", serde_json::to_string(db.segments())?);
         }
         IndexCommand::Verify { index } => {
