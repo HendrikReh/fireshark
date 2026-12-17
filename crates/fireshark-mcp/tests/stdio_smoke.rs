@@ -14,6 +14,63 @@ fn request(name: &'static str, args: serde_json::Value) -> CallToolRequestParams
 }
 
 #[tokio::test]
+async fn packet_controls_obey_server_export_permission_and_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let policy = dir.path().join("policy");
+    let key = dir.path().join("key");
+    let path = dir.path().join("export.pcapng");
+    fireshark_monitor::keygen(&key).unwrap();
+    let source = support::repo_root().join("fixtures/smoke/apple-history.pcapng");
+    std::fs::write(
+        &policy,
+        serde_json::to_vec(&serde_json::json!({
+            "directory":dir.path().join("data"),"duration_secs":30,"snaplen":512,
+            "source":{"kind":"replay","path":source,"delay_ms":100},
+            "packets":{"max_bytes":131072,"max_age_secs":120,"segment_bytes":4096,
+                "rotate_secs":10,"key_file":key,"export_path":path}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    for allow in [false, true] {
+        let mut cmd = Command::new(cargo_bin("fireshark-mcp"));
+        cmd.arg("--monitor-grant")
+            .arg(&policy)
+            .arg("--allow-packets");
+        if allow {
+            cmd.arg("--allow-export");
+        }
+        let client = ().serve(TokioChildProcess::new(cmd).unwrap()).await.unwrap();
+        let range = serde_json::json!({"start_ms":0,"end_ms":4102444800000u64});
+        if !allow {
+            client
+                .call_tool(request("start_monitor", serde_json::json!({})))
+                .await
+                .unwrap();
+            client
+                .call_tool(request("stop_monitor", serde_json::json!({})))
+                .await
+                .unwrap();
+            client
+                .call_tool(request("pin_incident", range.clone()))
+                .await
+                .unwrap();
+            let window = client
+                .call_tool(request("packet_window", serde_json::json!({})))
+                .await
+                .unwrap()
+                .structured_content
+                .unwrap();
+            assert_eq!(window["segments"][0]["pinned"], true);
+        }
+        let result = client.call_tool(request("export_incident", range)).await;
+        assert_eq!(result.is_ok(), allow);
+        assert_eq!(path.exists(), allow);
+        client.cancel().await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn monitoring_uses_only_an_operator_grant_and_start_is_one_shot() {
     let dir = tempfile::tempdir().unwrap();
     let policy = dir.path().join("policy");

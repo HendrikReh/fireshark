@@ -74,9 +74,12 @@ impl Store {
         }
         if create {
             db.execute_batch("CREATE TABLE IF NOT EXISTS policy(id INTEGER PRIMARY KEY CHECK(id=1), bytes INTEGER, seconds INTEGER);
+                CREATE TABLE IF NOT EXISTS pins(lo INTEGER,hi INTEGER, PRIMARY KEY(lo,hi));
                 CREATE TABLE IF NOT EXISTS records(id INTEGER PRIMARY KEY AUTOINCREMENT,
                     run TEXT, first INTEGER, last INTEGER, frames INTEGER, data BLOB);
-                CREATE INDEX IF NOT EXISTS age ON records(last);")?;
+                CREATE INDEX IF NOT EXISTS age ON records(last);
+                CREATE VIEW IF NOT EXISTS evictable AS SELECT id,last FROM records
+                    WHERE NOT EXISTS (SELECT 1 FROM pins WHERE lo<=records.last AND hi>=records.first);")?;
             db.execute(
                 "INSERT OR IGNORE INTO policy VALUES(1,?,?)",
                 params![bytes, seconds],
@@ -101,15 +104,15 @@ impl Store {
     pub fn expire(&self, now: u64) -> Result<u64> {
         let cutoff = now.saturating_sub(self.age_ms);
         let count: u64 = self.db.query_row(
-            "SELECT count(*) FROM records WHERE last<=?",
+            "SELECT EXISTS(SELECT 1 FROM evictable WHERE last<=?)",
             [cutoff],
             |r| r.get(0),
         )?;
         if count > 0 {
-            return Ok(self
-                .db
-                .execute("DELETE FROM records WHERE last<=?", [cutoff])?
-                as u64);
+            return Ok(self.db.execute(
+                "DELETE FROM records WHERE id IN (SELECT id FROM evictable WHERE last<=?)",
+                [cutoff],
+            )? as u64);
         }
         Ok(0)
     }
@@ -148,7 +151,7 @@ impl Store {
                     return Err(e.into());
                 }
                 let removed = self.db.execute(
-                    "DELETE FROM records WHERE id=(SELECT id FROM records ORDER BY id LIMIT 1)",
+                    "DELETE FROM records WHERE id=(SELECT id FROM evictable ORDER BY id LIMIT 1)",
                     [],
                 )?;
                 if removed == 0 {

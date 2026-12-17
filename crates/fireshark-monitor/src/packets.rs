@@ -1,0 +1,651 @@
+//! Rotate encrypted, independently readable pcapng sections on the monitor clock.
+use super::*;
+use crate::{
+    crypto::Key,
+    store::{Record, Store},
+};
+use fireshark_core::CaptureInterface;
+use pcap_file::{
+    Endianness,
+    pcapng::{
+        PcapNgWriter,
+        blocks::{
+            enhanced_packet::EnhancedPacketBlock,
+            interface_description::{InterfaceDescriptionBlock, InterfaceDescriptionOption},
+        },
+    },
+};
+use rusqlite::params;
+use sha2::{Digest, Sha256};
+use zeroize::Zeroizing;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PacketPolicy {
+    pub key_file: PathBuf,
+    pub max_bytes: u64,
+    pub max_age_secs: u64,
+    pub segment_bytes: u64,
+    pub rotate_secs: u64,
+    pub export_path: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+pub struct PacketStats {
+    pub segments: u64,
+    pub stored_frames: u64,
+    pub expired_segments: u64,
+    pub storage_loss: u64,
+    pub gaps: Vec<Gap>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct Gap {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub reason: String,
+    pub count: Option<u64>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Segment {
+    pub id: u64,
+    pub run: String,
+    pub first_ms: u64,
+    pub last_ms: u64,
+    pub frames: u64,
+    pub pinned: bool,
+    pub sha256: String,
+}
+#[derive(Serialize, JsonSchema)]
+pub struct Window {
+    pub first_ms: Option<u64>,
+    pub last_ms: Option<u64>,
+    pub segments: Vec<Segment>,
+    pub next_after: Option<u64>,
+    pub recent_gaps: Vec<Gap>,
+}
+#[derive(Clone, Copy, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Interval {
+    pub start_ms: u64,
+    pub end_ms: u64,
+}
+impl Interval {
+    fn check(&self) -> Result<()> {
+        if self.start_ms > self.end_ms || self.end_ms > i64::MAX as u64 {
+            return Err(Error::Invalid("invalid incident interval"));
+        }
+        Ok(())
+    }
+}
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Incident {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub segments: u64,
+    pub frames: u64,
+    pub sha256: Option<String>,
+}
+
+impl PacketPolicy {
+    pub(crate) fn validate(&self, snap: u32) -> Result<()> {
+        store::validate(self.max_bytes, self.max_age_secs)?;
+        if self.rotate_secs == 0
+            || self.rotate_secs > self.max_age_secs.min(3600)
+            || !(u64::from(snap) + 512..=self.max_bytes.saturating_div(4).min(4_194_304))
+                .contains(&self.segment_bytes)
+            || !self.key_file.is_absolute()
+            || self.export_path.as_ref().is_some_and(|p| !p.is_absolute())
+        {
+            return Err(Error::Invalid(
+                "packet segments require absolute paths, snaplen + 512 through min(4 MiB, budget/4) bytes and 1–min(3600, age) seconds",
+            ));
+        }
+        Ok(())
+    }
+
+    fn open(&self, dir: &Path, create: bool) -> Result<(Store, Key)> {
+        let key = Key::load(&self.key_file, dir)?;
+        let store = Store::open(
+            dir,
+            "packets.sqlite",
+            self.max_bytes,
+            self.max_age_secs,
+            create,
+        )?;
+        if create {
+            store.db.execute_batch("CREATE TABLE IF NOT EXISTS key_id(id INTEGER PRIMARY KEY CHECK(id=1), digest BLOB)")?;
+            store
+                .db
+                .execute("INSERT OR IGNORE INTO key_id VALUES(1,?)", [key.id])?;
+        }
+        if !store
+            .db
+            .query_row("SELECT digest=? FROM key_id WHERE id=1", [key.id], |r| {
+                r.get::<_, bool>(0)
+            })?
+        {
+            return Err(Error::Invalid("wrong packet key"));
+        }
+        Ok((store, key))
+    }
+}
+
+struct Batch {
+    writer: PcapNgWriter<Vec<u8>>,
+    origin: (u32, u32, CaptureInterface),
+    first: u64,
+    last: u64,
+    frames: u64,
+}
+
+impl Batch {
+    fn start(origin: &fireshark_core::FrameOrigin, now: u64, snap: u32) -> Result<Self> {
+        let interface = &origin.interface;
+        let order = if interface.little_endian {
+            Endianness::Little
+        } else {
+            Endianness::Big
+        };
+        let mut writer = PcapNgWriter::with_endianness(Vec::new(), order)?;
+        let mut options = vec![InterfaceDescriptionOption::IfTsResol(9)];
+        if let Some(name) = interface.name.as_deref().filter(|n| n.len() <= 255) {
+            options.push(InterfaceDescriptionOption::IfName(name.into()));
+        }
+        writer.write_pcapng_block(InterfaceDescriptionBlock {
+            linktype: interface.link_type.into(),
+            snaplen: snap,
+            options,
+        })?;
+        Ok(Self {
+            writer,
+            origin: (origin.section_id, origin.interface_id, interface.clone()),
+            first: now,
+            last: now,
+            frames: 0,
+        })
+    }
+    fn push(&mut self, frame: &Frame, now: u64) -> Result<()> {
+        let mut epb = EnhancedPacketBlock::default();
+        epb.timestamp = frame
+            .timestamp()
+            .filter(|t| t.as_nanos() <= u64::MAX.into())
+            .ok_or(Error::Invalid("missing or out-of-range clock"))?;
+        epb.original_len = frame
+            .original_len()
+            .try_into()
+            .map_err(|_| Error::Invalid("wire length overflow"))?;
+        epb.data = frame.data().into();
+        self.writer.write_pcapng_block(epb)?;
+        self.frames += 1;
+        self.last = now;
+        Ok(())
+    }
+}
+
+pub(crate) struct Recorder {
+    policy: PacketPolicy,
+    dir: PathBuf,
+    run: String,
+    snap: u32,
+    store: Store,
+    key: Key,
+    batch: Option<Batch>,
+    last_tick: u64,
+    last_expiry: u64,
+    queue: u64,
+    kernel: Option<u64>,
+    recent: Vec<Gap>,
+}
+
+fn recent(dir: &Path) -> Result<Vec<Gap>> {
+    let path = dir.join("packet-gaps.json");
+    if !path.try_exists()? {
+        return Ok(vec![]);
+    }
+    Ok(serde_json::from_reader(File::open(path)?.take(65536))?)
+}
+
+fn remember(list: &mut Vec<Gap>, gap: Gap) {
+    list.push(gap);
+    if list.len() > 32 {
+        list.remove(0);
+    }
+}
+
+impl Recorder {
+    pub fn new(
+        policy: &PacketPolicy,
+        dir: &Path,
+        run: &str,
+        snap: u32,
+        stats: &mut PacketStats,
+    ) -> Result<Self> {
+        let (store, key) = policy.open(dir, true)?;
+        let now = now_ms();
+        stats.expired_segments += store.expire(now)?;
+        Ok(Self {
+            policy: policy.clone(),
+            dir: dir.into(),
+            run: run.into(),
+            snap,
+            store,
+            key,
+            batch: None,
+            last_tick: now,
+            last_expiry: now,
+            queue: 0,
+            kernel: None,
+            recent: recent(dir)?,
+        })
+    }
+
+    fn gap(
+        &mut self,
+        stats: &mut PacketStats,
+        start_ms: u64,
+        end_ms: u64,
+        reason: &str,
+        count: Option<u64>,
+    ) -> Result<()> {
+        let gap = Gap {
+            start_ms,
+            end_ms,
+            reason: reason.into(),
+            count,
+        };
+        remember(&mut stats.gaps, gap.clone());
+        remember(&mut self.recent, gap);
+        write_json(&self.dir, "packet-gaps.json", &self.recent)
+    }
+
+    pub fn push(&mut self, f: &Frame, now: u64, stats: &mut PacketStats) -> Result<()> {
+        let Some(o) = f.origin() else {
+            return Err(Error::Invalid("missing frame coordinates"));
+        };
+        if let Some(b) = &self.batch
+            && (b.origin.0 != o.section_id
+                || b.origin.1 != o.interface_id
+                || b.origin.2 != o.interface
+                || now < b.last
+                || now.saturating_sub(b.first) >= self.policy.rotate_secs * 1000
+                || (b.writer.get_ref().len() + f.captured_len() + 36) as u64
+                    > self.policy.segment_bytes)
+        {
+            self.flush(stats)?;
+        }
+        if self.batch.is_none() {
+            self.batch = Some(Batch::start(o, now, self.snap)?);
+        }
+        if let Some(b) = &mut self.batch {
+            if f.timestamp().is_none_or(|t| t.as_nanos() > u64::MAX.into()) {
+                stats.storage_loss += 1;
+                return self.gap(stats, now, now, "missing_packet_time", Some(1));
+            }
+            b.push(f, now)?;
+        }
+        Ok(())
+    }
+
+    pub fn tick(
+        &mut self,
+        now: u64,
+        queue: u64,
+        kernel: Option<&source::Kernel>,
+        stats: &mut PacketStats,
+    ) -> Result<()> {
+        if let Some(b) = &self.batch
+            && now.saturating_sub(b.first) >= self.policy.rotate_secs * 1000
+        {
+            self.flush(stats)?;
+        }
+        if now.saturating_sub(self.last_expiry) >= 1000 {
+            stats.expired_segments += self.store.expire(now)?;
+            self.last_expiry = now;
+        }
+        if now.saturating_sub(self.last_tick) > 2000 || now < self.last_tick {
+            self.gap(
+                stats,
+                self.last_tick.min(now),
+                self.last_tick.max(now),
+                "clock_or_worker_gap",
+                None,
+            )?;
+        }
+        if queue > self.queue {
+            self.gap(
+                stats,
+                self.last_tick,
+                now,
+                "queue_loss",
+                Some(queue - self.queue),
+            )?;
+        }
+        self.queue = queue;
+        if let Some(k) = kernel {
+            let previous = self.kernel.unwrap_or(0);
+            if k.dropped > previous {
+                self.gap(
+                    stats,
+                    self.last_tick,
+                    now,
+                    "kernel_loss",
+                    Some(k.dropped - previous),
+                )?;
+            }
+            self.kernel = Some(k.dropped);
+        }
+        self.last_tick = now;
+        Ok(())
+    }
+
+    pub fn flush(&mut self, stats: &mut PacketStats) -> Result<()> {
+        let Some(batch) = self.batch.take() else {
+            return Ok(());
+        };
+        if batch.frames == 0 {
+            return Ok(());
+        }
+        let mut row = Record {
+            run: &self.run,
+            first: batch.first,
+            last: batch.last,
+            frames: batch.frames,
+            data: &[],
+        };
+        let sealed = self.key.seal(&row, batch.writer.into_inner())?;
+        row.data = &sealed;
+        match self.store.append(&[row], &mut stats.expired_segments) {
+            Ok(()) => {
+                stats.stored_frames += batch.frames;
+                stats.segments += 1;
+            }
+            Err(Error::Database(e))
+                if e.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) =>
+            {
+                stats.storage_loss += batch.frames;
+                self.gap(
+                    stats,
+                    batch.first,
+                    batch.last,
+                    "storage_pressure",
+                    Some(batch.frames),
+                )?;
+            }
+            Err(e) => return Err(e),
+        }
+        Ok(())
+    }
+}
+
+impl Grant {
+    fn recordings(&self) -> Result<(Store, Key)> {
+        let p = self
+            .packets
+            .as_ref()
+            .ok_or(Error::Invalid("packet history disabled"))?;
+        p.validate(self.snaplen)?;
+        let (store, key) = p.open(&self.directory, false)?;
+        store.expire(now_ms())?;
+        Ok((store, key))
+    }
+
+    pub fn window(&self, after: u64) -> Result<Window> {
+        let (mut store, _) = self.recordings()?;
+        let tx = store.db.transaction()?;
+        let (first_ms, last_ms) =
+            tx.query_row("SELECT min(first),max(last) FROM records", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?;
+        let mut stmt=tx.prepare("SELECT id,run,first,last,frames,NOT EXISTS (SELECT 1 FROM evictable e WHERE e.id=records.id),
+            lower(hex(substr(data,1,32))) FROM records WHERE id>? ORDER BY id LIMIT 101")?;
+        let mut segments = stmt
+            .query_map([after], |r| {
+                Ok(Segment {
+                    id: r.get(0)?,
+                    run: r.get(1)?,
+                    first_ms: r.get(2)?,
+                    last_ms: r.get(3)?,
+                    frames: r.get(4)?,
+                    pinned: r.get(5)?,
+                    sha256: r.get(6)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let next_after = if segments.len() > 100 {
+            segments.pop();
+            segments.last().map(|s| s.id)
+        } else {
+            None
+        };
+        Ok(Window {
+            first_ms,
+            last_ms,
+            segments,
+            next_after,
+            recent_gaps: recent(&self.directory)?,
+        })
+    }
+
+    pub fn pin(&self, range: Interval) -> Result<Incident> {
+        range.check()?;
+        let (mut store, _) = self.recordings()?;
+        let tx = store.db.transaction()?;
+        tx.execute(
+            "INSERT OR IGNORE INTO pins VALUES(?,?)",
+            params![range.start_ms, range.end_ms],
+        )?;
+        let (segments, frames) = tx.query_row(
+            "SELECT count(*),coalesce(sum(frames),0) FROM records WHERE last>=? AND first<=?",
+            params![range.start_ms, range.end_ms],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        tx.commit()?;
+        Ok(Incident {
+            start_ms: range.start_ms,
+            end_ms: range.end_ms,
+            segments,
+            frames,
+            sha256: None,
+        })
+    }
+
+    pub fn export(&self, range: Interval) -> Result<Incident> {
+        range.check()?;
+        let path = self
+            .packets
+            .as_ref()
+            .and_then(|p| p.export_path.as_ref())
+            .ok_or(Error::Invalid("missing export_path"))?;
+        let parent = path.parent().ok_or(Error::Invalid("invalid export path"))?;
+        if parent
+            .canonicalize()?
+            .starts_with(self.directory.canonicalize()?)
+            || path.try_exists()?
+        {
+            return Err(Error::Invalid(
+                "select a new export outside the recording directory",
+            ));
+        }
+        let (store, key) = self.recordings()?;
+        // Never hold a SQLite read lock during a large export. Pinned records
+        // are immutable. Freeze the high-water mark to exclude later writes.
+        let (last_id, expected): (u64, u64) = store.db.query_row(
+            "SELECT coalesce(max(id),0),count(*) FROM records WHERE last>=? AND first<=?",
+            params![range.start_ms, range.end_ms],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        if expected == 0 {
+            return Err(Error::Invalid("no retained segments in interval"));
+        }
+        let mut stmt=store.db.prepare("SELECT id,run,first,last,frames,data FROM records WHERE id>? AND id<=?
+            AND last>=? AND first<=? AND NOT EXISTS (SELECT 1 FROM evictable e WHERE e.id=records.id) ORDER BY id LIMIT 1")?;
+        let mut output = tempfile::NamedTempFile::new_in(parent)?;
+        let mut hash = Sha256::new();
+        let mut cursor = 0;
+        let mut frames = 0;
+        for _ in 0..expected {
+            let (id, run, first, last, n, body): (u64, String, u64, u64, u64, Vec<u8>) = stmt
+                .query_row(
+                    params![cursor, last_id, range.start_ms, range.end_ms],
+                    |r| {
+                        Ok((
+                            r.get(0)?,
+                            r.get(1)?,
+                            r.get(2)?,
+                            r.get(3)?,
+                            r.get(4)?,
+                            r.get(5)?,
+                        ))
+                    },
+                )
+                .map_err(|e| match e {
+                    rusqlite::Error::QueryReturnedNoRows => {
+                        Error::Invalid("pin the entire interval before export")
+                    }
+                    e => e.into(),
+                })?;
+            let row = Record {
+                run: &run,
+                first,
+                last,
+                frames: n,
+                data: &[],
+            };
+            let mut body = Zeroizing::new(body);
+            let section = key.decrypt(&row, &mut body)?;
+            hash.update(section);
+            output.write_all(section)?;
+            cursor = id;
+            frames += n;
+        }
+        output.as_file().sync_all()?;
+        output.persist_noclobber(path).map_err(|e| e.error)?;
+        Ok(Incident {
+            start_ms: range.start_ms,
+            end_ms: range.end_ms,
+            segments: expected,
+            frames,
+            sha256: Some(format!("{:x}", hash.finalize())),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn setup() -> (tempfile::TempDir, Grant) {
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path().join("data");
+        private_dir(&d, true).unwrap();
+        let key = t.path().join("key");
+        keygen(&key).unwrap();
+        let g=serde_json::from_value(serde_json::json!({"directory":d,"source":{"kind":"replay","path":"/unused"},"duration_secs":2,"snaplen":4096,
+            "packets":{"max_bytes":65536,"max_age_secs":60,"segment_bytes":8192,"rotate_secs":1,"key_file":key,"export_path":t.path().join("out")}})).unwrap();
+        (t, g)
+    }
+    fn sample() -> Frame {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/smoke/apple-history.pcapng");
+        let f = fireshark_file::CaptureReader::open(path)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap();
+        Frame::builder()
+            .origin(f.origin().unwrap().clone())
+            .timestamp(f.timestamp().unwrap())
+            .data(vec![42; 3000])
+            .original_len(3000)
+            .build()
+            .unwrap()
+    }
+    #[test]
+    fn pin_survives_age_rotation_and_all_pinned_pressure() {
+        let (_t, g) = setup();
+        let mut stats = PacketStats::default();
+        let mut r = Recorder::new(
+            g.packets.as_ref().unwrap(),
+            &g.directory,
+            "one",
+            g.snaplen,
+            &mut stats,
+        )
+        .unwrap();
+        let f = sample();
+        let n = now_ms();
+        r.push(&f, n, &mut stats).unwrap();
+        r.tick(n + 1000, 0, None, &mut stats).unwrap();
+        assert_eq!(stats.segments, 1);
+        g.pin(Interval {
+            start_ms: n,
+            end_ms: n,
+        })
+        .unwrap();
+        for i in 1..=24 {
+            r.push(&f, n + i * 1000, &mut stats).unwrap();
+            r.flush(&mut stats).unwrap();
+        }
+        let window = g.window(0).unwrap();
+        assert_eq!(window.first_ms, Some(n));
+        assert!(stats.expired_segments > 0);
+        r.tick(n + 90000, 2, None, &mut stats).unwrap();
+        assert_eq!(g.window(0).unwrap().segments.len(), 1);
+        g.pin(Interval {
+            start_ms: n,
+            end_ms: n + 300000,
+        })
+        .unwrap();
+        for i in 91..=110 {
+            r.push(&f, n + i * 1000, &mut stats).unwrap();
+            r.flush(&mut stats).unwrap();
+        }
+        assert!(stats.storage_loss > 0);
+        let page = g.window(0).unwrap();
+        assert_eq!(page.segments[0].sha256, window.segments[0].sha256);
+        for why in ["clock_or_worker_gap", "storage_pressure", "queue_loss"] {
+            assert!(page.recent_gaps.iter().any(|g| g.reason == why));
+        }
+    }
+
+    #[test]
+    fn changed_time_or_ciphertext_never_publishes_an_export() {
+        let (t, g) = setup();
+        let mut stats = PacketStats::default();
+        let mut r = Recorder::new(
+            g.packets.as_ref().unwrap(),
+            &g.directory,
+            "one",
+            g.snaplen,
+            &mut stats,
+        )
+        .unwrap();
+        let range = Interval {
+            start_ms: 0,
+            end_ms: now_ms() + 100000,
+        };
+        r.push(&sample(), now_ms(), &mut stats).unwrap();
+        r.flush(&mut stats).unwrap();
+        g.pin(range).unwrap();
+        r.store
+            .db
+            .execute("UPDATE records SET first=first-1", [])
+            .unwrap();
+        assert!(
+            g.export(range)
+                .unwrap_err()
+                .to_string()
+                .contains("authentication")
+        );
+        r.store
+            .db
+            .execute(
+                "UPDATE records SET first=first+1,data=zeroblob(length(data))",
+                [],
+            )
+            .unwrap();
+        assert!(g.export(range).unwrap_err().to_string().contains("SHA-256"));
+        assert!(!t.path().join("out").exists());
+    }
+}

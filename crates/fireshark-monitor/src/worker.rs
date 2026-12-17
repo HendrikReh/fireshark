@@ -17,10 +17,18 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
         .as_ref()
         .map(|p| flows::Flows::new(p, dir))
         .transpose()?;
+    let id = format!("{}-{}", now_ms(), std::process::id());
+    let mut packet_stats = packets::PacketStats::default();
+    let mut packets = grant
+        .packets
+        .as_ref()
+        .map(|p| packets::Recorder::new(p, dir, &id, grant.snaplen, &mut packet_stats))
+        .transpose()?;
     let mut feed = grant.open()?;
     let start = Instant::now();
     let mut status = Status {
-        id: format!("{}-{}", now_ms(), std::process::id()),
+        id,
+        packets: packets.as_ref().map(|_| packet_stats),
         state: "running".into(),
         live: feed.child.is_some(),
         started_ms: now_ms(),
@@ -78,7 +86,7 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
     let mut stopping = false;
     let mut checkpoint = Instant::now();
     let mut error = None;
-    let mut last_counts = (0, None);
+    let mut last_counts = (0, 0, None, None, None);
     loop {
         match recv.recv_timeout(Duration::from_millis(250)) {
             Ok(f) => {
@@ -86,6 +94,12 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
                 status.captured_bytes += f.captured_len() as u64;
                 status.wire_bytes += f.original_len() as u64;
                 status.truncated += u64::from(f.captured_len() < f.original_len());
+                if let (Some(recorder), Some(stats)) = (&mut packets, &mut status.packets)
+                    && let Err(e) = recorder.push(&f, now_ms(), stats)
+                {
+                    error = Some(e);
+                    packets = None;
+                }
                 match decode_frame(&f) {
                     Err(_) => status.decode_failures += 1,
                     Ok(packet) => {
@@ -113,8 +127,21 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
                 .ok()
                 .and_then(|v| serde_json::from_reader::<_, String>(v.take(256)).ok());
             update(&mut status);
+            if let (Some(recorder), Some(stats)) = (&mut packets, &mut status.packets)
+                && let Err(e) =
+                    recorder.tick(now_ms(), status.queue_loss, status.kernel.as_ref(), stats)
+            {
+                error = Some(e);
+                packets = None;
+            }
             let counts = (
                 status.received,
+                status.processed,
+                status.flows.as_ref().map(|s| (s.rows, s.expired_rows)),
+                status
+                    .packets
+                    .as_ref()
+                    .map(|s| (s.segments, s.expired_segments, s.storage_loss)),
                 status
                     .kernel
                     .as_ref()
@@ -160,6 +187,16 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
         && let Err(e) = store.flush(now_ms(), stats)
     {
         error = Some(e);
+    }
+    if let (Some(recorder), Some(stats)) = (&mut packets, &mut status.packets)
+        && let Err(e) = recorder.flush(stats).and_then(|()| {
+            recorder.tick(now_ms(), status.queue_loss, status.kernel.as_ref(), stats)
+        })
+    {
+        error = Some(e);
+    }
+    if let Some(stats) = &mut status.packets {
+        stats.storage_loss = status.processed.saturating_sub(stats.stored_frames);
     }
     status.state = if error.is_some() { "failed" } else { "stopped" }.into();
     status.error = error.map(|e| e.to_string());

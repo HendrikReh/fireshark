@@ -40,6 +40,12 @@ struct FlowPage {
     before: Option<u64>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct WindowPage {
+    after: Option<u64>,
+}
+
 type McpResult<T> = Result<Json<T>, ErrorData>;
 
 #[tool_handler(router = self.tool_router)]
@@ -114,6 +120,45 @@ impl FiresharkMcpServer {
     ) -> McpResult<fireshark_monitor::flows::History> {
         let grant = self.grant()?;
         monitor_call(move || grant.grant.flows(page.limit.unwrap_or(50), page.before)).await
+    }
+
+    #[tool(
+        description = "Inspect encrypted segment intervals, SHA-256 digests and recent gaps. Use next_after to continue."
+    )]
+    async fn packet_window(
+        &self,
+        Parameters(page): Parameters<WindowPage>,
+    ) -> McpResult<fireshark_monitor::packets::Window> {
+        let grant = self.grant()?;
+        monitor_call(move || grant.grant.window(page.after.unwrap_or_default())).await
+    }
+
+    #[tool(
+        description = "Pin whole recorded segments intersecting an inclusive monitor-clock interval in Unix milliseconds, including future arrivals."
+    )]
+    async fn pin_incident(
+        &self,
+        Parameters(range): Parameters<fireshark_monitor::packets::Interval>,
+    ) -> McpResult<fireshark_monitor::packets::Incident> {
+        let grant = self.grant()?;
+        monitor_call(move || grant.grant.pin(range)).await
+    }
+
+    #[tool(
+        description = "Authenticate and export pinned segments to the single new pcapng path authorized at server startup."
+    )]
+    async fn export_incident(
+        &self,
+        Parameters(range): Parameters<fireshark_monitor::packets::Interval>,
+    ) -> McpResult<fireshark_monitor::packets::Incident> {
+        let grant = self.grant()?;
+        if !grant.allow_export {
+            return Err(ErrorData::invalid_params(
+                "export disabled by operator",
+                None,
+            ));
+        }
+        monitor_call(move || grant.grant.export(range)).await
     }
 
     #[tool(description = "Read loss and monitoring state for the operator-selected directory.")]

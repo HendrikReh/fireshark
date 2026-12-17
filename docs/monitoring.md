@@ -48,3 +48,32 @@ The optional `flows.reports` field names an absolute path to a local JSON array 
 The example models the distinction between Apple's [source process](https://developer.apple.com/documentation/networkextension/nefilterflow/sourceprocessaudittoken) and [source application](https://developer.apple.com/documentation/networkextension/nefilterflow/sourceappaudittoken). Reports are supplied observations, with no token validation or automatic installation. The matcher requires one report on the same section, interface and bidirectional tuple within an inclusive packet-clock interval of at most 60 seconds. Multiple matches are ambiguous. A matching PID alone cannot establish identity. Report-only evidence never fills a missing packet role.
 
 The fixture compares a helper and effective application with a VPN copy on another interface and a clock jump. Its coverage cannot establish a live improvement. A [Network Extension filter provider](https://developer.apple.com/documentation/networkextension/nefilterdataprovider) has deployment and sandbox constraints and participates in the traffic decision path. Keep it outside the default collector pending measured benefits from an authorized deployment.
+
+## Encrypted packet history
+
+Generate a new key with `fireshark monitor keygen /absolute/private/recording.key`. Keep this 32-byte owner-only file outside the worker directory. Back it up separately. A lost key prevents recovery. Add a `packets` object independently of `flows`.
+
+```json
+{
+  "key_file": "/absolute/private/recording.key",
+  "max_bytes": 67108864,
+  "max_age_secs": 3600,
+  "segment_bytes": 1048576,
+  "rotate_secs": 10,
+  "export_path": "/absolute/private/incident.pcapng"
+}
+```
+
+Packet recording requires `fireshark monitor start grant.json --allow-packets` or the equivalent flag on the MCP server. The server requires an additional `--allow-export` to write plaintext. The output path must be new and outside the worker directory. Omitting `export_path` disables export. Use a private parent directory.
+
+A section rotates on an interface change, time or size. Set the duration between one second and the smaller of one hour or the retention period. The size must fit the snapshot plus 512 bytes and be at most 4 MiB or one quarter of the byte budget, whichever is smaller. Sections wait in memory until rotation or a clean stop. A crash can lose the current batch. Restart with the same limits and key to query committed history.
+
+Each section uses AES-256-GCM with a fresh random 96-bit nonce from the system random generator. The worker authenticates the run ID, timestamps and frame count as additional data. Window queries show a stored SHA-256 over nonce, ciphertext and tag. Export checks the digest and [authenticates each section](https://docs.rs/ring/latest/ring/aead/struct.LessSafeKey.html) before publishing the file. The SQLite index exposes timing, lengths, run IDs and counts. Keep the directory protected. A local operator can delete or roll back the store, so retain the export digest separately for evidence handling.
+
+### Incident intervals
+
+1. Read `fireshark monitor window grant.json` or `packet_window`. Continue with `--after` or `after` from `next_after`. Use the actual segments. The first and last times alone cannot prove continuous coverage.
+2. Select inclusive Unix milliseconds on the monitor's receipt clock. Run `fireshark monitor pin grant.json --start-ms START --end-ms END` or `pin_incident`. This preserves whole intersecting segments, including future arrivals through the end time, across restarts. Already expired data cannot be recovered. Check the window again after rotation or stop.
+3. Run `fireshark monitor export grant.json --start-ms START --end-ms END` or `export_incident`. The output is plaintext pcapng plus a JSON receipt containing its SHA-256. It includes all packets in matching pinned segments, which can extend beyond the selected times. Exports preserve captured bytes, wire lengths, packet times at nanosecond precision and interface link types. They reconstruct sections and omit original producer options and process tables. Preserve the original source separately.
+
+Pins consume the existing budget indefinitely. When all space is pinned, new records can be dropped. Check `packets.storage_loss` and the last 32 observed gaps for pressure, missing packet time, clock or worker stalls and queue or kernel drops. A gap reflects a sampling interval. Absence of reported gaps offers no guarantee that every packet was observed. A full volume can prevent even status updates. An interrupted worker requires inspection.

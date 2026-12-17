@@ -1,5 +1,8 @@
 //! Explicitly authorized monitoring. The capture helper owns the only live handle.
+mod crypto;
 pub mod flows;
+pub mod packets;
+pub use crypto::keygen;
 mod source;
 mod store;
 mod worker;
@@ -17,6 +20,8 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum Error {
+    #[error(transparent)]
+    Pcap(#[from] pcap_file::PcapError),
     #[error(transparent)]
     Database(#[from] rusqlite::Error),
     #[error("{0}")]
@@ -51,6 +56,7 @@ pub enum Source {
 pub struct Grant {
     pub directory: PathBuf,
     pub flows: Option<flows::FlowPolicy>,
+    pub packets: Option<packets::PacketPolicy>,
     pub source: Source,
     pub duration_secs: u32,
     pub snaplen: u32,
@@ -67,6 +73,8 @@ fn capacity() -> usize {
 pub struct Launch {
     pub grant: Grant,
     allow_live: bool,
+    allow_packets: bool,
+    pub allow_export: bool,
 }
 
 impl Grant {
@@ -79,9 +87,19 @@ impl Grant {
     }
 }
 impl Launch {
-    pub fn load(path: &Path, allow_live: bool) -> Result<Self> {
+    pub fn load(
+        path: &Path,
+        allow_live: bool,
+        allow_packets: bool,
+        allow_export: bool,
+    ) -> Result<Self> {
         let grant = Grant::read(path)?;
-        let launch = Self { grant, allow_live };
+        let launch = Self {
+            grant,
+            allow_live,
+            allow_packets,
+            allow_export,
+        };
         launch.validate()?;
         Ok(launch)
     }
@@ -98,6 +116,22 @@ impl Launch {
         {
             return Err(Error::Invalid(
                 "expected 1–86400 seconds, snaplen 64–65535, positive packet limit and queue capacity 1–1024",
+            ));
+        }
+        if let Some(p) = &g.packets {
+            if !self.allow_packets {
+                return Err(Error::Invalid("packet recording requires --allow-packets"));
+            }
+            p.validate(g.snaplen)?;
+        }
+        if self.allow_export
+            && g.packets
+                .as_ref()
+                .and_then(|p| p.export_path.as_ref())
+                .is_none()
+        {
+            return Err(Error::Invalid(
+                "export permission requires packet policy and export_path",
             ));
         }
         if let Some(p) = &g.flows {
@@ -198,6 +232,7 @@ pub struct Status {
     pub queue_loss: u64,
     pub decode_failures: u64,
     pub flows: Option<flows::FlowStats>,
+    pub packets: Option<packets::PacketStats>,
     pub kernel: Option<source::Kernel>,
     pub error: Option<String>,
 }
@@ -316,6 +351,8 @@ mod tests {
         assert!(
             Launch {
                 grant: grant.clone(),
+                allow_packets: false,
+                allow_export: false,
                 allow_live: false
             }
             .validate()
@@ -335,6 +372,8 @@ mod tests {
             assert!(
                 Launch {
                     grant: grant.clone(),
+                    allow_packets: false,
+                    allow_export: false,
                     allow_live: true
                 }
                 .validate()

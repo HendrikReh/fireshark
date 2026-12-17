@@ -10,6 +10,112 @@ fn monitor(action: &str, path: &Path) -> Command {
     cmd
 }
 
+fn recording(file: &Path) -> Value {
+    serde_json::from_slice(
+        &monitor("start", file)
+            .arg("--allow-packets")
+            .assert()
+            .success()
+            .get_output()
+            .stdout,
+    )
+    .unwrap()
+}
+
+fn interval(action: &str, file: &Path) -> Command {
+    let mut cmd = monitor(action, file);
+    cmd.args(["--start-ms", "0", "--end-ms", "4102444800000"]);
+    cmd
+}
+
+#[test]
+fn encrypted_packets_require_consent_and_round_trip_across_restarts() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("monitor");
+    let file = temp.path().join("policy");
+    let key = temp.path().join("key");
+    let out = temp.path().join("evidence.pcapng");
+    monitor("keygen", &key).assert().success();
+    monitor("keygen", &key).assert().failure();
+    let mut g = policy(&dir, "apple-history.pcapng", 0);
+    g["snaplen"] = json!(4096);
+    g["packets"] = json!({"key_file":key,"max_bytes":131072,"max_age_secs":3600,"segment_bytes":8192,"rotate_secs":30,"export_path":out});
+    save(&file, &g);
+    monitor("start", &file)
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains("--allow-packets"));
+    assert!(!dir.exists());
+    recording(&file);
+    assert_eq!(finished(&dir)["packets"]["stored_frames"], 9);
+    interval("export", &file).assert().failure();
+    assert!(!out.exists());
+    let first = answer("window", &file);
+    let segments = first["segments"].as_array().unwrap();
+    assert!(segments.len() >= 3);
+    assert_eq!(segments[0]["pinned"], false);
+    assert_eq!(segments[0]["sha256"].as_str().unwrap().len(), 64);
+    interval("pin", &file).assert().success();
+    recording(&file);
+    assert_eq!(finished(&dir)["packets"]["storage_loss"], 0);
+    let page = answer("window", &file);
+    assert!(
+        page["segments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s["pinned"] == true)
+    );
+    assert_ne!(
+        page["segments"][segments.len()]["sha256"],
+        segments[0]["sha256"]
+    );
+    interval("export", &file).assert().success();
+    interval("export", &file).assert().failure();
+    let original = fireshark_file::CaptureReader::open(g["source"]["path"].as_str().unwrap())
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    let exported = fireshark_file::CaptureReader::open(&out)
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(exported.len(), 18);
+    for (a, b) in exported.iter().zip(original.iter().cycle()) {
+        assert_eq!(a.data(), b.data());
+        assert_eq!(a.timestamp(), b.timestamp());
+        assert_eq!(a.original_len(), b.original_len());
+        assert_eq!(a.origin().unwrap().interface, b.origin().unwrap().interface);
+    }
+    let different = temp.path().join("other-key");
+    monitor("keygen", &different).assert().success();
+    g["packets"]["key_file"] = json!(different);
+    save(&file, &g);
+    monitor("start", &file)
+        .arg("--allow-packets")
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains("wrong packet key"));
+}
+
+#[test]
+fn packet_file_contains_no_cleartext_payload() {
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path().join("state");
+    let file = t.path().join("grant");
+    let key = t.path().join("key");
+    monitor("keygen", &key).assert().success();
+    let mut g = policy(&dir, "cleartext-observations.pcap", 0);
+    g["packets"] = json!({"key_file":key,"max_bytes":65536,"max_age_secs":60,"segment_bytes":768,"rotate_secs":5});
+    save(&file, &g);
+    recording(&file);
+    let stats = finished(&dir);
+    assert!(stats["packets"]["segments"].as_u64().unwrap() > 1);
+    let bytes = fs::read(dir.join("packets.sqlite")).unwrap();
+    assert!(!bytes.windows(14).any(|w| w == b"fixture-marker"));
+    assert!(!dir.join("flows.sqlite").exists());
+}
+
 #[test]
 fn flow_reports_keep_packet_roles_and_clock_domains_separate() {
     let temp = tempfile::tempdir().unwrap();

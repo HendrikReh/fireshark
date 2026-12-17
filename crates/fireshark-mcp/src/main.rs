@@ -7,11 +7,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = env::args_os().skip(1);
     let mut path = None;
     let mut live = false;
+    let mut packets = false;
+    let mut export = false;
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--help" | "-h") => {
                 println!(
-                    "fireshark-mcp\n\nUsage: fireshark-mcp [--monitor-grant FILE [--allow-live]]"
+                    "fireshark-mcp\n\nUsage: fireshark-mcp [--monitor-grant FILE [--allow-live] [--allow-packets] [--allow-export]]"
                 );
                 return Ok(());
             }
@@ -19,14 +21,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 path = Some(PathBuf::from(args.next().ok_or("missing monitor grant")?))
             }
             Some("--allow-live") => live = true,
+            Some("--allow-packets") => packets = true,
+            Some("--allow-export") => export = true,
             _ => return Err("unknown server option".into()),
         }
     }
-    if path.is_none() && live {
+    if path.is_none() && (live || packets || export) {
         return Err("provide a monitor grant to allow capture".into());
     }
     let grant = path
-        .map(|p| fireshark_monitor::Launch::load(&p, live))
+        .map(|p| fireshark_monitor::Launch::load(&p, live, packets, export))
         .transpose()?;
     tokio::runtime::Runtime::new()?.block_on(fireshark_mcp::server::serve_with_grant(grant))
 }
