@@ -61,6 +61,7 @@ fn paced_limit_drains_the_last_frames_and_reports_wire_time() {
     assert_eq!(s["pacing"]["recovered"], 0);
     let timing = &s["pacing"];
     for field in [
+        "inline_frames",
         "max_reader_lag_ns",
         "max_wake_lag_ns",
         "max_queue_ns",

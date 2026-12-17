@@ -53,6 +53,8 @@ def observe(pool, cli, root, source, mode, size, frames, workers):
             raise RuntimeError("checkpoint drops exceed total input loss")
         if timing.get("expired_on_arrival", 0) > result["queue_loss"]:
             raise RuntimeError("expired arrivals exceed total input loss")
+        if timing.get("inline_frames", 0) > result["processed"]:
+            raise RuntimeError("inline frames exceed processed frames")
         packets = result["packets"] or {}
         usage = result["counters"]
         yield dict(worker=worker, size=size, frames=frames, mode=mode,

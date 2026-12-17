@@ -238,6 +238,8 @@ impl Launch {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct ReplayTiming {
+    /// Frames decoded on the paced reader while the worker was idle.
+    pub inline_frames: u64,
     pub scheduled_ns: u64,
     pub delivery_ns: u64,
     /// Frames accepted after waiting for a full input queue.
@@ -415,6 +417,7 @@ mod tests {
             (timing.scheduled_ns, timing.delivery_ns, timing.recovered),
             (512, 520, 1)
         );
+        assert_eq!(timing.inline_frames, 0);
         assert_eq!(timing.max_checkpoint_ns, 0);
         assert_eq!(timing.checkpoint_drops, 0);
     }

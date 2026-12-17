@@ -1,8 +1,102 @@
 use super::*;
 use fireshark_dissectors::decode_frame_into;
 use source::Counters;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::RecvTimeoutError;
+
+struct Decoder {
+    flows: Option<flows::Flows>,
+    status: Status,
+    packet: fireshark_core::Packet,
+    packets: Option<writer::Writer>,
+    error: Option<Error>,
+}
+
+impl Decoder {
+    fn group(&mut self, block: &[input::Sample]) {
+        for (frame, ts) in block {
+            self.process(frame, *ts);
+        }
+    }
+
+    fn process(&mut self, f: &Frame, arrived: Option<u64>) {
+        self.status.processed += 1;
+        self.status.captured_bytes += f.captured_len() as u64;
+        self.status.wire_bytes += f.original_len() as u64;
+        self.status.truncated += u64::from(f.captured_len() < f.original_len());
+        match decode_frame_into(f, &mut self.packet) {
+            Err(_) => self.status.decode_failures += 1,
+            Ok(()) => {
+                if let (Some(store), Some(stats)) = (&mut self.flows, &mut self.status.flows)
+                    && let Err(e) = store.observe(f, &self.packet, &self.status.id, stats)
+                {
+                    self.error = Some(e);
+                    self.flows = None;
+                }
+            }
+        }
+        if let (Some(writer), Some(ts)) = (&mut self.packets, arrived)
+            && let Err(e) = writer.push(f, ts)
+        {
+            self.error = Some(e);
+        }
+    }
+}
+
+// Only rate-paced files can lend the decoder to the reader. Direct sources
+// keep exclusive access without locking on each frame.
+enum Owner {
+    Dedicated(Box<Decoder>),
+    Shared(Arc<Mutex<Decoder>>),
+}
+
+impl Owner {
+    fn new(state: Decoder, input: &mut input::Input, paced: bool) -> Self {
+        if !paced {
+            return Self::Dedicated(Box::new(state));
+        }
+        let shared = Arc::new(Mutex::new(state));
+        let handle = shared.clone();
+        input.assist(Box::new(move |block| {
+            let Ok(mut decoder) = handle.try_lock() else {
+                return false;
+            };
+            if decoder.error.is_some()
+                || decoder
+                    .flows
+                    .as_ref()
+                    .is_some_and(|flows| !flows.can_buffer(block))
+            {
+                return false;
+            }
+            decoder.group(block);
+            true
+        }));
+        Self::Shared(shared)
+    }
+
+    fn finish(self) -> Result<Decoder> {
+        match self {
+            Self::Dedicated(state) => Ok(*state),
+            Self::Shared(state) => Ok(Arc::into_inner(state)
+                .ok_or(Error::Invalid("replay decoder still in use"))?
+                .into_inner()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)),
+        }
+    }
+
+    fn with<T>(&mut self, f: impl FnOnce(&mut Decoder) -> T) -> T {
+        match self {
+            Self::Dedicated(state) => f(state),
+            // A reader panic is reported by join. Keep the state available
+            // here so the worker can drain and publish its failure.
+            Self::Shared(state) => f(&mut state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)),
+        }
+    }
+}
 
 pub(super) fn run(announced: &mut bool) -> Result<()> {
     let launch: Launch = serde_json::from_reader(std::io::stdin().lock().take(128 * 1024))?;
@@ -12,7 +106,7 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
     let lock = lease(dir, true)?;
     lock.try_lock()
         .map_err(|_| Error::Invalid("monitor directory is busy"))?;
-    let mut flows = grant
+    let flows = grant
         .flows
         .as_ref()
         .map(|p| flows::Flows::new(p, dir))
@@ -25,10 +119,10 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
         .map(|p| packets::Recorder::new(p, dir, &id, grant.snaplen, &mut packet_stats))
         .transpose()?;
     let mut feed = grant.open()?;
-    let mut packets = recorder.map(|r| writer::Writer::spawn(r, packet_stats.clone()));
+    let packets = recorder.map(|r| writer::Writer::spawn(r, packet_stats.clone()));
     let start = Instant::now();
     let baseline = usage::Usage::sample();
-    let mut status = Status {
+    let status = Status {
         id,
         pacing: None,
         packets: packets.as_ref().map(|_| packet_stats),
@@ -65,9 +159,20 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
     };
     let paced = rate != 0;
     let (mut send, mut recv) = input::channel(grant.queue_capacity, paced);
+    let mut owner = Owner::new(
+        Decoder {
+            status,
+            flows,
+            packets,
+            packet: Default::default(),
+            error: None,
+        },
+        &mut send,
+        paced,
+    );
     let task = std::thread::spawn({
         let counters = counters.clone();
-        let recording = packets.is_some();
+        let recording = grant.packets.is_some();
         let cancel = cancel.clone();
         let limit = if child.is_some() {
             None
@@ -133,14 +238,19 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
                 }
             }
             send.flush();
-            let timing = paced.then(|| ReplayTiming {
-                scheduled_ns,
-                delivery_ns: replay_start.elapsed().as_nanos() as u64,
-                recovered: send.recovered(),
-                expired_on_arrival: send.expired(),
-                max_reader_lag_ns: max_reader_lag.as_nanos() as u64,
-                max_wake_lag_ns: max_wake_lag.as_nanos() as u64,
-                ..Default::default()
+            let timing = paced.then(|| {
+                let mut timing = ReplayTiming {
+                    scheduled_ns,
+                    delivery_ns: replay_start.elapsed().as_nanos() as u64,
+                    recovered: send.recovered(),
+
+                    expired_on_arrival: send.expired(),
+                    max_reader_lag_ns: max_reader_lag.as_nanos() as u64,
+                    max_wake_lag_ns: max_wake_lag.as_nanos() as u64,
+                    ..Default::default()
+                };
+                send.report(&mut timing);
+                timing
             });
             if eof && idle > 0 {
                 wait_until(Instant::now() + Duration::from_secs(idle.into()));
@@ -156,88 +266,81 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
     };
     let mut stopping = false;
     let mut checkpoint = Instant::now();
-    let mut error = None;
-    let mut packet = fireshark_core::Packet::default();
+
     let mut max_checkpoint = Duration::ZERO;
     let mut checkpoint_drops = 0;
     let mut last_counts = (0, 0, None, None, None);
     loop {
-        let next = recv.visit(|f, arrived| {
-            status.processed += 1;
-            status.captured_bytes += f.captured_len() as u64;
-            status.wire_bytes += f.original_len() as u64;
-            status.truncated += u64::from(f.captured_len() < f.original_len());
-            match decode_frame_into(f, &mut packet) {
-                Err(_) => status.decode_failures += 1,
-                Ok(()) => {
-                    if let (Some(store), Some(stats)) = (&mut flows, &mut status.flows)
-                        && let Err(e) = store.observe(f, &packet, &status.id, stats)
-                    {
-                        error = Some(e);
-                        flows = None;
-                    }
-                }
-            }
-            if let (Some(writer), Some(ts)) = (&mut packets, arrived)
-                && let Err(e) = writer.push(f, ts)
-            {
-                error = Some(e);
-            }
+        let mut failed = false;
+        let next = recv.visit_group(|block| {
+            failed = owner.with(|state| {
+                state.group(block);
+                state.error.is_some()
+            });
         });
         if matches!(next, Err(RecvTimeoutError::Disconnected)) {
             break;
         }
-        if !stopping && (checkpoint.elapsed() >= Duration::from_millis(250) || error.is_some()) {
+        if !stopping && (checkpoint.elapsed() >= Duration::from_millis(250) || failed) {
             checkpoint = Instant::now();
             let before = counters.queue_loss.load(Relaxed);
-            if let (Some(store), Some(stats)) = (&mut flows, &mut status.flows)
-                && let Err(e) = store.tick(now_ms(), stats)
-            {
-                error = Some(e);
-                flows = None;
-            }
-            let stop = File::open(dir.join("stop.json"))
-                .ok()
-                .and_then(|v| serde_json::from_reader::<_, String>(v.take(256)).ok());
-            update(&mut status);
-            if let (Some(recorder), Some(stats)) = (&mut packets, &mut status.packets)
-                && let Err(e) = recorder.tick(status.queue_loss, status.kernel.clone(), stats)
-            {
-                error = Some(e);
-            }
-            let counts = (
-                status.received,
-                status.processed,
-                status.flows.as_ref().map(|s| (s.rows, s.expired_rows)),
-                status
-                    .packets
-                    .as_ref()
-                    .map(|s| (s.segments, s.expired_segments, s.storage_loss)),
-                status
-                    .kernel
-                    .as_ref()
-                    .map(|k| (k.received, k.dropped, k.interface_dropped)),
-            );
-            if counts != last_counts {
-                if let Err(e) = write_json(dir, "status.json", &status) {
-                    error = Some(e);
+            owner.with(|state| {
+                let Decoder {
+                    flows,
+                    packets,
+                    status,
+                    error,
+                    ..
+                } = state;
+                if let (Some(store), Some(stats)) = (flows.as_mut(), &mut status.flows)
+                    && let Err(e) = store.tick(now_ms(), stats)
+                {
+                    *error = Some(e);
+                    *flows = None;
                 }
-                last_counts = counts;
-            }
-            if stop.as_ref() == Some(&status.id)
-                || start.elapsed().as_secs() >= u64::from(grant.duration_secs)
-                || now_ms().saturating_sub(status.started_ms)
-                    >= 1000 * u64::from(grant.duration_secs)
-                || error.is_some()
-            {
-                stopping = true;
-                if let Some(c) = &mut child {
-                    drop(c.stdin.take());
-                } else {
-                    cancel.store(true, Relaxed);
-                    task.thread().unpark();
+                let stop = File::open(dir.join("stop.json"))
+                    .ok()
+                    .and_then(|v| serde_json::from_reader::<_, String>(v.take(256)).ok());
+                update(status);
+                if let (Some(recorder), Some(stats)) = (packets.as_mut(), &mut status.packets)
+                    && let Err(e) = recorder.tick(status.queue_loss, status.kernel.clone(), stats)
+                {
+                    *error = Some(e);
                 }
-            }
+                let counts = (
+                    status.received,
+                    status.processed,
+                    status.flows.as_ref().map(|s| (s.rows, s.expired_rows)),
+                    status
+                        .packets
+                        .as_ref()
+                        .map(|s| (s.segments, s.expired_segments, s.storage_loss)),
+                    status
+                        .kernel
+                        .as_ref()
+                        .map(|k| (k.received, k.dropped, k.interface_dropped)),
+                );
+                if counts != last_counts {
+                    if let Err(e) = write_json(dir, "status.json", &status) {
+                        *error = Some(e);
+                    }
+                    last_counts = counts;
+                }
+                if stop.as_ref() == Some(&status.id)
+                    || start.elapsed().as_secs() >= u64::from(grant.duration_secs)
+                    || now_ms().saturating_sub(status.started_ms)
+                        >= 1000 * u64::from(grant.duration_secs)
+                    || error.is_some()
+                {
+                    stopping = true;
+                    if let Some(c) = &mut child {
+                        drop(c.stdin.take());
+                    } else {
+                        cancel.store(true, Relaxed);
+                        task.thread().unpark();
+                    }
+                }
+            });
             if paced {
                 max_checkpoint = max_checkpoint.max(checkpoint.elapsed());
                 checkpoint_drops += counters.queue_loss.load(Relaxed) - before;
@@ -248,6 +351,13 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
         .join()
         .map_err(|_| Error::Invalid("capture reader failed"))
         .and_then(|res| res);
+    let Decoder {
+        mut status,
+        mut flows,
+        packets,
+        mut error,
+        ..
+    } = owner.finish()?;
     if let Some(mut c) = child {
         drop(c.stdin.take());
         if !c.wait()?.success() {

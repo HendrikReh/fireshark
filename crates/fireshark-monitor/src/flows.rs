@@ -98,6 +98,13 @@ pub struct FlowStats {
     pub clock_gaps: u64,
 }
 
+const MAX_PENDING: usize = 256;
+const CLOCK_GAP_NS: u64 = 60_000_000_000;
+
+fn timestamp_ns(frame: &Frame) -> Option<u64> {
+    frame.timestamp().and_then(|d| d.as_nanos().try_into().ok())
+}
+
 pub(crate) struct Flows {
     store: Store,
     pending: HashMap<Key, Flow>,
@@ -215,6 +222,26 @@ impl Flows {
         matched
     }
 
+    // The reader must never trigger synchronous SQLite I/O. Bound the
+    // worst case (every packet starts a new flow). Check the entire time
+    // span because non-transport frames can be skipped during observation.
+    pub(super) fn can_buffer(&self, block: &[super::input::Sample]) -> bool {
+        if self.pending.len() + block.len() > MAX_PENDING {
+            return false;
+        }
+        let mut first = self.previous;
+        let mut last = self.previous;
+        for (frame, _) in block {
+            if let Some(t) = timestamp_ns(frame) {
+                if last.is_some_and(|prev| t < prev) || t - *first.get_or_insert(t) > CLOCK_GAP_NS {
+                    return false;
+                }
+                last = Some(t);
+            }
+        }
+        true
+    }
+
     pub fn observe(
         &mut self,
         frame: &Frame,
@@ -226,13 +253,13 @@ impl Flows {
         else {
             return Ok(());
         };
-        let t = frame.timestamp().and_then(|d| d.as_nanos().try_into().ok());
-        let gap = matches!((self.previous,t),(Some(prev),Some(next)) if next<prev || next-prev>60_000_000_000);
+        let t = timestamp_ns(frame);
+        let gap = matches!((self.previous,t),(Some(prev),Some(next)) if next<prev || next-prev>CLOCK_GAP_NS);
         self.previous = t;
         if gap {
             stats.clock_gaps += 1;
         }
-        if gap || self.pending.len() >= 256 {
+        if gap || self.pending.len() >= MAX_PENDING {
             self.flush(now_ms(), stats)?
         }
         let m = &o.metadata;
@@ -355,4 +382,39 @@ impl Flows {
 
 fn stream(a: SocketAddr, b: SocketAddr, p: u8) -> StreamKey {
     StreamKey::new(a.ip(), a.port(), b.ip(), b.port(), p)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inline_groups_cannot_require_a_flow_flush() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = FlowPolicy {
+            max_bytes: 131072,
+            max_age_secs: 3600,
+            reports: None,
+        };
+        let path = dir.path().join("monitor");
+        private_dir(&path, true).unwrap();
+        let mut flows = Flows::new(&policy, &path).unwrap();
+        flows.previous = Some(2_000_000_000);
+        let sample = |s| {
+            (
+                Frame::builder()
+                    .data(vec![0; 64])
+                    .timestamp(Duration::from_secs(s))
+                    .build()
+                    .unwrap(),
+                None,
+            )
+        };
+        assert!(flows.can_buffer(&[sample(2), sample(62)]));
+        assert!(!flows.can_buffer(&[sample(1)]));
+        assert!(!flows.can_buffer(&[sample(4), sample(3)]));
+        // The middle frame could be skipped by transport dissection.
+        assert!(!flows.can_buffer(&[sample(2), sample(4), sample(63)]));
+        assert!(!flows.can_buffer(&vec![sample(3); MAX_PENDING + 1]));
+    }
 }
