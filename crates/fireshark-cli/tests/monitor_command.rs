@@ -10,6 +10,28 @@ fn monitor(action: &str, path: &Path) -> Command {
     cmd
 }
 
+#[test]
+fn offline_idle_wait_is_interruptible_and_rate_limits_are_validated() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("monitor");
+    let file = temp.path().join("policy");
+    let mut g = policy(&dir, "apple-history.pcapng", 50);
+    g["source"]["rate_mbps"] = json!(1000);
+    save(&file, &g);
+    monitor("start", &file).assert().failure();
+    g["source"]["delay_ms"] = json!(0);
+    g["source"]["idle_secs"] = json!(10);
+    save(&file, &g);
+    answer("start", &file);
+    let s = answer("stop", &dir);
+    assert_eq!(s["state"], "stopped");
+    assert_eq!(s["received"], 9);
+    assert!(s["elapsed_ms"].as_u64().unwrap() < 5000);
+    #[cfg(unix)]
+    assert!(s["usage"]["cpu_us"].is_u64());
+    assert!(s["kernel"].is_null());
+}
+
 fn recording(file: &Path) -> Value {
     serde_json::from_slice(
         &monitor("start", file)

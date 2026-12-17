@@ -19,13 +19,16 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
         .transpose()?;
     let id = format!("{}-{}", now_ms(), std::process::id());
     let mut packet_stats = packets::PacketStats::default();
-    let mut packets = grant
+    let recorder = grant
         .packets
         .as_ref()
         .map(|p| packets::Recorder::new(p, dir, &id, grant.snaplen, &mut packet_stats))
         .transpose()?;
     let mut feed = grant.open()?;
+    let mut packets =
+        recorder.map(|r| writer::Writer::spawn(r, grant.snaplen, packet_stats.clone()));
     let start = Instant::now();
+    let baseline = usage::Usage::sample();
     let mut status = Status {
         id,
         packets: packets.as_ref().map(|_| packet_stats),
@@ -33,6 +36,7 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
         live: feed.child.is_some(),
         started_ms: now_ms(),
         elapsed_ms: 0,
+        usage: None,
         received: 0,
         processed: 0,
         captured_bytes: 0,
@@ -60,11 +64,44 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
         } else {
             grant.max_packets
         };
+        let (rate, idle) = match grant.source {
+            Source::Replay {
+                rate_mbps,
+                idle_secs,
+                ..
+            } => (rate_mbps, idle_secs),
+            Source::Live { .. } => (0, 0),
+        };
         move || -> Result<()> {
+            let mut bits = 0_u128;
+            let wait_until = |deadline: Instant| {
+                while !cancel.load(Relaxed) {
+                    let wait = deadline.saturating_duration_since(Instant::now());
+                    if wait.is_zero() {
+                        break;
+                    }
+                    std::thread::park_timeout(wait);
+                }
+            };
             while !cancel.load(Relaxed) {
                 let Some(frame) = feed.source.next_record(&counters)? else {
+                    if idle > 0 {
+                        wait_until(Instant::now() + Duration::from_secs(idle.into()));
+                    }
                     break;
                 };
+                if rate > 0 {
+                    bits += frame.original_len() as u128 * 8;
+                    // One absolute schedule avoids adding scheduler latency per frame.
+                    let ns = (bits * 1000 / u128::from(rate)).min(86_400_000_000_000) as u64;
+                    let due = start + Duration::from_nanos(ns);
+                    if due.saturating_duration_since(Instant::now()) >= Duration::from_micros(50) {
+                        wait_until(due);
+                    }
+                    if cancel.load(Relaxed) {
+                        break;
+                    }
+                }
                 if !enqueue(&send, frame, &counters)
                     || limit == Some(counters.received.load(Relaxed))
                 {
@@ -94,12 +131,7 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
                 status.captured_bytes += f.captured_len() as u64;
                 status.wire_bytes += f.original_len() as u64;
                 status.truncated += u64::from(f.captured_len() < f.original_len());
-                if let (Some(recorder), Some(stats)) = (&mut packets, &mut status.packets)
-                    && let Err(e) = recorder.push(&f, now_ms(), stats)
-                {
-                    error = Some(e);
-                    packets = None;
-                }
+                let arrived = packets.as_ref().map(|_| now_ms());
                 match decode_frame(&f) {
                     Err(_) => status.decode_failures += 1,
                     Ok(packet) => {
@@ -110,6 +142,11 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
                             flows = None;
                         }
                     }
+                }
+                if let (Some(writer), Some(ts)) = (&mut packets, arrived)
+                    && let Err(e) = writer.push(f, ts)
+                {
+                    error = Some(e);
                 }
             }
             Err(RecvTimeoutError::Disconnected) => break,
@@ -128,11 +165,9 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
                 .and_then(|v| serde_json::from_reader::<_, String>(v.take(256)).ok());
             update(&mut status);
             if let (Some(recorder), Some(stats)) = (&mut packets, &mut status.packets)
-                && let Err(e) =
-                    recorder.tick(now_ms(), status.queue_loss, status.kernel.as_ref(), stats)
+                && let Err(e) = recorder.tick(status.queue_loss, status.kernel.clone(), stats)
             {
                 error = Some(e);
-                packets = None;
             }
             let counts = (
                 status.received,
@@ -188,16 +223,17 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
     {
         error = Some(e);
     }
-    if let (Some(recorder), Some(stats)) = (&mut packets, &mut status.packets)
-        && let Err(e) = recorder.flush(stats).and_then(|()| {
-            recorder.tick(now_ms(), status.queue_loss, status.kernel.as_ref(), stats)
-        })
-    {
-        error = Some(e);
+    if let Some(writer) = packets {
+        match writer.finish(status.queue_loss, status.kernel.clone()) {
+            Ok(stats) => status.packets = Some(stats),
+            Err(e) => error = Some(e),
+        }
     }
     if let Some(stats) = &mut status.packets {
         stats.storage_loss = status.processed.saturating_sub(stats.stored_frames);
     }
+    status.elapsed_ms = start.elapsed().as_millis() as u64;
+    status.usage = Some(usage::Usage::sample().since(&baseline));
     status.state = if error.is_some() { "failed" } else { "stopped" }.into();
     status.error = error.map(|e| e.to_string());
     write_json(dir, "status.json", &status)?;

@@ -5,7 +5,9 @@ pub mod packets;
 pub use crypto::keygen;
 mod source;
 mod store;
+mod usage;
 mod worker;
+mod writer;
 
 use fireshark_core::Frame;
 use schemars::JsonSchema;
@@ -48,6 +50,10 @@ pub enum Source {
         path: PathBuf,
         #[serde(default)]
         delay_ms: u64,
+        #[serde(default)]
+        rate_mbps: u32,
+        #[serde(default)]
+        idle_secs: u32,
     },
 }
 
@@ -160,9 +166,19 @@ impl Launch {
                     return Err(Error::Invalid("live capture is available on macOS only"));
                 }
             }
-            Source::Replay { path, delay_ms } if !path.is_absolute() || *delay_ms > 1000 => {
+            Source::Replay {
+                path,
+                delay_ms,
+                rate_mbps,
+                idle_secs,
+            } if !path.is_absolute()
+                || *delay_ms > 1000
+                || *rate_mbps > 100_000
+                || (*rate_mbps > 0 && *delay_ms > 0)
+                || *idle_secs > g.duration_secs =>
+            {
                 return Err(Error::Invalid(
-                    "replay needs an absolute path and delay_ms <= 1000",
+                    "use an absolute path, either delay_ms <= 1000 or rate_mbps <= 100000, and idle_secs <= duration_secs",
                 ));
             }
             Source::Replay { .. } => {}
@@ -224,6 +240,7 @@ pub struct Status {
     pub live: bool,
     pub started_ms: u64,
     pub elapsed_ms: u64,
+    pub usage: Option<usage::Usage>,
     pub received: u64,
     pub processed: u64,
     pub captured_bytes: u64,

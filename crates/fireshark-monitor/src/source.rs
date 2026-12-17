@@ -160,7 +160,7 @@ impl Grant {
     pub(crate) fn open(&self) -> Result<Feed> {
         let snap = self.snaplen as usize;
         match &self.source {
-            Source::Replay { path, delay_ms } => {
+            Source::Replay { path, delay_ms, .. } => {
                 if !path.is_file() {
                     return Err(Error::Invalid("replay requires a regular capture file"));
                 }

@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""Offline monitoring trials. No capture device, network traffic or privileges."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import platform
+import struct
+import subprocess
+import tempfile
+import time
+
+from bench_index import datagram
+
+ROOT = Path(__file__).resolve().parents[1]
+SMOKE = ROOT / "fixtures" / "smoke"
+HELPER = (52, "TraceHelper")
+CLIENT = (41, "TraceClient")
+NEW = (41, "NewProcess")
+RESOLVER = (7, "Resolver")
+LABELS = {
+    "apple-processes": [(HELPER, CLIENT), (CLIENT, None), (None, None), (NEW, None)],
+    "apple-conflicts": [
+        (None, HELPER), (None, None), (None, None),
+        (None, (41, "ReusedPID")), ((9, "BigEndian"), None),
+    ],
+    "apple-history": [
+        (RESOLVER, None), (RESOLVER, None), (HELPER, CLIENT), (None, None),
+        (HELPER, CLIENT), (HELPER, CLIENT), (CLIENT, None), (None, None), (NEW, None),
+    ],
+}
+
+
+def corpus(path, size, frames):
+    """Repeat 64 fixture-derived UDP tuples. Source clocks represent 1 Gbit/s."""
+    packets = [datagram(size, 49000 + i, False) for i in range(64)]
+    with path.open("wb") as out:
+        out.write(struct.pack("<IHHIIII", 0xA1B23C4D, 2, 4, 0, 0, 65535, 1))
+        for i in range(frames):
+            seconds, ns = divmod(i * size * 8, 1_000_000_000)
+            out.write(struct.pack("<IIII", seconds + 1700000000, ns, size, size))
+            out.write(packets[i % len(packets)])
+
+
+def call(cli, *args):
+    raw = subprocess.check_output([cli, "monitor", *args], timeout=20)
+    return json.loads(raw) if raw else None
+
+
+def trial(cli, root, source, mode, frames, rate=0, idle=0, labels=None):
+    with tempfile.TemporaryDirectory(dir=root) as work:
+        base = Path(work)
+        directory = base / "state"
+        grant = base / "grant"
+        duration = min(idle + 120, 86400)
+        policy = dict(directory=str(directory), duration_secs=duration, snaplen=2048,
+                      source=dict(kind="replay", path=str(source), rate_mbps=rate,
+                                  idle_secs=idle), queue_capacity=1024)
+        args = []
+        if mode in ("flows", "packets"):
+            policy["flows"] = dict(max_bytes=8 << 20, max_age_secs=3600)
+        if mode == "packets":
+            key = base / "key"
+            call(cli, "keygen", key)
+            policy["packets"] = dict(key_file=str(key), max_bytes=32 << 20,
+                                     max_age_secs=3600, segment_bytes=1 << 20, rotate_secs=10)
+            args.append("--allow-packets")
+        grant.write_text(json.dumps(policy))
+        start = call(cli, "start", grant, *args)
+        deadline = time.monotonic() + duration + 10
+        try:
+            if idle:
+                time.sleep(idle)
+            while time.monotonic() < deadline:
+                # Read atomic checkpoints directly so polling adds no worker requests.
+                state = json.loads((directory / "status.json").read_text())
+                if state["state"] != "running":
+                    break
+                time.sleep(0.05)
+            else:
+                raise TimeoutError("replay timeout")
+        except BaseException:
+            call(cli, "stop", directory)
+            raise
+        if state["state"] != "stopped" or state["live"] or start["id"] != state["id"]:
+            raise RuntimeError(state)
+        if state["received"] != frames or state["processed"] + state["queue_loss"] != frames:
+            raise RuntimeError(f"unaccounted input, expected {frames}, got {state}")
+        stats = state["packets"]
+        if stats and stats["stored_frames"] + stats["storage_loss"] != state["processed"]:
+            raise RuntimeError("unaccounted recording loss")
+        if not stats and (directory / "packets.sqlite").exists():
+            raise RuntimeError("unexpected packet file")
+        if labels is not None:
+            rows = call(cli, "flows", grant)["rows"]
+            return compare(rows, labels)
+        ms = state["elapsed_ms"]
+        usage = state["usage"]
+        cpu = usage["cpu_us"]
+        return dict(mode=mode, elapsed_ms=ms, frames=frames, rate_mbps=rate or None,
+                    frames_per_second=round(1000 * frames / ms) if ms else None,
+                    one_core_percent=round(cpu / (ms * 10), 3) if cpu is not None and ms else None,
+                    counters=usage, queue_loss=state["queue_loss"], kernel=state["kernel"],
+                    processed=state["processed"], decode_failures=state["decode_failures"],
+                    truncated=state["truncated"], packets=stats, flows=state["flows"],
+                    final_bytes=sum(f.stat().st_size for f in directory.iterdir()))
+
+
+def compare(rows, labels):
+    def role(identity):
+        if identity["status"] == "observed":
+            return identity["pid"], identity["name"]
+        return None
+
+    seen = set()
+    counts = dict(frames=0, direct=0, effective=0, neither=0, wrong_direct=0,
+                  wrong_effective=0, missed_roles=0, conflicting=0)
+    for row in rows:
+        first, last = row["first_frame"], row["last_frame"]
+        frames = sum(row[d]["frames"] for d in ("inbound", "outbound", "unknown"))
+        # Non-contiguous helper observations bracket an independent VPN copy.
+        if frames == last - first + 1:
+            numbers = range(first, last + 1)
+        elif (first, last, frames) == (3, 6, 3):
+            numbers = (3, 5, 6)
+        else:
+            raise RuntimeError("unexpected grouping in labeled corpus")
+        direct, effective = role(row["process"]), role(row["effective_process"])
+        for n in numbers:
+            if n in seen:
+                raise RuntimeError("duplicate observation")
+            seen.add(n)
+            want, app = labels[n - 1]
+            counts["frames"] += 1
+            counts["direct"] += direct is not None
+            counts["effective"] += effective is not None
+            counts["neither"] += not (direct or effective)
+            counts["conflicting"] += row["process"]["status"] == "conflicting"
+            counts["wrong_direct"] += direct is not None and direct != want
+            counts["wrong_effective"] += effective is not None and effective != app
+            counts["missed_roles"] += (direct is None and want is not None) + (effective is None and app is not None)
+    if len(seen) != len(labels):
+        raise RuntimeError("incomplete labeled coverage")
+    return counts
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cli", type=Path, default=ROOT / "target/release/fireshark")
+    parser.add_argument("--idle-seconds", type=int, default=5)
+    parser.add_argument("--frames", type=int, default=65536)
+    args = parser.parse_args()
+    if not 1 <= args.idle_seconds <= 86400 or not 1024 <= args.frames <= 1000000:
+        parser.error("idle seconds 1–86400, frames 1024–1000000")
+    cli = args.cli.resolve(strict=True)
+    metadata = dict(platform=platform.platform(), binary_sha256=hashlib.sha256(cli.read_bytes()).hexdigest(),
+                    kind="offline_fixture", energy=None, live_kernel_loss=None, sleep_wake=None)
+    if platform.system() == "Darwin":
+        for key in ("machdep.cpu.brand_string", "hw.memsize"):
+            metadata[key] = subprocess.check_output(["sysctl", "-n", key], text=True).strip()
+    print(json.dumps(metadata), flush=True)
+    with tempfile.TemporaryDirectory(dir=cli.parent) as tmp:
+        root = Path(tmp)
+        coverage = {}
+        for name, labels in LABELS.items():
+            counts = trial(cli, root, SMOKE / (name + ".pcapng"), "flows", len(labels), labels=labels)
+            for key, n in counts.items():
+                coverage[key] = coverage.get(key, 0) + n
+        print(json.dumps(dict(labeled=coverage)), flush=True)
+        if coverage["wrong_direct"] or coverage["wrong_effective"] or coverage["missed_roles"]:
+            raise RuntimeError("attribution regression")
+        source = root / "input.pcap"
+        corpus(source, 64, 0)
+        start = time.monotonic()
+        time.sleep(args.idle_seconds)
+        print(json.dumps(dict(workload="idle", mode="off", elapsed_ms=round(1000*(time.monotonic()-start)),
+                              worker=None)), flush=True)
+        for mode in ("flows", "packets"):
+            result = trial(cli, root, source, mode, 0, idle=args.idle_seconds)
+            print(json.dumps(dict(workload="idle", **result)), flush=True)
+        for size in (64, 512, 1500):
+            corpus(source, size, args.frames)
+            for rate in (1000, 0):
+                for mode in ("decode", "flows", "packets"):
+                    result = trial(cli, root, source, mode, args.frames, rate)
+                    ms = result["elapsed_ms"]
+                    mbps = round(args.frames * size * 8 / ms / 1000, 2) if ms else None
+                    print(json.dumps(dict(workload="paced" if rate else "burst",
+                                          size=size, input_mbps=mbps, **result)), flush=True)
+
+
+if __name__ == "__main__":
+    main()

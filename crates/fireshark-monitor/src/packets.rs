@@ -36,6 +36,8 @@ pub struct PacketStats {
     pub stored_frames: u64,
     pub expired_segments: u64,
     pub storage_loss: u64,
+    #[serde(default)]
+    pub writer_queue_loss: u64,
     pub gaps: Vec<Gap>,
 }
 
@@ -241,7 +243,7 @@ impl Recorder {
         })
     }
 
-    fn gap(
+    pub(crate) fn gap(
         &mut self,
         stats: &mut PacketStats,
         start_ms: u64,
