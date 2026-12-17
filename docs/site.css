@@ -1,7 +1,7 @@
 :root {
-  --ink: #1d1c19;
-  --paper: #fffcf5;
-  --red: #dd6417;
+  --ink: #1d1c1b;
+  --paper: #fff1d6;
+  --red: #ef3408;
   --rule: #27201545;
   --mono: FrontMono, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
   color: var(--ink);
@@ -14,7 +14,7 @@ body, h1, h2, h3, ul, pre, .label { margin: 0; }
 a { color: inherit; text-underline-offset: .18em; }
 a:hover { color: #b42c0a; }
 button { font: inherit; color: inherit; cursor: pointer; }
-:focus-visible { outline: 3px solid #0871c9; outline-offset: 4px; }
+:focus-visible { outline: 3px solid #a42603; outline-offset: 4px; }
 ::selection { color: white; background: #ad3214; }
 .wrap { width: min(88%, 1160px); margin-inline: auto; }
 .symbols { position: absolute; width: 0; height: 0; }
@@ -86,7 +86,7 @@ code, pre { font-family: var(--mono); font-size: .9em; }
 .console code { display: block; white-space: pre-wrap; overflow-wrap: anywhere; padding-right: 68px; }
 .examples .console code::before { content: "$ "; color: #ff714a; }
 .console pre { margin-top: 19px; line-height: 1.8; overflow: auto; min-height: 5.4em; }
-.console b { color: #94d9d4; }
+.console b { color: #ffcb6b; }
 .console strong { color: #ff7954; }
 .copy {
   display: flex;

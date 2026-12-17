@@ -24,15 +24,15 @@
 }
 
 .front {
-  --ink: #241f19;
-  --text: #504b44;
-  --paper: #fffcf5;
-  --rule: #e2dbce;
-  --accent: #e37924;
-  --soft: #ffad53;
-  --link: #8b3c05;
-  --wash: #fcf3e5;
-  background: var(--paper);
+  --ink: #1d1c1b;
+  --text: #463628;
+  --paper: #fff1d6;
+  --rule: #dfc39d;
+  --accent: #ef3408;
+  --soft: #f9dfb4;
+  --link: #a42603;
+  --wash: #ffe4b9;
+  background: radial-gradient(ellipse at 75% 34%, #ffdb9e88, transparent 56%), var(--paper);
   color: var(--ink);
   color-scheme: light;
   font: 17px/1.55 FrontSans, system-ui, sans-serif;
@@ -52,19 +52,20 @@
 .front :is(code, kbd) { font: 500 .9em/1.5 FrontMono, monospace; }
 .front .frame { width: min(1160px, 88%); margin-inline: auto; }
 .front .glyph { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; }
-.front .mast { border-bottom: 1px solid var(--rule); }
+.front .mast { border-bottom: 1px solid var(--rule); background: var(--paper); }
 .front .rail, .front .mark, .front .menu, .front .repo, .front .cta, .front .buttons,
 .front .hint, .front .tag, .front .foot { display: flex; align-items: center; }
 .front .rail { min-height: 84px; gap: clamp(22px, 4vw, 64px); font-weight: 600; font-size: 16px; }
 .front .mark { gap: 10px; font: 600 23px/1.08 FrontMono, monospace; letter-spacing: -.05em; }
-.front .mark img { height: 42px; width: 42px; object-fit: contain; }
+.front .mark img:first-child { background: #ed3309; border-radius: 50%; }
+.front .mark .wordmark { width: clamp(95px, 13vw, 130px); height: auto; }
 .front .menu { gap: clamp(20px, 3vw, 46px); margin-left: auto; }
-.front .repo, .front .cta { gap: 10px; border: 1px solid #b5aea2; border-radius: 9px; font-weight: 600; line-height: 1.4; }
+.front .repo, .front .cta { gap: 10px; border: 1px solid #a39074; border-radius: 9px; font-weight: 600; line-height: 1.4; }
 .front .repo { padding: 9px 15px; }
 .front .repo .glyph { width: 15px; }
 .front .rail :is(.repo, .mark):hover, .front .cta:hover { color: var(--ink); text-decoration: none; }
 .front .repo:hover, .front .cta:hover { background: var(--wash); border-color: var(--ink); }
-.front .intro-grid { display: grid; grid-template-columns: 51% 49%; align-items: center; padding-block: clamp(64px, 6vw, 94px); }
+.front .intro-grid { position: relative; display: grid; grid-template-columns: 51% 49%; align-items: center; padding-block: clamp(64px, 6vw, 94px); }
 .front .pitch { position: relative; z-index: 1; }
 .front .tag {
   width: fit-content;
@@ -81,25 +82,46 @@
 .front h1 { margin: 24px 0 30px; font-size: clamp(46px, 5.38vw, 74px); letter-spacing: -.046em; line-height: 1.055; }
 .front h1 span { position: relative; display: inline-block; }
 .front h1 svg { position: absolute; width: 103%; height: .22em; bottom: -.115em; left: -1%; color: var(--accent); z-index: -1; }
-.front .pitch p { max-width: 26.4em; font-size: clamp(17px, 1.5vw, 20px); line-height: 1.55; }
+.front .pitch p { max-width: min(94%, 26.4em); font-size: clamp(17px, 1.5vw, 20px); line-height: 1.55; }
 .front .buttons { flex-wrap: wrap; margin-block: 30px 16px; gap: 14px; }
-.front .cta { padding: 13px 22px; background: #fffefa; justify-content: center; }
-.front .main-action { background: var(--soft); border-color: var(--accent); box-shadow: 0 2px var(--accent); }
-.front .main-action:hover { background: color-mix(in srgb, var(--soft) 72%, white); border-color: var(--accent); }
+.front .cta { padding: 13px 22px; background: #fff7e6; justify-content: center; }
+.front .main-action { background: #c92c06; border-color: #b72807; color: white; box-shadow: 0 2px #8b240a; }
+.front .main-action:hover { background: #a32304; color: white; border-color: #a32304; }
 .front .cta:active { transform: translateY(1px); box-shadow: none; }
-.front .hint { gap: 9px; color: #615a50; font: 500 14px/1.5 FrontMono, monospace; min-height: 36px; }
+.front .hint { gap: 9px; color: var(--text); font: 500 14px/1.5 FrontMono, monospace; min-height: 36px; }
 .front .hint code { font-size: inherit; overflow-wrap: anywhere; }
 .front .hint .glyph { color: var(--link); }
-.front .art { position: relative; margin-inline: -8% -7%; pointer-events: none; }
+/* Keep the shark, sun and breaking waves from the banner. Its wordmark lives in the header. */
+main > .front { overflow: clip; }
+.front .art {
+  position: absolute;
+  bottom: 0;
+  right: max(-210px, (100% - 100vw) / 2);
+  width: min(55vw, 810px);
+  mask-image: linear-gradient(90deg, transparent, black 20%);
+  overflow: hidden;
+  aspect-ratio: 1.43;
+}
+/* Fill the small cutout in the sun where the original lettering meets it. */
 .front .art::before {
   content: "";
   position: absolute;
-  z-index: -1;
-  inset: -12% 0;
-  background: radial-gradient(color-mix(in srgb, var(--accent) 35%, var(--paper)) 1px, transparent 1.3px) center / 18px 18px;
-  mask-image: radial-gradient(ellipse, black 20%, transparent 72%);
+  width: 62%;
+  aspect-ratio: 1;
+  top: .3%;
+  left: 28.4%;
+  border-radius: 50%;
+  background: var(--accent);
+  clip-path: inset(14% 93% 39% 0);
 }
-.front .art img { display: block; width: 100%; height: auto; aspect-ratio: 3/2; object-fit: contain; }
+.front .art img {
+  position: absolute;
+  right: 0;
+  width: auto;
+  height: 100%;
+  max-width: none;
+  clip-path: polygon(0 100%, 0 66%, 52.6% 66%, 56.4% 32%, 53% 32%, 53% 0, 100% 0, 100% 100%);
+}
 .front .walk { padding-block: 56px 66px; background: var(--wash); border-block: 1px solid var(--rule); text-align: center; }
 .front .walk h2 { display: flex; align-items: center; justify-content: center; gap: 20px; }
 .front .walk h2::before, .front .walk h2::after { content: ""; width: 54px; height: 10px; border-bottom: 3px solid var(--accent); border-radius: 60%; transform: translateY(-4px) rotate(5deg); }
@@ -127,14 +149,14 @@
   .front .rail { flex-wrap: wrap; justify-content: space-between; gap: 10px; padding: 16px 0 12px; font-size: 15px; }
   .front .menu { order: 1; width: 100%; justify-content: space-between; gap: 5px; }
   .front .repo { padding: 7px 10px; gap: 6px; }
-  .front .mark img { height: 36px; width: 36px; }
-  .front .intro-grid { grid-template-columns: 1fr; padding-block: 42px 32px; gap: 24px; }
+  .front .mark img:first-child { height: 36px; width: 36px; }
+  .front .intro-grid { grid-template-columns: minmax(0, 1fr); padding-block: 42px 0; gap: 24px; }
   .front h1 { font-size: min(10.55vw, 60px); margin: 20px 0 24px; }
   .front .pitch p { max-width: none; }
   .front .buttons { margin-block: 24px 12px; gap: 9px; }
   .front .cta { font-size: clamp(14px, 4.1vw, 16px); padding-inline: 3.6%; gap: 7px; }
   .front .hint { font-size: min(3.55vw, 14px); gap: 5px; }
-  .front .art { margin-inline: -4%; }
+  .front .art { position: relative; width: min(100vw, 680px); right: auto; margin-inline: calc(50% - min(50vw, 340px)); }
   .front .walk { padding-block: 46px; }
   .front .walk h2 { gap: 10px; }
   .front .walk h2::before, .front .walk h2::after { width: 30px; }
@@ -149,7 +171,10 @@
   .front .cta { padding: 11px 9px; font-size: 13px; gap: 5px; }
 }
 
-.front .mark img { background: #e33910; border-radius: 50%; }
 @media (min-width: 781px) {
   .front h1 { font-size: min(5.15vw, 70px); }
+}
+
+@media (min-width: 1581px) {
+  .front .art { mask-image: linear-gradient(90deg, transparent, black 20% 88%, transparent); }
 }
