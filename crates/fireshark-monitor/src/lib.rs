@@ -1,0 +1,331 @@
+//! Explicitly authorized monitoring. The capture helper owns the only live handle.
+mod source;
+mod worker;
+
+use fireshark_core::Frame;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::fs::{File, OpenOptions};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum Error {
+    #[error("{0}")]
+    Invalid(&'static str),
+    #[error("{0}")]
+    Worker(String),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+    #[error(transparent)]
+    Capture(#[from] fireshark_file::CaptureError),
+}
+pub type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, tag = "kind", rename_all = "snake_case")]
+pub enum Source {
+    Live {
+        interface: String,
+        bpf: String,
+    },
+    Replay {
+        path: PathBuf,
+        #[serde(default)]
+        delay_ms: u64,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Grant {
+    pub directory: PathBuf,
+    pub source: Source,
+    pub duration_secs: u32,
+    pub snaplen: u32,
+    #[serde(default)]
+    pub max_packets: Option<u64>,
+    #[serde(default = "capacity")]
+    pub queue_capacity: usize,
+}
+fn capacity() -> usize {
+    256
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Launch {
+    pub grant: Grant,
+    allow_live: bool,
+}
+
+impl Launch {
+    pub fn load(path: &Path, allow_live: bool) -> Result<Self> {
+        let file = File::open(path)?;
+        if !file.metadata()?.is_file() || file.metadata()?.len() > 65536 {
+            return Err(Error::Invalid("invalid monitor grant file"));
+        }
+        let grant: Grant = serde_json::from_reader(file.take(65537))?;
+        let launch = Self { grant, allow_live };
+        launch.validate()?;
+        Ok(launch)
+    }
+
+    fn validate(&self) -> Result<()> {
+        let g = &self.grant;
+        if !g.directory.is_absolute() {
+            return Err(Error::Invalid("monitor directory must be absolute"));
+        }
+        if !(1..=86400).contains(&g.duration_secs)
+            || !(64..=65535).contains(&g.snaplen)
+            || g.max_packets == Some(0)
+            || !(1..=1024).contains(&g.queue_capacity)
+        {
+            return Err(Error::Invalid(
+                "expected 1–86400 seconds, snaplen 64–65535, positive packet limit and queue capacity 1–1024",
+            ));
+        }
+        match &g.source {
+            Source::Live { interface, bpf } => {
+                if !self.allow_live {
+                    return Err(Error::Invalid("live capture requires --allow-live"));
+                }
+                if interface.is_empty()
+                    || interface.len() > 15
+                    || !interface
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                    || interface == "any"
+                {
+                    return Err(Error::Invalid("select one named interface"));
+                }
+                if bpf.trim().is_empty() || bpf.len() > 4096 || bpf.chars().any(char::is_control) {
+                    return Err(Error::Invalid(
+                        "provide a nonempty BPF expression of at most 4096 bytes",
+                    ));
+                }
+                if !cfg!(target_os = "macos") {
+                    return Err(Error::Invalid("live capture is available on macOS only"));
+                }
+            }
+            Source::Replay { path, delay_ms } if !path.is_absolute() || *delay_ms > 1000 => {
+                return Err(Error::Invalid(
+                    "replay needs an absolute path and delay_ms <= 1000",
+                ));
+            }
+            Source::Replay { .. } => {}
+        }
+        Ok(())
+    }
+
+    /// The worker receives the validated grant by pipe. It never rereads a
+    /// caller-controlled policy path after authorization.
+    pub fn start(&self) -> Result<Status> {
+        self.validate()?;
+        let mut cmd = Command::new(std::env::current_exe()?);
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
+        let mut child = cmd
+            .arg(WORKER)
+            .env_clear()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let input = child
+            .stdin
+            .take()
+            .ok_or(Error::Invalid("worker input unavailable"))?;
+        serde_json::to_writer(input, &self)?;
+        let out = child
+            .stdout
+            .take()
+            .ok_or(Error::Invalid("worker output unavailable"))?;
+        let (send, recv) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            let result = BufReader::new(out.take(65536))
+                .read_line(&mut line)
+                .map(|_| line);
+            let _ = send.send(result);
+        });
+        let result = recv.recv_timeout(Duration::from_secs(10));
+        if result.is_err() {
+            let _ = child.kill();
+        }
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        let line = result.map_err(|_| Error::Invalid("monitor did not start in time"))??;
+        let reply: std::result::Result<Status, String> = serde_json::from_str(&line)?;
+        reply.map_err(Error::Worker)
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct Status {
+    pub id: String,
+    pub state: String,
+    pub live: bool,
+    pub started_ms: u64,
+    pub elapsed_ms: u64,
+    pub received: u64,
+    pub processed: u64,
+    pub captured_bytes: u64,
+    pub wire_bytes: u64,
+    pub truncated: u64,
+    pub queue_loss: u64,
+    pub decode_failures: u64,
+    pub kernel: Option<source::Kernel>,
+    pub error: Option<String>,
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+fn private_dir(dir: &Path, create: bool) -> Result<()> {
+    if create && !dir.try_exists()? {
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.create(dir)?;
+    }
+    let m = dir.symlink_metadata()?;
+    if !m.is_dir() {
+        return Err(Error::Invalid("monitor path must be a private directory"));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // SAFETY: geteuid has no arguments or preconditions.
+        if m.uid() != unsafe { libc::geteuid() } || m.mode() & 0o077 != 0 {
+            return Err(Error::Invalid(
+                "monitor directory must be owner-only (0700)",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn lease(dir: &Path, create: bool) -> Result<File> {
+    private_dir(dir, create)?;
+    let mut options = OpenOptions::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    Ok(options
+        .create(create)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(dir.join("worker.lock"))?)
+}
+
+fn write_json(dir: &Path, name: &str, v: &impl Serialize) -> Result<()> {
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    serde_json::to_writer(&mut file, v)?;
+    file.persist(dir.join(name)).map_err(|e| e.error)?;
+    Ok(())
+}
+
+pub fn status(dir: &Path) -> Result<Status> {
+    let lock = lease(dir, false)?;
+    let mut s: Status = serde_json::from_reader(File::open(dir.join("status.json"))?.take(65536))?;
+    if s.state == "running" && lock.try_lock().is_ok() {
+        s.state = "interrupted".into();
+    }
+    Ok(s)
+}
+
+pub fn stop(dir: &Path) -> Result<Status> {
+    let current = status(dir)?;
+    if current.state != "running" {
+        return Ok(current);
+    }
+    write_json(dir, "stop.json", &current.id)?;
+    let start = Instant::now();
+    loop {
+        let s = status(dir)?;
+        if s.id != current.id {
+            return Err(Error::Invalid("monitor generation changed"));
+        }
+        if s.state != "running" {
+            return Ok(s);
+        }
+        if start.elapsed() > Duration::from_secs(5) {
+            return Err(Error::Invalid(
+                "stop requested; check status for final counters",
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    }
+}
+
+const WORKER: &str = "__fireshark_monitor_worker";
+/// Run before starting any command parser or MCP runtime.
+pub fn worker_entry() -> bool {
+    if std::env::args_os().nth(1).as_deref() != Some(std::ffi::OsStr::new(WORKER)) {
+        return false;
+    }
+    let mut announced = false;
+    let result = worker::run(&mut announced);
+    if !announced && let Err(err) = result {
+        let message: std::result::Result<(), _> = Err(err.to_string());
+        let _ = serde_json::to_writer(std::io::stdout(), &message);
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn permission_is_separate_from_policy_and_all_limits_are_checked() {
+        let mut grant:Grant=serde_json::from_str(r#"{"directory":"/tmp/monitor","duration_secs":5,"snaplen":128,"source":{"kind":"live","interface":"lo0","bpf":"udp"}}"#).unwrap();
+        assert!(
+            Launch {
+                grant: grant.clone(),
+                allow_live: false
+            }
+            .validate()
+            .is_err()
+        );
+        for (seconds, snap, queue) in [
+            (0, 128, 100),
+            (86401, 128, 100),
+            (1, 63, 100),
+            (1, 65536, 100),
+            (1, 128, 0),
+            (1, 128, 1025),
+        ] {
+            grant.duration_secs = seconds;
+            grant.snaplen = snap;
+            grant.queue_capacity = queue;
+            assert!(
+                Launch {
+                    grant: grant.clone(),
+                    allow_live: true
+                }
+                .validate()
+                .is_err()
+            );
+        }
+    }
+}

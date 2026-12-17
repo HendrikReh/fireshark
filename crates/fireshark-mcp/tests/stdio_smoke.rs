@@ -14,6 +14,55 @@ fn request(name: &'static str, args: serde_json::Value) -> CallToolRequestParams
 }
 
 #[tokio::test]
+async fn monitoring_uses_only_an_operator_grant_and_start_is_one_shot() {
+    let dir = tempfile::tempdir().unwrap();
+    let policy = dir.path().join("policy");
+    let source = support::repo_root().join("fixtures/smoke/apple-history.pcapng");
+    std::fs::write(
+        &policy,
+        serde_json::to_vec(&serde_json::json!({
+            "directory":dir.path().join("monitor"),"duration_secs":10,"snaplen":128,
+            "source":{"kind":"replay","path":source,"delay_ms":400}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
+    let client = ().serve(transport).await.unwrap();
+    let start = || request("start_monitor", serde_json::json!({}));
+    assert!(client.call_tool(start()).await.is_err());
+    client.cancel().await.unwrap();
+
+    let mut cmd = Command::new(cargo_bin("fireshark-mcp"));
+    cmd.arg("--monitor-grant").arg(&policy);
+    let client = ().serve(TokioChildProcess::new(cmd).unwrap()).await.unwrap();
+    std::fs::write(&policy, b"{}").unwrap();
+    let s = client
+        .call_tool(start())
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(s["live"], false);
+    let state = client
+        .call_tool(request("monitor_status", serde_json::json!({})))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(state["id"], s["id"]);
+    let stop = client
+        .call_tool(request("stop_monitor", serde_json::json!({})))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(stop["state"], "stopped");
+    assert!(client.call_tool(start()).await.is_err());
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
 async fn index_operations_work_without_opening_a_packet_session() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("index");

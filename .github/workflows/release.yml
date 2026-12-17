@@ -40,7 +40,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Build release binaries
-        run: cargo build --release -p fireshark-cli -p fireshark-mcp
+        run: cargo build --release -p fireshark-cli -p fireshark-mcp -p fireshark-collector
 
       - name: Package artifact
         env:
@@ -50,6 +50,7 @@ jobs:
           zip -j "${ARCHIVE}" \
             target/release/fireshark \
             target/release/fireshark-mcp \
+            target/release/fireshark-collector \
             LICENSE
           echo "ARCHIVE=${ARCHIVE}" >> "$GITHUB_ENV"
 

@@ -40,7 +40,7 @@ impl ServerHandler for FiresharkMcpServer {
     fn get_info(&self) -> ServerInfo {
         ServerInfo {
             instructions: Some(
-                "Offline packet-capture analysis and security-audit tools for .pcap and .pcapng files."
+                "Offline analysis with optional monitoring restricted to a server-supplied grant."
                     .into(),
             ),
             capabilities: ServerCapabilities::builder().enable_tools().build(),
@@ -51,13 +51,25 @@ impl ServerHandler for FiresharkMcpServer {
 
 #[derive(Clone)]
 pub struct FiresharkMcpServer {
+    grant: Option<std::sync::Arc<fireshark_monitor::Launch>>,
+    used: std::sync::Arc<std::sync::atomic::AtomicBool>,
     tools: ToolService,
     tool_router: ToolRouter<Self>,
 }
 
 impl FiresharkMcpServer {
+    fn grant(&self) -> Result<std::sync::Arc<fireshark_monitor::Launch>, ErrorData> {
+        self.grant.clone().ok_or_else(|| {
+            ErrorData::invalid_params(
+                "monitoring disabled; server operator must provide --monitor-grant",
+                None,
+            )
+        })
+    }
     pub fn new() -> Self {
         Self {
+            grant: None,
+            used: Default::default(),
             tools: ToolService::new_default(),
             tool_router: Self::tool_router(),
         }
@@ -72,6 +84,32 @@ impl Default for FiresharkMcpServer {
 
 #[tool_router(router = tool_router)]
 impl FiresharkMcpServer {
+    #[tool(
+        description = "Start the one monitor pre-authorized by the server operator. No source overrides are accepted."
+    )]
+    async fn start_monitor(&self) -> McpResult<fireshark_monitor::Status> {
+        let grant = self.grant()?;
+        if self.used.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return Err(ErrorData::invalid_params(
+                "monitor start grant has already been used",
+                None,
+            ));
+        }
+        monitor_call(move || grant.start()).await
+    }
+
+    #[tool(description = "Read loss and monitoring state for the operator-selected directory.")]
+    async fn monitor_status(&self) -> McpResult<fireshark_monitor::Status> {
+        let grant = self.grant()?;
+        monitor_call(move || fireshark_monitor::status(&grant.grant.directory)).await
+    }
+
+    #[tool(description = "Stop the operator-authorized monitor and wait for its final counters.")]
+    async fn stop_monitor(&self) -> McpResult<fireshark_monitor::Status> {
+        let grant = self.grant()?;
+        monitor_call(move || fireshark_monitor::stop(&grant.grant.directory)).await
+    }
+
     #[tool(
         description = "Create a new private SQLite index for immutable offline segments in the supplied order. Requires an explicit new output path and never overwrites existing files."
     )]
@@ -607,7 +645,25 @@ async fn indexed<T: Send + 'static>(
 }
 
 pub async fn run_stdio() -> Result<(), Box<dyn std::error::Error>> {
-    let server = FiresharkMcpServer::new().serve(stdio()).await?;
+    serve_with_grant(None).await
+}
+
+async fn monitor_call<T: Send + 'static>(
+    f: impl FnOnce() -> fireshark_monitor::Result<T> + Send + 'static,
+) -> McpResult<T> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
+        .map(Json)
+        .map_err(|e| ErrorData::invalid_params(e.to_string(), None))
+}
+
+pub async fn serve_with_grant(
+    grant: Option<fireshark_monitor::Launch>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut service = FiresharkMcpServer::new();
+    service.grant = grant.map(std::sync::Arc::new);
+    let server = service.serve(stdio()).await?;
     server.waiting().await?;
     Ok(())
 }

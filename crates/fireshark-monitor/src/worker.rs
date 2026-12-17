@@ -1,0 +1,143 @@
+use super::*;
+use fireshark_dissectors::decode_frame;
+use source::{Counters, enqueue};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::mpsc::{self, RecvTimeoutError};
+
+pub(super) fn run(announced: &mut bool) -> Result<()> {
+    let launch: Launch = serde_json::from_reader(std::io::stdin().lock().take(128 * 1024))?;
+    launch.validate()?;
+    let grant = launch.grant;
+    let dir = &grant.directory;
+    let lock = lease(dir, true)?;
+    lock.try_lock()
+        .map_err(|_| Error::Invalid("monitor directory is busy"))?;
+    let mut feed = grant.open()?;
+    let start = Instant::now();
+    let mut status = Status {
+        id: format!("{}-{}", now_ms(), std::process::id()),
+        state: "running".into(),
+        live: feed.child.is_some(),
+        started_ms: now_ms(),
+        elapsed_ms: 0,
+        received: 0,
+        processed: 0,
+        captured_bytes: 0,
+        wire_bytes: 0,
+        truncated: 0,
+        queue_loss: 0,
+        decode_failures: 0,
+        kernel: None,
+        error: None,
+    };
+    write_json(dir, "status.json", &status)?;
+    let ready: std::result::Result<&Status, String> = Ok(&status);
+    writeln!(std::io::stdout(), "{}", serde_json::to_string(&ready)?)?;
+    *announced = true;
+    let mut child = feed.child.take();
+    let counters = Arc::new(Counters::default());
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (send, recv) = mpsc::sync_channel(grant.queue_capacity);
+    let task = std::thread::spawn({
+        let counters = counters.clone();
+        let cancel = cancel.clone();
+        let limit = if child.is_some() {
+            None
+        } else {
+            grant.max_packets
+        };
+        move || -> Result<()> {
+            while !cancel.load(Relaxed) {
+                let Some(frame) = feed.source.next_record(&counters)? else {
+                    break;
+                };
+                if !enqueue(&send, frame, &counters)
+                    || limit == Some(counters.received.load(Relaxed))
+                {
+                    break;
+                }
+                if !feed.delay.is_zero() {
+                    std::thread::park_timeout(feed.delay);
+                }
+            }
+            Ok(())
+        }
+    });
+    let update = |s: &mut Status| {
+        s.received = counters.received.load(Relaxed);
+        s.queue_loss = counters.queue_loss.load(Relaxed);
+        s.elapsed_ms = start.elapsed().as_millis() as u64;
+        s.kernel = counters.kernel.lock().ok().and_then(|k| k.clone());
+    };
+    let mut stopping = false;
+    let mut checkpoint = Instant::now();
+    let mut error = None;
+    let mut last_counts = (0, None);
+    loop {
+        match recv.recv_timeout(Duration::from_millis(250)) {
+            Ok(f) => {
+                status.processed += 1;
+                status.captured_bytes += f.captured_len() as u64;
+                status.wire_bytes += f.original_len() as u64;
+                status.truncated += u64::from(f.captured_len() < f.original_len());
+                if decode_frame(&f).is_err() {
+                    status.decode_failures += 1;
+                }
+            }
+            Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        if !stopping && (checkpoint.elapsed() >= Duration::from_millis(250) || error.is_some()) {
+            checkpoint = Instant::now();
+            let stop = File::open(dir.join("stop.json"))
+                .ok()
+                .and_then(|v| serde_json::from_reader::<_, String>(v.take(256)).ok());
+            update(&mut status);
+            let counts = (
+                status.received,
+                status
+                    .kernel
+                    .as_ref()
+                    .map(|k| (k.received, k.dropped, k.interface_dropped)),
+            );
+            if counts != last_counts {
+                if let Err(e) = write_json(dir, "status.json", &status) {
+                    error = Some(e);
+                }
+                last_counts = counts;
+            }
+            if stop.as_ref() == Some(&status.id)
+                || start.elapsed().as_secs() >= u64::from(grant.duration_secs)
+                || now_ms().saturating_sub(status.started_ms)
+                    >= 1000 * u64::from(grant.duration_secs)
+                || error.is_some()
+            {
+                stopping = true;
+                if let Some(c) = &mut child {
+                    drop(c.stdin.take());
+                } else {
+                    cancel.store(true, Relaxed);
+                    task.thread().unpark();
+                }
+            }
+        }
+    }
+    let finished = task
+        .join()
+        .map_err(|_| Error::Invalid("capture reader failed"))
+        .and_then(|res| res);
+    if let Some(mut c) = child {
+        drop(c.stdin.take());
+        if !c.wait()?.success() {
+            error = Some(Error::Invalid("collector stopped unexpectedly"));
+        }
+    }
+    if let Err(e) = finished {
+        error = Some(e);
+    }
+    update(&mut status);
+    status.state = if error.is_some() { "failed" } else { "stopped" }.into();
+    status.error = error.map(|e| e.to_string());
+    write_json(dir, "status.json", &status)?;
+    Ok(())
+}

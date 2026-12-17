@@ -5,6 +5,8 @@ license-file = "LICENSE"
 
 [workspace]
 members = [
+    "crates/fireshark-collector",
+    "crates/fireshark-monitor",
     "crates/fireshark-core",
     "crates/fireshark-dissectors",
     "crates/fireshark-file",

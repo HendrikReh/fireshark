@@ -10,6 +10,7 @@ mod history;
 mod index;
 mod issues;
 mod json;
+mod monitor;
 mod render;
 mod search;
 mod stats;
@@ -34,6 +35,9 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Control a permission-scoped capture or offline replay
+    #[command(subcommand)]
+    Monitor(monitor::Monitor),
     /// Build, verify and query indexes of immutable capture segments
     #[command(subcommand)]
     Index(index::IndexCommand),
@@ -194,9 +198,13 @@ fn require_native(backend: &str, command_name: &str) -> Result<(), Box<dyn std::
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if fireshark_monitor::worker_entry() {
+        return Ok(());
+    }
     let cli = Cli::parse();
 
     match cli.command {
+        Command::Monitor(action) => monitor::run(action)?,
         Command::Index(args) => index::run(args)?,
         Command::History(args) => history::run(args)?,
         Command::Case(command) => command.run()?,

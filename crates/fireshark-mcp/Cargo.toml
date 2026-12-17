@@ -9,6 +9,7 @@ name = "fireshark-mcp"
 path = "src/main.rs"
 
 [dependencies]
+fireshark-monitor = { path = "../fireshark-monitor" }
 fireshark-backend = { path = "../fireshark-backend" }
 fireshark-core = { path = "../fireshark-core" }
 fireshark-dissectors = { path = "../fireshark-dissectors" }
