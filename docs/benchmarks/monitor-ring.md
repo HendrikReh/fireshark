@@ -2,6 +2,8 @@
 
 The M4 Pro replayed 72 short offline workloads across two release builds. The updated recorder lost fewer frames in five of six workloads. Both builds recorded every paced 512-byte frame. Unpaced 1,500-byte traffic still overwhelmed the writer. The [raw observations](monitor-ring.jsonl) include the binary digests, counts, worker footprint, disk writes and batch sizes.
 
+The [follow-up recording profile](monitor-writer.md) measures the effect of reusing buffers and sealing each section in place.
+
 ## Method
 
 The baseline was commit `1a04d59`. Each build processed six repetitions of each size and pace, alternating which build ran first. Every repetition used 65,536 frames from the same deterministic UDP fixture and a new private recording directory. Both flow and packet history were enabled. The grants kept a 2,048-byte snapshot, 1,024-frame input queue, 16 MiB writer queue, 8 MiB flow database, 32 MiB packet database and 1 MiB segment limit.
