@@ -12,6 +12,51 @@ fn case() -> Command {
 }
 
 #[test]
+fn legacy_ethernet_replay_uses_original_fields_while_new_cases_check_apple_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = support::repo_root().join("fixtures/smoke/apple-processes.pcapng");
+    let file = dir.path().join("manifest.json");
+    case()
+        .arg("export")
+        .arg(&source)
+        .arg(&file)
+        .assert()
+        .success();
+    let mut json: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(json["schema_version"], 2);
+    assert_eq!(json["frames"][0]["frame"]["process"]["pid"], 52);
+    let verify = |manifest: &Value, success: bool| {
+        fs::write(&file, serde_json::to_vec(manifest).unwrap()).unwrap();
+        let result = case().arg("verify").arg(&source).arg(&file).assert();
+        if success {
+            result.success();
+        } else {
+            result.failure().stderr(contains("replay"));
+        }
+    };
+    verify(&json, true);
+    json["frames"][0]["frame"]["process"]["pid"] = 999.into();
+    verify(&json, false);
+    json["schema_version"] = 1.into();
+    verify(&json, false);
+
+    // This export predates interface-scoped streams. The two sections
+    // contributed to a single handshake finding in v0.11.
+    let mut legacy: Value = serde_json::from_slice(include_bytes!(
+        "../../../fixtures/smoke/apple-processes-v1.json"
+    ))
+    .unwrap();
+    assert_eq!(legacy["frames"][3]["stream_id"], 0);
+    assert_eq!(legacy["findings"].as_array().unwrap().len(), 1);
+    verify(&legacy, true);
+    legacy["frames"][3]["stream_id"] = 1.into();
+    verify(&legacy, false);
+    legacy["frames"][3]["stream_id"] = 0.into();
+    legacy["frames"][0]["frame"]["record_offset"] = 1.into();
+    verify(&legacy, false);
+}
+
+#[test]
 fn round_trip_is_reproducible_and_never_overwrites_sources() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("trace.pcap");

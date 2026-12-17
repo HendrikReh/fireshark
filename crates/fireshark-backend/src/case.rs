@@ -5,7 +5,8 @@ use thiserror::Error;
 
 use crate::{AnalyzedCapture, AuditEngine, FrameReference, VALID_PROFILES};
 
-const SCHEMA_VERSION: u32 = 1;
+const SCHEMA_VERSION: u32 = 2;
+const ETHERNET_SCHEMA: u32 = 1;
 // Bump whenever rule semantics or thresholds change, including between releases.
 const RULES_VERSION: &str = "native-audit-1";
 const TOOL_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -227,7 +228,7 @@ impl CaseManifest {
     }
 
     pub fn verify(&self, capture: &AnalyzedCapture) -> Result<CaseVerification, CaseError> {
-        if self.schema_version != SCHEMA_VERSION
+        if !matches!(self.schema_version, ETHERNET_SCHEMA | SCHEMA_VERSION)
             || self.tool_version != TOOL_VERSION
             || self.rules_version != RULES_VERSION
         {
@@ -237,7 +238,32 @@ impl CaseManifest {
         if source.sha256 != self.source_sha256 || source.bytes != self.source_bytes {
             return Err(CaseError::SourceChanged);
         }
-        let mut replay = Self::export(capture, self.query.clone())?;
+        let input = if self.schema_version == ETHERNET_SCHEMA {
+            capture.legacy_streams()
+        } else {
+            std::borrow::Cow::Borrowed(capture)
+        };
+        let mut replay = Self::export(&input, self.query.clone())?;
+        // Project the fresh result onto the evidence actually saved by v0.11.
+        // Leave the supplied manifest untouched. A changed coordinate, query
+        // result, stream assignment, rule or finding must still fail comparison.
+        if self.schema_version == ETHERNET_SCHEMA {
+            replay.schema_version = ETHERNET_SCHEMA;
+            for row in &mut replay.frames {
+                let frame = &mut row.frame;
+                if frame.link_type != 1 {
+                    return Err(CaseError::Replay);
+                }
+                frame.interface_name = None;
+                frame.process = Default::default();
+                frame.effective_process = Default::default();
+                frame.direction = Default::default();
+                frame.flow_id = None;
+                frame.service_class = None;
+                frame.metadata_flags = None;
+                frame.trace_tag = None;
+            }
+        }
         // The digest identifies a source even if the recipient renamed the file.
         // Keep the original display label consistent across every exported record.
         if let Some(first) = self.frames.first() {

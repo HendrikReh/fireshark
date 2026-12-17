@@ -277,6 +277,12 @@ retains decode issues. When present, pcapng capture filters retain their
 original encoding byte and data. Packet, interface and OS drop reports may
 overlap. A null `drop_reports` means loss is unknown.
 
+Schema 2 records interface names, link types and Apple packet metadata.
+Fireshark verifies schema 1 Ethernet cases using the original capture-wide
+stream IDs. Current analysis keeps streams separate by section and interface.
+It still checks the source hash, packet and stream mappings, query results
+and findings. New metadata cannot be verified against a case that omitted it.
+
 Verification reads the supplied capture, checks the digest and versions,
 and replays the queries. A successful run prints JSON with the reproduced
 findings. A mismatch exits with an error. A renamed copy can verify because

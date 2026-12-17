@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -112,6 +113,33 @@ impl AnalyzedCapture {
             endpoint_counts,
             tracker,
         }
+    }
+
+    /// Re-run stream assignment for a schema 1 replay. Only copy the retained
+    /// capture if packet IDs actually changed, leaving the MCP session intact.
+    pub(crate) fn legacy_streams(&self) -> Cow<'_, Self> {
+        let mut tracker = StreamTracker::new();
+        let ids: Vec<_> = self
+            .packets
+            .iter()
+            .map(|p| tracker.assign_legacy(p))
+            .collect();
+        if ids
+            .iter()
+            .zip(&self.packets)
+            .all(|(id, p)| *id == p.stream_id())
+        {
+            return Cow::Borrowed(self);
+        }
+        let mut legacy = self.clone();
+        legacy.tracker = tracker;
+        legacy.packets = legacy
+            .packets
+            .into_iter()
+            .zip(ids)
+            .map(|(p, id)| p.with_stream_id(id))
+            .collect();
+        Cow::Owned(legacy)
     }
 
     pub fn packets(&self) -> &[DecodedFrame] {

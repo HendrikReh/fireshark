@@ -137,6 +137,28 @@ impl StreamTracker {
     /// Returns `None` if the packet has no IP + transport layer pair
     /// (e.g. ARP, ICMP-only, or Ethernet-only).
     pub fn assign(&mut self, decoded: &DecodedFrame) -> Option<u32> {
+        // A tuple may be observed on both sides of a VPN or reused by a
+        // subsequent section. Never splice those observations in reassembly.
+        let (section, interface) = decoded
+            .frame()
+            .origin()
+            .map(|o| (o.section_id, o.interface_id))
+            .unwrap_or_default();
+        self.assign_scoped(decoded, section, interface)
+    }
+
+    /// Reproduce the capture-wide stream IDs saved in schema 1 Ethernet cases.
+    /// Use a separate tracker for this replay so it cannot affect live analysis.
+    pub fn assign_legacy(&mut self, decoded: &DecodedFrame) -> Option<u32> {
+        self.assign_scoped(decoded, 0, 0)
+    }
+
+    fn assign_scoped(
+        &mut self,
+        decoded: &DecodedFrame,
+        section: u32,
+        interface: u32,
+    ) -> Option<u32> {
         let (src, dst, protocol) = decoded.packet().transport_endpoints()?;
         let key = StreamKey::new(src.ip(), src.port(), dst.ip(), dst.port(), protocol);
 
@@ -149,13 +171,6 @@ impl StreamTracker {
                 _ => None,
             });
         let side = usize::from((src.ip(), src.port()) != (key.addr_lo, key.port_lo));
-        // A tuple may be observed on both sides of a VPN or reused by a
-        // subsequent section. Never splice those observations in reassembly.
-        let (section, interface) = decoded
-            .frame()
-            .origin()
-            .map(|o| (o.section_id, o.interface_id))
-            .unwrap_or_default();
         let scoped_key = (section, interface, key.clone());
         let active = self.streams.get_mut(&scoped_key);
         let id = if let Some(active) = active
