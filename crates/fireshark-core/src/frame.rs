@@ -1,5 +1,6 @@
 //! Captured frame metadata and builder.
 
+use std::borrow::Cow;
 use std::time::Duration;
 
 /// Section-local capture interface. The numeric value is the file LINKTYPE.
@@ -74,7 +75,7 @@ pub struct Frame {
     original_len: usize,
     origin: Option<FrameOrigin>,
     timestamp: Option<Duration>,
-    protocol: String,
+    protocol: Cow<'static, str>,
     data: Vec<u8>,
 }
 
@@ -86,7 +87,7 @@ impl Frame {
             original_len: None,
             origin: None,
             timestamp: None,
-            protocol: String::from("UNKNOWN"),
+            protocol: Cow::Borrowed("UNKNOWN"),
             data: Vec::new(),
         }
     }
@@ -119,7 +120,11 @@ impl Frame {
     /// Heap capacity owned exclusively by this frame. Shared capture
     /// metadata and the frame structure itself are accounted separately.
     pub fn owned_buffer_bytes(&self) -> usize {
-        self.data.capacity() + self.protocol.capacity()
+        self.data.capacity()
+            + match &self.protocol {
+                Cow::Borrowed(_) => 0,
+                Cow::Owned(name) => name.capacity(),
+            }
     }
 
     /// Raw frame bytes.
@@ -135,7 +140,7 @@ pub struct FrameBuilder {
     original_len: Option<usize>,
     origin: Option<FrameOrigin>,
     timestamp: Option<Duration>,
-    protocol: String,
+    protocol: Cow<'static, str>,
     data: Vec<u8>,
 }
 
@@ -165,7 +170,7 @@ impl FrameBuilder {
 
     /// Set the link-layer protocol name.
     pub fn protocol(mut self, protocol: impl Into<String>) -> Self {
-        self.protocol = protocol.into();
+        self.protocol = Cow::Owned(protocol.into());
         self
     }
 

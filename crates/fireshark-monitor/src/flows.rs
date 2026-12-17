@@ -307,10 +307,12 @@ impl Flows {
         };
         totals.frames += 1;
         totals.wire_bytes += frame.original_len() as u64;
-        if let Some(flags) = packet.layers().iter().rev().find_map(|l| match l {
-            Layer::Tcp(t) => Some(t.flags),
-            _ => None,
-        }) {
+        if proto == 6
+            && let Some(flags) = packet.layers().iter().rev().find_map(|l| match l {
+                Layer::Tcp(t) => Some(t.flags),
+                _ => None,
+            })
+        {
             row.saw_syn |= flags.syn;
             row.saw_fin |= flags.fin;
             row.saw_reset |= flags.rst;

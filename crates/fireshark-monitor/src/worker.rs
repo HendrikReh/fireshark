@@ -1,5 +1,5 @@
 use super::*;
-use fireshark_dissectors::decode_frame;
+use fireshark_dissectors::decode_frame_into;
 use source::{Counters, enqueue};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -57,6 +57,7 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
     let (send, recv) = mpsc::sync_channel(grant.queue_capacity);
     let task = std::thread::spawn({
         let counters = counters.clone();
+        let recording = packets.is_some();
         let cancel = cancel.clone();
         let limit = if child.is_some() {
             None
@@ -101,7 +102,10 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
                         break;
                     }
                 }
-                if !enqueue(&send, frame, &counters)
+                // Timestamp receipt before queueing. Decoding delays must not
+                // shift the recording window or the interval selected by a pin.
+                let received_ms = recording.then(now_ms);
+                if !enqueue(&send, frame, received_ms, &counters)
                     || limit == Some(counters.received.load(Relaxed))
                 {
                     break;
@@ -122,6 +126,7 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
     let mut stopping = false;
     let mut checkpoint = Instant::now();
     let mut error = None;
+    let mut packet = fireshark_core::Packet::default();
     let mut last_counts = (0, 0, None, None, None);
     loop {
         // Avoid setting up a timeout for each frame in an incoming burst.
@@ -131,15 +136,14 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
             Err(mpsc::TryRecvError::Empty) => recv.recv_timeout(Duration::from_millis(250)),
         };
         match next {
-            Ok(f) => {
+            Ok((f, arrived)) => {
                 status.processed += 1;
                 status.captured_bytes += f.captured_len() as u64;
                 status.wire_bytes += f.original_len() as u64;
                 status.truncated += u64::from(f.captured_len() < f.original_len());
-                let arrived = packets.as_ref().map(|_| now_ms());
-                match decode_frame(&f) {
+                match decode_frame_into(&f, &mut packet) {
                     Err(_) => status.decode_failures += 1,
-                    Ok(packet) => {
+                    Ok(()) => {
                         if let (Some(store), Some(stats)) = (&mut flows, &mut status.flows)
                             && let Err(e) = store.observe(&f, &packet, &status.id, stats)
                         {
@@ -149,7 +153,7 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
                     }
                 }
                 if let (Some(writer), Some(ts)) = (&mut packets, arrived)
-                    && let Err(e) = writer.push(f, ts)
+                    && let Err(e) = writer.push(&f, ts)
                 {
                     error = Some(e);
                 }
@@ -243,4 +247,49 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
     status.error = error.map(|e| e.to_string());
     write_json(dir, "status.json", &status)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fireshark_core::Packet;
+    use fireshark_dissectors::decode_frame;
+
+    #[test]
+    fn decoder_reuse_preserves_dissection_and_clears_previous_results() {
+        let mut packet = Packet::default();
+        for name in [
+            "cleartext-observations.pcap",
+            "apple-history.pcapng",
+            "mixed-interfaces.pcapng",
+            "minimal.pcap",
+        ] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/smoke")
+                .join(name);
+            for f in fireshark_file::CaptureReader::open(path).unwrap() {
+                let f = f.unwrap();
+                match decode_frame(&f) {
+                    Ok(expected) => {
+                        decode_frame_into(&f, &mut packet).unwrap();
+                        assert_eq!(packet, expected);
+                        let ptr = packet.layers().as_ptr();
+                        decode_frame_into(&f, &mut packet).unwrap();
+                        assert_eq!(packet.layers().as_ptr(), ptr);
+                        assert_eq!(packet, expected);
+                    }
+                    Err(e) => {
+                        assert_eq!(
+                            decode_frame_into(&f, &mut packet).unwrap_err().to_string(),
+                            e.to_string()
+                        );
+                        assert_eq!(packet, Packet::default());
+                    }
+                }
+            }
+        }
+        let truncated = Frame::builder().data(vec![0; 3]).build().unwrap();
+        assert!(decode_frame_into(&truncated, &mut packet).is_err());
+        assert_eq!(packet, Packet::default());
+    }
 }

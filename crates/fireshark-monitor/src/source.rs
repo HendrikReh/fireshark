@@ -227,12 +227,13 @@ impl Grant {
 }
 
 pub(crate) fn enqueue(
-    sender: &std::sync::mpsc::SyncSender<Frame>,
+    sender: &std::sync::mpsc::SyncSender<(Frame, Option<u64>)>,
     frame: Frame,
+    received_ms: Option<u64>,
     stats: &Counters,
 ) -> bool {
     stats.received.fetch_add(1, Relaxed);
-    match sender.try_send(frame) {
+    match sender.try_send((frame, received_ms)) {
         Ok(()) => true,
         Err(std::sync::mpsc::TrySendError::Full(_)) => {
             stats.queue_loss.fetch_add(1, Relaxed);
@@ -262,14 +263,16 @@ mod tests {
             snap: 128,
         };
         let counters = Counters::default();
-        let (sender, _receiver) = std::sync::mpsc::sync_channel(1);
-        for _ in 0..2 {
+        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+        for ts in 1..=2 {
             assert!(enqueue(
                 &sender,
                 pipe.next_record(&counters).unwrap().unwrap(),
+                Some(ts),
                 &counters
             ));
         }
+        assert_eq!(receiver.recv().unwrap().1, Some(1));
         assert!(pipe.next_record(&counters).is_err());
         assert_eq!(counters.queue_loss.load(Relaxed), 1);
         let kernel = counters.kernel.lock().unwrap();

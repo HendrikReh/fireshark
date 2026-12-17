@@ -140,6 +140,38 @@ impl PacketPolicy {
     }
 }
 
+/// Only fields used by the pcapng writer cross the recording queue.
+/// Producer metadata and the frame's owned buffers stay on the decode side.
+pub(crate) struct Snapshot {
+    section_id: u32,
+    interface_id: u32,
+    interface: CaptureInterface,
+    timestamp: Option<Duration>,
+    original_len: u32,
+    pub len: usize,
+    pub received: u64,
+}
+
+impl Snapshot {
+    pub fn from_frame(f: &Frame, received: u64) -> Result<Self> {
+        let o = f
+            .origin()
+            .ok_or(Error::Invalid("missing frame coordinates"))?;
+        Ok(Self {
+            section_id: o.section_id,
+            interface_id: o.interface_id,
+            interface: o.interface.clone(),
+            timestamp: f.timestamp(),
+            original_len: f
+                .original_len()
+                .try_into()
+                .map_err(|_| Error::Invalid("wire length overflow"))?,
+            len: f.data().len(),
+            received,
+        })
+    }
+}
+
 struct Batch {
     writer: PcapNgWriter<Vec<u8>>,
     origin: (u32, u32, CaptureInterface),
@@ -149,14 +181,16 @@ struct Batch {
 }
 
 impl Batch {
-    fn start(origin: &fireshark_core::FrameOrigin, now: u64, snap: u32) -> Result<Self> {
+    fn start(origin: &Snapshot, now: u64, snap: u32, mut buffer: Vec<u8>) -> Result<Self> {
         let interface = &origin.interface;
         let order = if interface.little_endian {
             Endianness::Little
         } else {
             Endianness::Big
         };
-        let mut writer = PcapNgWriter::with_endianness(Vec::new(), order)?;
+        buffer.clear();
+        buffer.resize(crypto::PREFIX, 0);
+        let mut writer = PcapNgWriter::with_endianness(buffer, order)?;
         let mut options = vec![InterfaceDescriptionOption::IfTsResol(9)];
         if let Some(name) = interface.name.as_deref().filter(|n| n.len() <= 255) {
             options.push(InterfaceDescriptionOption::IfName(name.into()));
@@ -174,20 +208,14 @@ impl Batch {
             frames: 0,
         })
     }
-    fn push(&mut self, frame: &Frame, now: u64) -> Result<()> {
+    fn push(&mut self, meta: &Snapshot, data: &[u8], timestamp: Duration) -> Result<()> {
         let mut epb = EnhancedPacketBlock::default();
-        epb.timestamp = frame
-            .timestamp()
-            .filter(|t| t.as_nanos() <= u64::MAX.into())
-            .ok_or(Error::Invalid("missing or out-of-range clock"))?;
-        epb.original_len = frame
-            .original_len()
-            .try_into()
-            .map_err(|_| Error::Invalid("wire length overflow"))?;
-        epb.data = frame.data().into();
+        epb.timestamp = timestamp;
+        epb.original_len = meta.original_len;
+        epb.data = data.into();
         self.writer.write_pcapng_block(epb)?;
         self.frames += 1;
-        self.last = now;
+        self.last = meta.received;
         Ok(())
     }
 }
@@ -200,6 +228,8 @@ pub(crate) struct Recorder {
     store: Store,
     key: Key,
     batch: Option<Batch>,
+    // The writer returns this same allocation after each flush.
+    buffer: Vec<u8>,
     last_tick: u64,
     last_expiry: u64,
     queue: u64,
@@ -241,6 +271,7 @@ impl Recorder {
             store,
             key,
             batch: None,
+            buffer: Vec::with_capacity(policy.segment_bytes as usize + crypto::OVERHEAD),
             last_tick: now,
             last_expiry: now,
             queue: 0,
@@ -268,30 +299,38 @@ impl Recorder {
         write_json(&self.dir, "packet-gaps.json", &self.recent)
     }
 
+    #[cfg(test)]
     pub fn push(&mut self, f: &Frame, now: u64, stats: &mut PacketStats) -> Result<()> {
-        let Some(o) = f.origin() else {
-            return Err(Error::Invalid("missing frame coordinates"));
-        };
+        self.record(&Snapshot::from_frame(f, now)?, f.data(), stats)
+    }
+
+    pub fn record(&mut self, o: &Snapshot, data: &[u8], stats: &mut PacketStats) -> Result<()> {
+        let now = o.received;
         if let Some(b) = &self.batch
             && (b.origin.0 != o.section_id
                 || b.origin.1 != o.interface_id
                 || b.origin.2 != o.interface
                 || now < b.last
                 || now.saturating_sub(b.first) >= self.policy.rotate_secs * 1000
-                || (b.writer.get_ref().len() + f.captured_len() + 36) as u64
+                || (b.writer.get_ref().len() - crypto::PREFIX + data.len() + 36) as u64
                     > self.policy.segment_bytes)
         {
             self.flush(stats)?;
         }
         if self.batch.is_none() {
-            self.batch = Some(Batch::start(o, now, self.snap)?);
+            self.batch = Some(Batch::start(
+                o,
+                now,
+                self.snap,
+                std::mem::take(&mut self.buffer),
+            )?);
         }
         if let Some(b) = &mut self.batch {
-            if f.timestamp().is_none_or(|t| t.as_nanos() > u64::MAX.into()) {
+            let Some(t) = o.timestamp.filter(|t| t.as_nanos() <= u64::MAX.into()) else {
                 stats.storage_loss += 1;
                 return self.gap(stats, now, now, "missing_packet_time", Some(1));
-            }
-            b.push(f, now)?;
+            };
+            b.push(o, data, t)?;
         }
         Ok(())
     }
@@ -352,6 +391,7 @@ impl Recorder {
         let Some(batch) = self.batch.take() else {
             return Ok(());
         };
+        self.buffer = batch.writer.into_inner();
         if batch.frames == 0 {
             return Ok(());
         }
@@ -362,10 +402,10 @@ impl Recorder {
             frames: batch.frames,
             data: &[],
         };
-        let sealed = self.key.seal(&row, batch.writer.into_inner())?;
+        self.key.seal(&row, &mut self.buffer)?;
         #[cfg(test)]
         profile::sealed();
-        row.data = &sealed;
+        row.data = &self.buffer;
         match self.store.append(&[row], &mut stats.expired_segments) {
             Ok(()) => {
                 stats.stored_frames += batch.frames;
@@ -574,6 +614,42 @@ mod tests {
             .build()
             .unwrap()
     }
+
+    #[test]
+    fn section_reuse_seals_only_the_current_frames_with_a_fresh_nonce() {
+        let (_t, g) = setup();
+        let mut stats = PacketStats::default();
+        let policy = g.packets.as_ref().unwrap();
+        let mut r = Recorder::new(policy, &g.directory, "reuse", g.snaplen, &mut stats).unwrap();
+        let ptr = r.buffer.as_ptr();
+        let f = sample();
+        let now = now_ms();
+        let mut previous_nonce = Vec::new();
+        for frames in [2, 1] {
+            for _ in 0..frames {
+                r.push(&f, now, &mut stats).unwrap();
+            }
+            let raw = r.batch.as_ref().unwrap().writer.get_ref();
+            let section = raw[crypto::PREFIX..].to_vec();
+            assert!(section.len() <= policy.segment_bytes as usize);
+            r.flush(&mut stats).unwrap();
+            assert_eq!(r.buffer.as_ptr(), ptr);
+            assert_eq!(r.buffer.len(), section.len() + crypto::OVERHEAD);
+            let mut sealed = r.buffer.clone();
+            assert_ne!(previous_nonce, sealed[32..crypto::PREFIX]);
+            previous_nonce = sealed[32..crypto::PREFIX].to_vec();
+            let row = Record {
+                run: "reuse",
+                first: now,
+                last: now,
+                frames,
+                data: &[],
+            };
+            assert_eq!(r.key.decrypt(&row, &mut sealed).unwrap(), section);
+        }
+        assert_eq!((stats.segments, stats.stored_frames), (2, 3));
+    }
+
     #[test]
     fn pin_survives_age_rotation_and_all_pinned_pressure() {
         let (_t, g) = setup();

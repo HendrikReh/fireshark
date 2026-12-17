@@ -1,6 +1,6 @@
-use fireshark_core::{Frame, FrameDecoder, Packet};
+use fireshark_core::{Frame, FrameDecoder, Layer, LayerSpan, Packet};
 
-use crate::{DecodeError, decode_packet, network_packet};
+use crate::{DecodeError, DecodeProfile, decode_ethernet, network_packet};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CaptureDecodeError {
@@ -21,20 +21,40 @@ impl FrameDecoder for CaptureDecoder {
 }
 
 pub fn decode_frame(frame: &Frame) -> Result<Packet, CaptureDecodeError> {
+    decode_with_buffers(frame, Vec::new(), Vec::new())
+}
+
+/// Decode into reusable layer storage. On failure the packet is empty.
+#[inline]
+pub fn decode_frame_into(frame: &Frame, packet: &mut Packet) -> Result<(), CaptureDecodeError> {
+    let (layers, spans) = packet.take_layer_buffers();
+    *packet = decode_with_buffers(frame, layers, spans)?;
+    Ok(())
+}
+
+fn decode_with_buffers(
+    frame: &Frame,
+    layers: Vec<Layer>,
+    spans: Vec<LayerSpan>,
+) -> Result<Packet, CaptureDecodeError> {
     let bytes = frame.data();
-    let Some(origin) = frame.origin() else {
-        return Ok(decode_packet(bytes)?);
-    };
-    let link = origin.interface.link_type;
+    let link = frame.origin().map_or(1, |o| o.interface.link_type);
     let (version, offset) = match link {
-        1 => return Ok(decode_packet(bytes)?),
+        1 => {
+            return Ok(decode_ethernet(
+                bytes,
+                DecodeProfile::Current,
+                layers,
+                spans,
+            )?);
+        }
         // NULL uses the capturing host's byte order. LOOP uses network order.
         0 | 108 => {
             let family = bytes.first_chunk::<4>().ok_or(DecodeError::Truncated {
                 layer: "loopback",
                 offset: 0,
             })?;
-            let af = if link == 0 && origin.interface.little_endian {
+            let af = if link == 0 && frame.origin().is_some_and(|o| o.interface.little_endian) {
                 u32::from_le_bytes(*family)
             } else {
                 u32::from_be_bytes(*family)
@@ -72,8 +92,8 @@ pub fn decode_frame(frame: &Frame) -> Result<Packet, CaptureDecodeError> {
         payload,
         kind,
         offset,
-        Vec::new(),
-        Vec::new(),
-        crate::DecodeProfile::Current,
+        layers,
+        spans,
+        DecodeProfile::Current,
     ))
 }

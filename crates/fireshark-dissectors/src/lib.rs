@@ -6,7 +6,7 @@
 //! decode issues (truncation, malformation) rather than panicking.
 
 mod link;
-pub use link::{CaptureDecodeError, CaptureDecoder, decode_frame};
+pub use link::{CaptureDecodeError, CaptureDecoder, decode_frame, decode_frame_into};
 
 mod arp;
 mod cleartext;
@@ -64,16 +64,21 @@ enum DecodeProfile {
 }
 
 pub fn decode_packet(bytes: &[u8]) -> Result<Packet, DecodeError> {
-    decode_ethernet(bytes, DecodeProfile::Current)
+    decode_ethernet(bytes, DecodeProfile::Current, Vec::new(), Vec::new())
 }
 
 /// Reproduce Ethernet dissection before QUIC was introduced, including all
 /// transport checksums and DNS issues. Used only when verifying schema 1 cases.
 pub fn decode_legacy_ethernet(bytes: &[u8]) -> Result<Packet, DecodeError> {
-    decode_ethernet(bytes, DecodeProfile::LegacyEthernet)
+    decode_ethernet(bytes, DecodeProfile::LegacyEthernet, Vec::new(), Vec::new())
 }
 
-fn decode_ethernet(bytes: &[u8], profile: DecodeProfile) -> Result<Packet, DecodeError> {
+fn decode_ethernet(
+    bytes: &[u8],
+    profile: DecodeProfile,
+    mut layers: Vec<Layer>,
+    mut spans: Vec<LayerSpan>,
+) -> Result<Packet, DecodeError> {
     let (ethernet, payload) = ethernet::parse(bytes)?;
     let ether_type = ethernet.ether_type;
     // The common Ethernet/IP path grows to a transport and often an
@@ -83,9 +88,9 @@ fn decode_ethernet(bytes: &[u8], profile: DecodeProfile) -> Result<Packet, Decod
         arp::ETHER_TYPE => 2,
         _ => 1,
     };
-    let mut layers = Vec::with_capacity(capacity);
+    layers.reserve_exact(capacity);
     layers.push(Layer::Ethernet(ethernet));
-    let mut spans = Vec::with_capacity(capacity);
+    spans.reserve_exact(capacity);
     spans.push(LayerSpan {
         offset: 0,
         len: ethernet::HEADER_LEN,

@@ -1,50 +1,92 @@
-//! Queue ownership of frames in bounded batches. The decode thread never
+//! Queue captured bytes in reusable, bounded batches. The decode thread never
 //! waits for packet encryption or SQLite until final drain.
 use super::*;
-use packets::{PacketStats, Recorder};
+use packets::{PacketStats, Recorder, Snapshot};
 use std::sync::{
     Mutex,
     mpsc::{SyncSender, TrySendError, sync_channel},
 };
 use std::thread::JoinHandle;
 
-// Reserve equal shares of the 16 MiB queue. Small frames can share a
-// batch, even when the grant also permits maximum-length snapshots.
+// The forward and return channels share the 16 MiB budget. Keep two
+// cleared batches for reuse, releasing excess capacity after bursts.
 const QUEUE_SLOTS: usize = 128;
+const SPARES: usize = 2;
 const BATCH_BYTES: usize = 16 * 1024 * 1024 / QUEUE_SLOTS;
 const MAX_FRAMES: usize = 512;
-type TimedFrame = (u64, Frame);
 
 #[derive(Default)]
 struct Batch {
-    frames: Vec<TimedFrame>,
-    bytes: usize,
+    frames: Vec<Snapshot>,
+    data: Vec<u8>,
 }
 
 impl Batch {
-    // The first frame determines the allocation. Keep all reserved vector
-    // slots in the budget when later frames are larger than the first.
-    fn fits(&self, frame: &Frame) -> bool {
-        self.frames.is_empty()
-            || (self.frames.len() < self.frames.capacity()
-                && self.bytes + frame.owned_buffer_bytes() <= BATCH_BYTES)
+    fn bytes(&self) -> usize {
+        self.frames.capacity() * std::mem::size_of::<Snapshot>() + self.data.capacity()
     }
 
-    fn push(&mut self, frame: Frame, ts: u64) -> Result<()> {
-        let buffers = frame.owned_buffer_bytes();
-        let stride = std::mem::size_of::<TimedFrame>();
+    fn fits(&self, n: usize) -> bool {
+        self.frames.len() < self.frames.capacity() && n <= self.data.capacity() - self.data.len()
+    }
+
+    fn push(&mut self, frame: &Frame, ts: u64) -> Result<()> {
+        let header = Snapshot::from_frame(frame, ts)?;
         if self.frames.is_empty() {
-            let capacity = (BATCH_BYTES / (stride + buffers)).min(MAX_FRAMES);
+            let stride = std::mem::size_of::<Snapshot>();
+            let capacity = (BATCH_BYTES / (stride + header.len)).min(MAX_FRAMES);
             if capacity == 0 {
                 return Err(Error::Invalid("frame exceeds recording batch budget"));
             }
-            self.frames = Vec::with_capacity(capacity);
-            self.bytes = self.frames.capacity() * stride;
+            // A recycled jumbo batch might have space for only one header.
+            // Rebalance only on large changes in the first frame's size.
+            if !self.fits(header.len)
+                || self.frames.capacity() * 2 < capacity
+                || capacity * 2 < self.frames.capacity()
+            {
+                self.frames = Vec::with_capacity(capacity);
+                self.data = Vec::with_capacity(BATCH_BYTES - capacity * stride);
+            }
+        } else if !self.fits(header.len) {
+            return Err(Error::Invalid("recording batch full"));
         }
-        self.bytes += buffers;
-        self.frames.push((ts, frame));
+        self.data.extend_from_slice(frame.data());
+        self.frames.push(header);
+        debug_assert!(self.bytes() <= BATCH_BYTES);
         Ok(())
     }
+
+    fn packets(&self) -> impl Iterator<Item = (&Snapshot, &[u8])> {
+        let mut data = self.data.as_slice();
+        self.frames.iter().map(move |meta| {
+            // Each header length was taken from the very slice appended above.
+            let (current, rest) = data.split_at(meta.len);
+            data = rest;
+            (meta, current)
+        })
+    }
+
+    fn reset(&mut self) {
+        self.frames.clear();
+        clear_bytes(&mut self.data);
+        self.data.clear();
+    }
+}
+
+// Wipe the used bytes before either queue can reuse the allocation. Darwin
+// provides a bulk wipe that avoids a volatile store per captured byte.
+fn clear_bytes(bytes: &mut [u8]) {
+    use zeroize::Zeroize;
+    #[cfg(target_os = "macos")]
+    if !bytes.is_empty() {
+        let n = bytes.len();
+        // SAFETY: the unique slice is writable for exactly n bytes. Both
+        // the destination size and the overwrite count are bounded by it.
+        if unsafe { libc::memset_s(bytes.as_mut_ptr().cast(), n, 0, n) } == 0 {
+            return;
+        }
+    }
+    bytes.zeroize();
 }
 
 struct Checkpoint {
@@ -60,6 +102,7 @@ struct Job {
 
 pub(crate) struct Writer {
     sender: SyncSender<Job>,
+    spares: std::sync::mpsc::Receiver<Batch>,
     task: JoinHandle<Result<PacketStats>>,
     snapshot: Arc<Mutex<PacketStats>>,
     batch: Batch,
@@ -68,11 +111,12 @@ pub(crate) struct Writer {
 
 impl Writer {
     pub fn spawn(mut recorder: Recorder, mut stats: PacketStats) -> Self {
-        let (sender, rx) = sync_channel::<Job>(QUEUE_SLOTS);
+        let (sender, rx) = sync_channel::<Job>(QUEUE_SLOTS - SPARES);
+        let (recycle, spares) = sync_channel(SPARES);
         let snapshot = Arc::new(Mutex::new(stats.clone()));
         let report = snapshot.clone();
         let task = std::thread::spawn(move || {
-            for job in rx {
+            for mut job in rx {
                 if let Some((first, last, n)) = job.lost {
                     stats.writer_queue_loss += n;
                     stats.storage_loss += n;
@@ -82,10 +126,12 @@ impl Writer {
                     stats.writer_batches += 1;
                     stats.largest_batch_frames =
                         stats.largest_batch_frames.max(job.batch.frames.len());
-                    stats.largest_batch_bytes = stats.largest_batch_bytes.max(job.batch.bytes);
-                }
-                for (ts, frame) in job.batch.frames {
-                    recorder.push(&frame, ts, &mut stats)?;
+                    stats.largest_batch_bytes = stats.largest_batch_bytes.max(job.batch.bytes());
+                    for (header, bytes) in job.batch.packets() {
+                        recorder.record(header, bytes, &mut stats)?;
+                    }
+                    job.batch.reset();
+                    let _ = recycle.try_send(job.batch);
                 }
                 if let Some(c) = job.checkpoint {
                     recorder.tick(c.time, c.queue, c.kernel.as_ref(), &mut stats)?;
@@ -99,6 +145,7 @@ impl Writer {
         });
         Self {
             sender,
+            spares,
             task,
             snapshot,
             batch: Batch::default(),
@@ -106,9 +153,14 @@ impl Writer {
         }
     }
 
-    pub fn push(&mut self, frame: Frame, ts: u64) -> Result<()> {
-        if !self.batch.fits(&frame) {
+    pub fn push(&mut self, frame: &Frame, ts: u64) -> Result<()> {
+        if !self.batch.frames.is_empty() && !self.batch.fits(frame.data().len()) {
             self.dispatch(None)?;
+        }
+        if self.batch.frames.capacity() == 0
+            && let Ok(spare) = self.spares.try_recv()
+        {
+            self.batch = spare;
         }
         self.batch.push(frame, ts)?;
         if self.batch.frames.len() == self.batch.frames.capacity() {
@@ -130,14 +182,16 @@ impl Writer {
         match self.sender.try_send(job) {
             Ok(()) => Ok(()),
             Err(TrySendError::Disconnected(_)) => Err(Error::Invalid("packet writer stopped")),
-            Err(TrySendError::Full(job)) => {
+            Err(TrySendError::Full(mut job)) => {
                 self.lost = job.lost;
-                if let (Some((first, _)), Some((last, _))) =
+                if let (Some(first), Some(last)) =
                     (job.batch.frames.first(), job.batch.frames.last())
                 {
-                    let loss = self.lost.get_or_insert((*first, *last, 0));
-                    loss.1 = *last;
+                    let loss = self.lost.get_or_insert((first.received, last.received, 0));
+                    loss.1 = last.received;
                     loss.2 += job.batch.frames.len() as u64;
+                    job.batch.reset();
+                    self.batch = job.batch;
                 }
                 Ok(())
             }
@@ -182,13 +236,26 @@ impl Writer {
 mod tests {
     use super::*;
     fn frame(len: usize) -> Frame {
-        Frame::builder().data(vec![0; len]).build().unwrap()
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/smoke/apple-history.pcapng");
+        let orig = fireshark_file::CaptureReader::open(path)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap();
+        Frame::builder()
+            .origin(orig.origin().unwrap().clone())
+            .timestamp(orig.timestamp().unwrap())
+            .data(vec![len as u8; len])
+            .build()
+            .unwrap()
     }
 
     fn writer(slots: usize) -> (Writer, std::sync::mpsc::Receiver<Job>) {
         let (sender, rx) = sync_channel(slots);
         let writer = Writer {
             sender,
+            spares: sync_channel(0).1,
             task: std::thread::spawn(|| Ok(PacketStats::default())),
             snapshot: Arc::new(Mutex::new(PacketStats::default())),
             batch: Batch::default(),
@@ -198,10 +265,20 @@ mod tests {
     }
 
     #[test]
+    fn wipe_only_clears_the_used_slice() {
+        let mut bytes = vec![1; BATCH_BYTES];
+        clear_bytes(&mut bytes[1..BATCH_BYTES - 1]);
+        assert!(bytes[1..BATCH_BYTES - 1].iter().all(|b| *b == 0));
+        assert_eq!((bytes[0], bytes[BATCH_BYTES - 1]), (1, 1));
+        clear_bytes(&mut []);
+    }
+
+    #[test]
     fn full_writer_queue_reports_lost_range_on_drain() {
         let (mut writer, rx) = writer(1);
+        let f = frame(3);
         for ts in 1..=4 {
-            writer.push(frame(3), ts).unwrap();
+            writer.push(&f, ts).unwrap();
             writer.dispatch(None).unwrap();
         }
         assert_eq!(rx.recv().unwrap().batch.frames.len(), 1);
@@ -213,28 +290,28 @@ mod tests {
     fn mixed_snapshots_obey_byte_limit_and_preserve_order() {
         let (mut writer, rx) = writer(QUEUE_SLOTS);
         let sizes: Vec<_> = std::iter::repeat_n(64, 1000)
-            .chain([65535, 64, 1500, 65535, 65535, 128])
+            .chain([65535, 64, 1500, 65535, 65535, 128, 0])
             .collect();
+        let short = frame(64);
         for (i, &n) in sizes.iter().enumerate() {
-            writer.push(frame(n), i as u64).unwrap();
+            if n == 64 {
+                writer.push(&short, i as u64).unwrap();
+            } else {
+                writer.push(&frame(n), i as u64).unwrap();
+            }
         }
         writer.dispatch(None).unwrap();
         let mut i = 0;
         for job in rx.try_iter() {
             let b = job.batch;
             assert!(job.lost.is_none());
-            assert!(b.bytes <= BATCH_BYTES);
-            let actual = b.frames.capacity() * std::mem::size_of::<TimedFrame>()
-                + b.frames
-                    .iter()
-                    .map(|(_, f)| f.owned_buffer_bytes())
-                    .sum::<usize>();
-            assert_eq!(b.bytes, actual);
+            assert!(b.bytes() <= BATCH_BYTES);
             if i == 0 {
                 assert!(b.frames.len() > 128);
             }
-            for (ts, f) in b.frames {
-                assert_eq!((ts, f.captured_len()), (i as u64, sizes[i]));
+            for (header, bytes) in b.packets() {
+                assert_eq!((header.received, bytes.len()), (i as u64, sizes[i]));
+                assert!(bytes.iter().all(|&b| b == sizes[i] as u8));
                 i += 1;
             }
         }
@@ -242,12 +319,41 @@ mod tests {
     }
 
     #[test]
-    fn spare_payload_capacity_is_charged() {
-        let mut data = Vec::with_capacity(65535);
-        data.push(1);
-        let f = Frame::builder().data(data).build().unwrap();
+    fn recycled_jumbo_batch_adapts_to_short_frames() {
         let mut b = Batch::default();
-        b.push(f, 1).unwrap();
-        assert!(!b.fits(&frame(65535)));
+        let jumbo = frame(65535);
+        let short = frame(64);
+        b.push(&jumbo, 0).unwrap();
+        b.reset();
+        for i in 1..=256 {
+            b.push(&short, i).unwrap();
+        }
+        assert!(b.bytes() <= BATCH_BYTES);
+        b.reset();
+        b.push(&jumbo, 257).unwrap();
+        assert!(b.bytes() <= BATCH_BYTES);
+        assert_eq!(b.data, jumbo.data());
+    }
+
+    #[test]
+    fn reuse_keeps_only_the_captured_bytes_and_resets_metadata() {
+        let f = frame(1);
+        let mut data = Vec::with_capacity(65535);
+        data.push(9);
+        let large_allocation = Frame::builder()
+            .origin(f.origin().unwrap().clone())
+            .data(data)
+            .build()
+            .unwrap();
+        let mut b = Batch::default();
+        b.push(&large_allocation, 1).unwrap();
+        assert_eq!(b.data, [9]);
+        let ptr = b.data.as_ptr();
+        b.reset();
+        b.push(&f, 2).unwrap();
+        assert_eq!(b.data.as_ptr(), ptr);
+        assert_eq!(b.frames.len(), 1);
+        assert_eq!(b.frames[0].received, 2);
+        assert_eq!(b.data, [1]);
     }
 }

@@ -25,7 +25,7 @@ pub struct LayerSpan {
 }
 
 /// A fully decoded packet composed of protocol layers.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Packet {
     layers: Vec<Layer>,
     issues: Vec<DecodeIssue>,
@@ -34,6 +34,15 @@ pub struct Packet {
 }
 
 impl Packet {
+    /// Reset all observations and return empty layer buffers for the next decode.
+    #[inline]
+    pub fn take_layer_buffers(&mut self) -> (Vec<Layer>, Vec<LayerSpan>) {
+        let mut old = std::mem::take(self);
+        old.layers.clear();
+        old.spans.clear();
+        (old.layers, old.spans)
+    }
+
     /// Create a packet without layer byte spans.
     pub fn new(layers: Vec<Layer>, issues: Vec<DecodeIssue>) -> Self {
         Self::with_spans(layers, issues, Vec::new())

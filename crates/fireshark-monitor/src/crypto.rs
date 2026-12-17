@@ -8,6 +8,10 @@ use ring::{
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
+// On disk: SHA-256, 96-bit nonce, encrypted pcapng section, GCM tag.
+pub(crate) const PREFIX: usize = 32 + aead::NONCE_LEN;
+pub(crate) const OVERHEAD: usize = PREFIX + 16;
+
 fn random(data: &mut [u8]) -> Result<()> {
     SystemRandom::new()
         .fill(data)
@@ -81,36 +85,36 @@ impl Key {
         })
     }
 
-    pub fn seal(&self, r: &Record<'_>, mut section: Vec<u8>) -> Result<Vec<u8>> {
+    // Reserve the digest and nonce ahead of the pcapng section. Authenticate
+    // only the section with the existing context, preserving the v1 envelope.
+    pub fn seal(&self, r: &Record<'_>, body: &mut Vec<u8>) -> Result<()> {
         let mut nonce = [0u8; 12];
         random(&mut nonce)?;
-        self.key
-            .seal_in_place_append_tag(
-                Nonce::assume_unique_for_key(nonce),
-                context(r),
-                &mut section,
-            )
+        let section = body
+            .get_mut(PREFIX..)
+            .ok_or(Error::Invalid("missing section prefix"))?;
+        let tag = self
+            .key
+            .seal_in_place_separate_tag(Nonce::assume_unique_for_key(nonce), context(r), section)
             .map_err(|_| Error::Invalid("packet encryption failed"))?;
         #[cfg(test)]
         crate::packets::profile::encrypted();
-        let mut body = Vec::with_capacity(44 + section.len());
-        body.extend([0; 32]);
-        body.extend(nonce);
-        body.extend(section);
-        let hash = Sha256::digest(&body[32..]);
-        body[..32].copy_from_slice(&hash);
-        Ok(body)
+        body[32..PREFIX].copy_from_slice(&nonce);
+        body.extend_from_slice(tag.as_ref());
+        let hash = ring::digest::digest(&ring::digest::SHA256, &body[32..]);
+        body[..32].copy_from_slice(hash.as_ref());
+        Ok(())
     }
 
     pub fn decrypt<'a>(&self, r: &Record<'_>, body: &'a mut [u8]) -> Result<&'a [u8]> {
-        if body.len() < 60 || Sha256::digest(&body[32..])[..] != body[..32] {
+        if body.len() < OVERHEAD || Sha256::digest(&body[32..])[..] != body[..32] {
             return Err(Error::Invalid("segment SHA-256 mismatch"));
         }
-        let nonce = Nonce::try_assume_unique_for_key(&body[32..44])
+        let nonce = Nonce::try_assume_unique_for_key(&body[32..PREFIX])
             .map_err(|_| Error::Invalid("invalid segment"))?;
         let plain = self
             .key
-            .open_in_place(nonce, context(r), &mut body[44..])
+            .open_in_place(nonce, context(r), &mut body[PREFIX..])
             .map_err(|_| Error::Invalid("segment authentication failed"))?;
         Ok(plain)
     }
