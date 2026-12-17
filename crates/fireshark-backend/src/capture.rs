@@ -123,7 +123,8 @@ impl BackendCapture {
         self.path.as_deref()
     }
 
-    /// Follow/reassemble a stream using the tshark backend.
+    /// Follow a TShark stream index on a TShark capture. For Fireshark IDs
+    /// from the native tracker, use [`crate::reassembly::SelectedStream`].
     ///
     /// Returns an error if the capture path is unavailable or the backend
     /// does not support reassembly.

@@ -64,7 +64,8 @@ pub fn follow_selection(
     }
 }
 
-/// Execute tshark's follow mode and parse the reassembled stream.
+/// Execute follow using TShark's own TCP index. Fireshark stream IDs belong
+/// to a different namespace. Use [`follow_selection`] for native selections.
 ///
 /// For [`FollowMode::Tcp`], runs `tshark -z follow,tcp,raw,<stream_id> -q`
 /// and decodes hex-encoded payload lines.

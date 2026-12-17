@@ -104,9 +104,8 @@ impl StreamTracker {
     /// Returns `None` if the packet has no IP + transport layer pair
     /// (e.g. ARP, ICMP-only, or Ethernet-only).
     pub fn assign(&mut self, decoded: &DecodedFrame) -> Option<u32> {
-        let (src_addr, src_port, dst_addr, dst_port, protocol) =
-            extract_transport_tuple(decoded.packet().layers())?;
-        let key = StreamKey::new(src_addr, src_port, dst_addr, dst_port, protocol);
+        let (src, dst, protocol) = decoded.packet().transport_endpoints()?;
+        let key = StreamKey::new(src.ip(), src.port(), dst.ip(), dst.port(), protocol);
 
         let id = if let Some(&id) = self.streams.get(&key) {
             id
@@ -186,40 +185,6 @@ impl Default for StreamTracker {
     fn default() -> Self {
         Self::new()
     }
-}
-
-/// Extract both IP addresses, transport ports, and protocol number from packet layers.
-///
-/// Use the decoded transport because IPv6's first next-header field can
-/// identify an extension header before TCP or UDP.
-///
-/// Uses the last (innermost) matching IP and transport layers, consistent
-/// with `Packet::transport_ports()` and `format_endpoints()` in `summary.rs`.
-fn extract_transport_tuple(layers: &[Layer]) -> Option<(IpAddr, u16, IpAddr, u16, u8)> {
-    let mut addrs = None;
-    let mut ports = None;
-
-    for layer in layers {
-        match layer {
-            Layer::Ipv4(l) => {
-                addrs = Some((IpAddr::V4(l.source), IpAddr::V4(l.destination)));
-            }
-            Layer::Ipv6(l) => {
-                addrs = Some((IpAddr::V6(l.source), IpAddr::V6(l.destination)));
-            }
-            Layer::Tcp(l) => {
-                ports = Some((l.source_port, l.destination_port, 6));
-            }
-            Layer::Udp(l) => {
-                ports = Some((l.source_port, l.destination_port, 17));
-            }
-            _ => {}
-        }
-    }
-
-    let (src_addr, dst_addr) = addrs?;
-    let (src_port, dst_port, protocol) = ports?;
-    Some((src_addr, src_port, dst_addr, dst_port, protocol))
 }
 
 #[cfg(test)]

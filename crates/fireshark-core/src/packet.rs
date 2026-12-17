@@ -1,5 +1,7 @@
 //! Decoded packet model holding protocol layers, decode issues, and byte spans.
 
+use std::net::{IpAddr, SocketAddr};
+
 use crate::{DecodeIssue, Layer};
 
 /// Byte range of a single protocol layer within the raw frame data.
@@ -63,16 +65,31 @@ impl Packet {
         self.layers.iter().map(Layer::name).collect()
     }
 
-    /// Extract (source_port, destination_port) from the last transport layer.
-    ///
-    /// Uses the last (innermost) transport layer, consistent with
-    /// `extract_transport_tuple` in `stream.rs` and `format_endpoints`
-    /// in `summary.rs`. For typical packets with one transport layer,
-    /// first and last are equivalent.
+    /// Endpoints in packet order, with the resolved transport protocol.
+    /// The first IPv6 next-header field can refer to an extension header.
+    pub fn transport_endpoints(&self) -> Option<(SocketAddr, SocketAddr, u8)> {
+        let (src, dst) = self.layers.iter().rev().find_map(|layer| match layer {
+            Layer::Ipv4(ip) => Some((IpAddr::V4(ip.source), IpAddr::V4(ip.destination))),
+            Layer::Ipv6(ip) => Some((IpAddr::V6(ip.source), IpAddr::V6(ip.destination))),
+            _ => None,
+        })?;
+        let (sport, dport, protocol) = self.transport()?;
+        Some((
+            SocketAddr::new(src, sport),
+            SocketAddr::new(dst, dport),
+            protocol,
+        ))
+    }
+
+    /// Extract the source and destination ports from the innermost transport.
     pub fn transport_ports(&self) -> Option<(u16, u16)> {
+        self.transport().map(|(src, dst, _)| (src, dst))
+    }
+
+    fn transport(&self) -> Option<(u16, u16, u8)> {
         self.layers.iter().rev().find_map(|layer| match layer {
-            Layer::Tcp(layer) => Some((layer.source_port, layer.destination_port)),
-            Layer::Udp(layer) => Some((layer.source_port, layer.destination_port)),
+            Layer::Tcp(layer) => Some((layer.source_port, layer.destination_port, 6)),
+            Layer::Udp(layer) => Some((layer.source_port, layer.destination_port, 17)),
             _ => None,
         })
     }

@@ -6,14 +6,13 @@ pub use fireshark_tshark::reassembly::{
     Direction, FollowMode, HttpExchange, StreamPayload, StreamSegment, TlsCertInfo,
 };
 
+use std::borrow::Borrow;
 use std::fs::File;
 use std::io::{BufWriter, Seek};
 use std::net::SocketAddr;
 use std::path::Path;
 
-use fireshark_core::{
-    Frame, PipelineError, StreamKey, StreamMetadata, StreamTracker, TrackingPipeline,
-};
+use fireshark_core::{DecodedFrame, Frame, PipelineError, TrackingPipeline};
 use fireshark_dissectors::decode_packet;
 use fireshark_file::CaptureReader;
 use pcap_file::pcap::{PcapHeader, PcapPacket, PcapWriter};
@@ -42,75 +41,92 @@ pub enum ReassemblyError {
 /// anonymous file bounds memory and lets multiple follow modes share one scan.
 pub struct SelectedStream {
     input: File,
-    meta: StreamMetadata,
+    id: u32,
+    count: usize,
+    endpoints: (SocketAddr, SocketAddr),
 }
 
 impl SelectedStream {
     pub fn open(path: &Path, id: u32) -> Result<Self, ReassemblyError> {
         let reader = CaptureReader::open(path)?;
-        let mut pipeline = TrackingPipeline::new(reader, decode_packet);
-        let mut writer = stream_writer()?;
-        for result in pipeline.by_ref() {
-            let decoded = match result {
-                Ok(frame) => frame,
-                Err(PipelineError::Decode(_)) => continue,
-                Err(PipelineError::Frame(err)) => return Err(err.into()),
-            };
-            if decoded.stream_id() == Some(id) {
-                write_frame(&mut writer, decoded.frame())?;
-            }
-        }
-        Self::finish(writer, pipeline.tracker(), id)
+        let pipeline = TrackingPipeline::new(reader, decode_packet);
+        let frames = pipeline.filter_map(|result| match result {
+            Ok(frame) => Some(Ok(frame)),
+            Err(PipelineError::Decode(_)) => None,
+            Err(PipelineError::Frame(err)) => Some(Err(err)),
+        });
+        Self::from_frames(frames, id)
     }
 
     pub fn from_capture(capture: &AnalyzedCapture, id: u32) -> Result<Self, ReassemblyError> {
-        let mut writer = stream_writer()?;
-        for decoded in capture.packets() {
-            if decoded.stream_id() == Some(id) {
-                write_frame(&mut writer, decoded.frame())?;
-            }
-        }
-        Self::finish(writer, capture.tracker(), id)
+        Self::from_frames(capture.packets().iter().map(Ok), id)
     }
 
-    fn finish(
-        mut writer: PcapWriter<BufWriter<File>>,
-        tracker: &StreamTracker,
+    // CLI streams owned frames, MCP borrows frames from its immutable snapshot.
+    fn from_frames<F: Borrow<DecodedFrame>>(
+        frames: impl Iterator<Item = Result<F, fireshark_file::CaptureError>>,
         id: u32,
     ) -> Result<Self, ReassemblyError> {
-        let meta = tracker.get(id).ok_or(ReassemblyError::Missing(id))?;
-        if meta.key.protocol != 6 {
-            return Err(ReassemblyError::NotTcp(id));
+        let mut writer = stream_writer()?;
+        let mut endpoints = None;
+        let mut count = 0;
+        for result in frames {
+            let frame = result?;
+            let decoded = frame.borrow();
+            if decoded.stream_id() != Some(id) {
+                continue;
+            }
+            if endpoints.is_none() {
+                let (src, dst, 6) = decoded
+                    .packet()
+                    .transport_endpoints()
+                    .ok_or(ReassemblyError::Endpoints(id))?
+                else {
+                    return Err(ReassemblyError::NotTcp(id));
+                };
+                endpoints = Some((src, dst));
+            }
+            write_frame(&mut writer, decoded.frame())?;
+            count += 1;
         }
-        writer.flush()?;
+        let endpoints = endpoints.ok_or(ReassemblyError::Missing(id))?;
         let input = writer
             .into_writer()
             .into_inner()
             .map_err(|e| e.into_error())?;
         Ok(Self {
             input,
-            meta: meta.clone(),
+            id,
+            count,
+            endpoints,
         })
     }
 
     pub fn follow(&mut self, mode: FollowMode) -> Result<StreamPayload, ReassemblyError> {
         let (tshark, _) = fireshark_tshark::discover()?;
         self.input.rewind()?;
-        let payload = fireshark_tshark::follow::follow_selection(
+        let http = matches!(mode, FollowMode::Http);
+        let mut payload = fireshark_tshark::follow::follow_selection(
             &tshark,
             self.input.try_clone()?,
-            self.meta.packet_count,
-            self.meta.id,
+            self.count,
+            self.id,
             mode,
         )?;
+        let (src, dst) = self.endpoints;
+        // TShark has no HTTP nodes when there were no HTTP messages.
+        if http && payload.segments.is_empty() && payload.client == ":0" && payload.server == ":0" {
+            payload.client = src.to_string();
+            payload.server = dst.to_string();
+            return Ok(payload);
+        }
         let parse = |text: &str| {
             text.parse::<SocketAddr>()
-                .map_err(|_| ReassemblyError::Endpoints(self.meta.id))
+                .map_err(|_| ReassemblyError::Endpoints(self.id))
         };
-        let a = parse(&payload.client)?;
-        let b = parse(&payload.server)?;
-        if StreamKey::new(a.ip(), a.port(), b.ip(), b.port(), 6) != self.meta.key {
-            return Err(ReassemblyError::Endpoints(self.meta.id));
+        let pair = (parse(&payload.client)?, parse(&payload.server)?);
+        if pair != (src, dst) && pair != (dst, src) {
+            return Err(ReassemblyError::Endpoints(self.id));
         }
         Ok(payload)
     }

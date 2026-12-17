@@ -20,6 +20,25 @@ fn payload_follows_the_native_stream_after_udp() {
 }
 
 #[test]
+fn http_follow_preserves_endpoints_when_there_are_no_http_messages() {
+    if !fireshark_tshark::is_available() {
+        return;
+    }
+    let path = support::repo_root().join("fixtures/smoke/mixed-streams.pcapng");
+    Command::cargo_bin("fireshark")
+        .unwrap()
+        .arg("follow")
+        .arg(path)
+        .args(["1", "--http"])
+        .assert()
+        .success()
+        .stdout(contains(
+            "Stream 1: 172.16.16.128:2826 <-> 212.58.226.142:80",
+        ))
+        .stdout(contains("(no HTTP data)"));
+}
+
+#[test]
 fn payload_rejects_udp_and_missing_native_ids() {
     let path = support::repo_root().join("fixtures/smoke/mixed-streams.pcapng");
     for (id, message) in [("0", "not TCP"), ("99", "not found")] {
