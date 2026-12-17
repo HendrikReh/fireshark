@@ -115,12 +115,15 @@ def trial(cli, root, source, mode, frames, rate=0, idle=0, labels=None):
             rows = call(cli, "flows", grant)["rows"]
             return compare(rows, labels)
         ms = state["elapsed_ms"]
+        pacing = state.get("pacing")
+        if pacing is not None and (not rate or pacing["recovered"] > state["processed"]):
+            raise RuntimeError("invalid replay timing counters")
         usage = state["usage"]
         cpu = usage["cpu_us"]
         return dict(mode=mode, elapsed_ms=ms, frames=frames, rate_mbps=rate or None, ring_bytes=ring_bytes,
                     frames_per_second=round(1000 * frames / ms) if ms else None,
                     one_core_percent=round(cpu / (ms * 10), 3) if cpu is not None and ms else None,
-                    counters=usage, queue_loss=state["queue_loss"], kernel=state["kernel"],
+                    counters=usage, pacing=pacing, queue_loss=state["queue_loss"], kernel=state["kernel"],
                     processed=state["processed"], decode_failures=state["decode_failures"],
                     truncated=state["truncated"], packets=stats, flows=state["flows"],
                     final_bytes=sum(f.stat().st_size for f in directory.iterdir()))
@@ -164,9 +167,9 @@ def compare(rows, labels):
     return counts
 
 
-def compare_recording(root, source, baseline, cli, frames, repeats):
+def compare_recording(root, source, baseline, cli, frames, repeats, sizes):
     """Alternate the two workers on identical file contents and fixed grants."""
-    for size in (64, 512, 1500):
+    for size in sizes:
         corpus(source, size, frames)
         for rate in (1000, 0):
             for i in range(repeats):
@@ -175,11 +178,14 @@ def compare_recording(root, source, baseline, cli, frames, repeats):
                     pair.reverse()
                 for build, binary in pair:
                     result = trial(binary, root, source, "packets", frames, rate)
+                    if result["pacing"] is not None:
+                        if result["pacing"]["scheduled_ns"] != frames * size * 8000 // rate:
+                            raise RuntimeError("replay schedule differs from the requested wire rate")
                     packets = result["packets"]
                     usage = result["counters"]
                     record = dict(
                         build=build, run=i + 1, size=size, rate_mbps=rate or None,
-                        elapsed_ms=result["elapsed_ms"], cpu_us=usage["cpu_us"],
+                        elapsed_ms=result["elapsed_ms"], pacing=result["pacing"], cpu_us=usage["cpu_us"],
                         peak_bytes=usage["peak_footprint_bytes"],
                         disk_write_bytes=usage["disk_write_bytes"],
                         ring_bytes=result["ring_bytes"], processed=result["processed"],
@@ -198,9 +204,11 @@ def main():
     parser.add_argument("--cli", type=Path, default=ROOT / "target/release/fireshark")
     parser.add_argument("--idle-seconds", type=int, default=5)
     parser.add_argument("--frames", type=int, default=65536)
+    parser.add_argument("--size", type=int, choices=(64, 512, 1500), help="limit trials to one frame size")
     parser.add_argument("--baseline", type=Path, help="compare combined recording with this earlier CLI")
     parser.add_argument("--repeats", type=int, help="paired runs per workload, default 6")
     args = parser.parse_args()
+    sizes = (args.size,) if args.size else (64, 512, 1500)
     if args.repeats is not None and (not args.baseline or not 1 <= args.repeats <= 100):
         parser.error("--repeats requires --baseline and a count from 1 through 100")
     if not 1 <= args.idle_seconds <= 86400 or not 1024 <= args.frames <= 1000000:
@@ -228,7 +236,7 @@ def main():
             raise RuntimeError("attribution regression")
         source = root / "input.pcap"
         if args.baseline:
-            compare_recording(root, source, baseline, cli, args.frames, metadata["repeats"])
+            compare_recording(root, source, baseline, cli, args.frames, metadata["repeats"], sizes)
             return
         corpus(source, 64, 0)
         start = time.monotonic()
@@ -238,7 +246,7 @@ def main():
         for mode in ("flows", "packets"):
             result = trial(cli, root, source, mode, 0, idle=args.idle_seconds)
             print(json.dumps(dict(workload="idle", **result)), flush=True)
-        for size in (64, 512, 1500):
+        for size in sizes:
             corpus(source, size, args.frames)
             for rate in (1000, 0):
                 for mode in ("decode", "flows", "packets"):

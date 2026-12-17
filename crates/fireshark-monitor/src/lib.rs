@@ -1,6 +1,7 @@
 //! Explicitly authorized monitoring. The capture helper owns the only live handle.
 mod crypto;
 pub mod flows;
+mod input;
 pub mod packets;
 pub use crypto::keygen;
 mod source;
@@ -233,8 +234,19 @@ impl Launch {
     }
 }
 
+/// Timing of a completed rate-paced file replay, excluding setup, idle and drain.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ReplayTiming {
+    pub scheduled_ns: u64,
+    pub delivery_ns: u64,
+    /// Frames accepted after waiting for a full input queue.
+    pub recovered: u64,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Status {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pacing: Option<ReplayTiming>,
     pub id: String,
     pub state: String,
     pub live: bool,

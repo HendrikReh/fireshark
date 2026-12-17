@@ -1,8 +1,8 @@
 use super::*;
 use fireshark_dissectors::decode_frame_into;
-use source::{Counters, enqueue};
+use source::Counters;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::mpsc::RecvTimeoutError;
 
 pub(super) fn run(announced: &mut bool) -> Result<()> {
     let launch: Launch = serde_json::from_reader(std::io::stdin().lock().take(128 * 1024))?;
@@ -30,6 +30,7 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
     let baseline = usage::Usage::sample();
     let mut status = Status {
         id,
+        pacing: None,
         packets: packets.as_ref().map(|_| packet_stats),
         state: "running".into(),
         live: feed.child.is_some(),
@@ -54,7 +55,16 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
     let mut child = feed.child.take();
     let counters = Arc::new(Counters::default());
     let cancel = Arc::new(AtomicBool::new(false));
-    let (send, recv) = mpsc::sync_channel(grant.queue_capacity);
+    let (rate, idle) = match grant.source {
+        Source::Replay {
+            rate_mbps,
+            idle_secs,
+            ..
+        } => (rate_mbps, idle_secs),
+        Source::Live { .. } => (0, 0),
+    };
+    let paced = rate != 0;
+    let (mut send, recv) = input::channel(grant.queue_capacity, paced);
     let task = std::thread::spawn({
         let counters = counters.clone();
         let recording = packets.is_some();
@@ -64,16 +74,13 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
         } else {
             grant.max_packets
         };
-        let (rate, idle) = match grant.source {
-            Source::Replay {
-                rate_mbps,
-                idle_secs,
-                ..
-            } => (rate_mbps, idle_secs),
-            Source::Live { .. } => (0, 0),
-        };
-        move || -> Result<()> {
+        move || -> Result<Option<ReplayTiming>> {
+            // Opening the worker, publishing status and spawning this thread
+            // are outside the replay timeline.
+            let replay_start = Instant::now();
             let mut bits = 0_u128;
+            let mut scheduled_ns = 0;
+            let mut eof = false;
             let wait_until = |deadline: Instant| {
                 while !cancel.load(Relaxed) {
                     let wait = deadline.saturating_duration_since(Instant::now());
@@ -85,27 +92,32 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
             };
             while !cancel.load(Relaxed) {
                 let Some(frame) = feed.source.next_record(&counters)? else {
-                    if idle > 0 {
-                        wait_until(Instant::now() + Duration::from_secs(idle.into()));
-                    }
+                    eof = true;
                     break;
                 };
-                if rate > 0 {
+                let deadline = if rate > 0 {
                     bits += frame.original_len() as u128 * 8;
                     // One absolute schedule avoids adding scheduler latency per frame.
                     let ns = (bits * 1000 / u128::from(rate)).min(86_400_000_000_000) as u64;
-                    let due = start + Duration::from_nanos(ns);
+                    let due = replay_start + Duration::from_nanos(ns);
                     if due.saturating_duration_since(Instant::now()) >= Duration::from_micros(50) {
+                        if !send.flush() {
+                            break;
+                        }
                         wait_until(due);
                     }
                     if cancel.load(Relaxed) {
                         break;
                     }
-                }
+                    scheduled_ns = ns;
+                    Some(due)
+                } else {
+                    None
+                };
                 // Timestamp receipt before queueing. Decoding delays must not
                 // shift the recording window or the interval selected by a pin.
                 let received_ms = recording.then(now_ms);
-                if !enqueue(&send, frame, received_ms, &counters)
+                if !send.push(frame, received_ms, deadline, &counters)
                     || limit == Some(counters.received.load(Relaxed))
                 {
                     break;
@@ -114,7 +126,16 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
                     std::thread::park_timeout(feed.delay);
                 }
             }
-            Ok(())
+            send.flush();
+            let timing = paced.then(|| ReplayTiming {
+                scheduled_ns,
+                delivery_ns: replay_start.elapsed().as_nanos() as u64,
+                recovered: send.recovered(),
+            });
+            if eof && idle > 0 {
+                wait_until(Instant::now() + Duration::from_secs(idle.into()));
+            }
+            Ok(timing)
         }
     });
     let update = |s: &mut Status| {
@@ -129,37 +150,30 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
     let mut packet = fireshark_core::Packet::default();
     let mut last_counts = (0, 0, None, None, None);
     loop {
-        // Avoid setting up a timeout for each frame in an incoming burst.
-        let next = match recv.try_recv() {
-            Ok(f) => Ok(f),
-            Err(mpsc::TryRecvError::Disconnected) => break,
-            Err(mpsc::TryRecvError::Empty) => recv.recv_timeout(Duration::from_millis(250)),
-        };
-        match next {
-            Ok((f, arrived)) => {
-                status.processed += 1;
-                status.captured_bytes += f.captured_len() as u64;
-                status.wire_bytes += f.original_len() as u64;
-                status.truncated += u64::from(f.captured_len() < f.original_len());
-                match decode_frame_into(&f, &mut packet) {
-                    Err(_) => status.decode_failures += 1,
-                    Ok(()) => {
-                        if let (Some(store), Some(stats)) = (&mut flows, &mut status.flows)
-                            && let Err(e) = store.observe(&f, &packet, &status.id, stats)
-                        {
-                            error = Some(e);
-                            flows = None;
-                        }
+        let next = recv.visit(|f, arrived| {
+            status.processed += 1;
+            status.captured_bytes += f.captured_len() as u64;
+            status.wire_bytes += f.original_len() as u64;
+            status.truncated += u64::from(f.captured_len() < f.original_len());
+            match decode_frame_into(f, &mut packet) {
+                Err(_) => status.decode_failures += 1,
+                Ok(()) => {
+                    if let (Some(store), Some(stats)) = (&mut flows, &mut status.flows)
+                        && let Err(e) = store.observe(f, &packet, &status.id, stats)
+                    {
+                        error = Some(e);
+                        flows = None;
                     }
                 }
-                if let (Some(writer), Some(ts)) = (&mut packets, arrived)
-                    && let Err(e) = writer.push(&f, ts)
-                {
-                    error = Some(e);
-                }
             }
-            Err(RecvTimeoutError::Disconnected) => break,
-            Err(RecvTimeoutError::Timeout) => {}
+            if let (Some(writer), Some(ts)) = (&mut packets, arrived)
+                && let Err(e) = writer.push(f, ts)
+            {
+                error = Some(e);
+            }
+        });
+        if matches!(next, Err(RecvTimeoutError::Disconnected)) {
+            break;
         }
         if !stopping && (checkpoint.elapsed() >= Duration::from_millis(250) || error.is_some()) {
             checkpoint = Instant::now();
@@ -223,8 +237,9 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
             error = Some(Error::Invalid("collector stopped unexpectedly"));
         }
     }
-    if let Err(e) = finished {
-        error = Some(e);
+    match finished {
+        Ok(timing) => status.pacing = timing,
+        Err(e) => error = Some(e),
     }
     update(&mut status);
     if let (Some(store), Some(stats)) = (&mut flows, &mut status.flows)

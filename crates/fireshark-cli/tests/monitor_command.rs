@@ -32,6 +32,35 @@ fn offline_idle_wait_is_interruptible_and_rate_limits_are_validated() {
     assert!(s["kernel"].is_null());
 }
 
+#[test]
+fn paced_limit_drains_the_last_frames_and_reports_wire_time() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("monitor");
+    let file = temp.path().join("policy");
+    let mut g = policy(&dir, "apple-history.pcapng", 0);
+    let key = temp.path().join("key");
+    monitor("keygen", &key).assert().success();
+    g["source"]["rate_mbps"] = json!(1000);
+    g["max_packets"] = json!(5);
+    g["snaplen"] = json!(64);
+    g["flows"] = json!({"max_bytes":131072,"max_age_secs":3600});
+    g["packets"] = json!({"max_bytes":131072,"max_age_secs":3600,"segment_bytes":8192,"rotate_secs":30,"key_file":key});
+    save(&file, &g);
+    recording(&file);
+    let s = finished(&dir);
+    assert_eq!(s["received"], 5);
+    assert_eq!(s["processed"], 5);
+    assert_eq!(s["packets"]["stored_frames"], 5);
+    assert_eq!(s["queue_loss"], 0);
+    assert_eq!(s["packets"]["storage_loss"], 0);
+    assert_eq!(
+        s["pacing"]["scheduled_ns"],
+        s["wire_bytes"].as_u64().unwrap() * 8
+    );
+    assert!(s["pacing"]["delivery_ns"].is_u64());
+    assert_eq!(s["pacing"]["recovered"], 0);
+}
+
 fn recording(file: &Path) -> Value {
     serde_json::from_slice(
         &monitor("start", file)
