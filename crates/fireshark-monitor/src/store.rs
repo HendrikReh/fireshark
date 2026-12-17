@@ -143,23 +143,25 @@ impl Store {
         if rows.is_empty() {
             return Ok(());
         }
-        self.append_when_ready(rows.len() == 1, rows[0].data.len() as u64, expired, || {
-            Ok(rows)
-        })
+        self.append_when_ready(rows, rows[0].data.len(), expired, || Ok(rows[0].data))
     }
 
-    // Reserve room using the known ciphertext size. Resolve the data once,
-    // before insertion. Any preparation error rolls back all evictions.
-    // SQLITE_FULL retries reuse the same authenticated bytes.
+    // Only the first row can have pending data. Resolve it once, even
+    // when an SQLITE_FULL retry needs to reserve a different row.
     pub(super) fn append_when_ready<'a>(
         &mut self,
-        single: bool,
-        bytes: u64,
+        rows: &[Record<'_>],
+        len: usize,
         expired: &mut u64,
-        ready: impl FnOnce() -> Result<&'a [Record<'a>]>,
+        ready: impl FnOnce() -> Result<&'a [u8]>,
     ) -> Result<()> {
+        let Some(head) = rows.first() else {
+            return Err(Error::Invalid("missing record to prepare"));
+        };
+        let single = rows.len() == 1;
+        let bytes = len as u64;
         let mut ready = Some(ready);
-        let mut rows = &[][..];
+        let mut first = &[][..];
         let mut retry = None;
         loop {
             let tx = self
@@ -178,11 +180,7 @@ impl Store {
             };
             let minimum = retry.as_ref().map_or(0, |(count, _)| *count);
             while removed < minimum || (reuse > 0 && pages(&tx, "PRAGMA freelist_count")? < reuse) {
-                if writer_span!(eviction, tx.execute(
-                    "DELETE FROM records WHERE id=(SELECT id FROM evictable ORDER BY id LIMIT 1)",
-                    [],
-                ))? == 0
-                {
+                if writer_span!(eviction, evict_oldest(&tx))? == 0 {
                     if let Some((_, e)) = retry {
                         return Err(e);
                     }
@@ -190,18 +188,23 @@ impl Store {
                 }
                 removed += 1;
             }
+            // Allocate overflow pages while the sealing helper is busy.
+            // Neither the placeholder nor the evictions can commit until
+            // authenticated bytes have replaced every byte of the blob.
+            let reserved = if self.packets && single && DIRECT.contains(&len) {
+                writer_span!(reserve, reserve(&tx, head, len)).map(Some)
+            } else {
+                Ok(None)
+            };
             if let Some(ready) = ready.take() {
-                rows = ready()?;
-                if rows.is_empty()
-                    || (rows.len() == 1) != single
-                    || rows[0].data.len() as u64 != bytes
-                {
+                first = ready()?;
+                if first.len() != len {
                     return Err(Error::Invalid("prepared record size changed"));
                 }
             }
-            // SQLite may roll back the entire transaction on SQLITE_FULL.
-            // Publish the count only once the replacement is durable.
-            match insert(tx, rows, self.packets) {
+            // Drop the transaction before checking the size on a retry.
+            let packets = self.packets;
+            match reserved.and_then(move |id| insert(tx, rows, first, id, packets)) {
                 Ok(()) => {
                     *expired += removed;
                     return Ok(());
@@ -227,37 +230,47 @@ impl Store {
     }
 }
 
+fn evict_oldest(db: &Connection) -> rusqlite::Result<usize> {
+    db.prepare_cached(
+        "DELETE FROM records WHERE id=(SELECT id FROM evictable ORDER BY id LIMIT 1)",
+    )?
+    .execute([])
+}
+
 fn pages(db: &Connection, pragma: &str) -> rusqlite::Result<u64> {
-    db.query_row(pragma, [], |r| r.get(0))
+    db.prepare_cached(pragma)?.query_row([], |r| r.get(0))
+}
+
+// Larger placeholders may spill out of the 2 MiB page cache.
+const DIRECT: std::ops::RangeInclusive<usize> = 65536..=(1 << 20) + crate::crypto::OVERHEAD;
+const INSERT: &str = "INSERT INTO records(run,first,last,frames,data) VALUES(?,?,?,?,?)";
+
+fn reserve(tx: &Connection, r: &Record<'_>, len: usize) -> rusqlite::Result<i64> {
+    tx.prepare_cached(INSERT)?.insert(params![
+        r.run,
+        r.first,
+        r.last,
+        r.frames,
+        rusqlite::blob::ZeroBlob(len as i32)
+    ])
 }
 
 fn insert(
     tx: rusqlite::Transaction<'_>,
     rows: &[Record<'_>],
+    first: &[u8],
+    reserved: Option<i64>,
     packets: bool,
 ) -> rusqlite::Result<()> {
-    {
-        let mut stmt =
-            tx.prepare_cached("INSERT INTO records(run,first,last,frames,data) VALUES(?,?,?,?,?)")?;
-        for r in rows {
-            // Avoid binding a second large copy of the ciphertext. Reserve
-            // the row and write it before committing any evictions. Keep
-            // larger placeholders from spilling out of the 2 MiB page cache.
-            const MAX_DIRECT: usize = (1 << 20) + crate::crypto::OVERHEAD;
-            if packets && (65536..=MAX_DIRECT).contains(&r.data.len()) {
-                let id = stmt.insert(params![
-                    r.run,
-                    r.first,
-                    r.last,
-                    r.frames,
-                    rusqlite::blob::ZeroBlob(r.data.len() as i32)
-                ])?;
-                let mut blob = tx.blob_open("main", "records", "data", id, false)?;
-                blob.write_at(r.data, 0)?;
-                blob.close()?;
-            } else {
-                stmt.execute(params![r.run, r.first, r.last, r.frames, r.data])?;
-            }
+    if let Some(id) = reserved {
+        let mut blob = tx.blob_open("main", "records", "data", id, false)?;
+        blob.write_at(first, 0)?;
+        blob.close()?;
+    } else {
+        let mut stmt = tx.prepare_cached(INSERT)?;
+        for (i, r) in rows.iter().enumerate() {
+            let data = if i == 0 { first } else { r.data };
+            stmt.execute(params![r.run, r.first, r.last, r.frames, data])?;
         }
     }
     #[cfg(test)]
@@ -287,13 +300,28 @@ mod tests {
             .unwrap();
         let before = store.db.total_changes();
         let mut expired = 0;
+        let rows = [Record {
+            run: "next",
+            first: 3,
+            last: 4,
+            frames: 1,
+            data: &[],
+        }];
         let err = store
-            .append_when_ready(true, 700000, &mut expired, || {
+            .append_when_ready(&rows, 700000, &mut expired, || {
                 Err(Error::Invalid("sealing failed"))
             })
             .unwrap_err();
         assert!(matches!(err, Error::Invalid("sealing failed")));
-        assert!(store.db.total_changes() > before);
+        let err = store
+            .append_when_ready(&rows, 700000, &mut expired, || Ok(&[1]))
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            Error::Invalid("prepared record size changed")
+        ));
+        // Each transaction deleted a row and allocated a placeholder.
+        assert_eq!(store.db.total_changes() - before, 4);
         assert_eq!(expired, 0);
         let old: bool = store
             .db
@@ -304,6 +332,51 @@ mod tests {
             )
             .unwrap();
         assert!(old);
+    }
+
+    #[test]
+    fn a_full_reservation_retries_with_the_same_sealed_bytes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("monitor");
+        private_dir(&dir, true).unwrap();
+        let mut store = Store::open(&dir, "packets.sqlite", 1 << 20, 60, true).unwrap();
+        store
+            .db
+            .execute(
+                "INSERT INTO records VALUES (1,'old',1,2,1,zeroblob(70000))",
+                [],
+            )
+            .unwrap();
+        // Leave the estimated minimum of 15 pages free. The actual blob
+        // needs 16 overflow pages, forcing a retry with one eviction.
+        let limit = pages(&store.db, "PRAGMA page_count").unwrap() + 15;
+        store
+            .db
+            .pragma_update(None, "max_page_count", limit)
+            .unwrap();
+        store.max_bytes = limit * 4096;
+        let mut expired = 0;
+        let data = vec![47; 65536];
+        let row = Record {
+            run: "new",
+            first: 3,
+            last: 4,
+            frames: 1,
+            data: &[],
+        };
+        #[cfg(feature = "replay-profile")]
+        crate::profile::WriterProfile::take();
+        store
+            .append_when_ready(&[row], data.len(), &mut expired, || Ok(&data))
+            .unwrap();
+        assert_eq!(expired, 1);
+        #[cfg(feature = "replay-profile")]
+        assert_eq!(crate::profile::WriterProfile::take().reserve.samples, 2);
+        let stored: Vec<u8> = store
+            .db
+            .query_row("SELECT data FROM records WHERE run='new'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(stored, data);
     }
 
     #[test]

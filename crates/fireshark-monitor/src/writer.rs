@@ -1,7 +1,7 @@
 //! Queue captured bytes in reusable, bounded batches. The decode thread never
 //! waits for packet encryption or SQLite until final drain.
 use super::*;
-use packets::{PacketStats, Recorder, Snapshot};
+use packets::{Origin, PacketStats, Recorder, Snapshot};
 use std::sync::{
     Mutex,
     mpsc::{SyncSender, TrySendError, sync_channel},
@@ -13,24 +13,30 @@ use std::thread::JoinHandle;
 const QUEUE_SLOTS: usize = 128;
 const SPARES: usize = 2;
 const BATCH_BYTES: usize = 16 * 1024 * 1024 / QUEUE_SLOTS;
-const MAX_FRAMES: usize = 512;
-// Keep the pre-compaction batching boundaries. A 512-byte run still
+const DEFAULT_FRAMES: usize = 512;
+// A 16 KiB block of frame metadata and 48 KiB of payload pages on
+// Apple silicon. Keep the 64 KiB short-batch footprint.
+const SHORT_FRAMES: usize = 16 * 1024 / size_of::<Snapshot>();
+// Keep the larger-frame batching boundaries. A 512-byte run still
 // hands off at 224 frames (seven 16 KiB payload pages).
 const SLOT_OVERHEAD: usize = 72;
-const _: () = assert!(std::mem::size_of::<Snapshot>() <= SLOT_OVERHEAD);
+const _: () = assert!(size_of::<Snapshot>() + size_of::<(usize, Origin)>() <= SLOT_OVERHEAD);
 
 // A batch at this size fills its frame slots before its byte allowance.
-pub(super) const FULL_BATCH_PAYLOAD: usize = BATCH_BYTES / MAX_FRAMES - SLOT_OVERHEAD;
+pub(super) const FULL_BATCH_PAYLOAD: usize = BATCH_BYTES / DEFAULT_FRAMES - SLOT_OVERHEAD;
 
 #[derive(Default)]
 struct Batch {
     frames: Vec<Snapshot>,
+    origins: Vec<(usize, Origin)>,
     data: Vec<u8>,
 }
 
 impl Batch {
     fn bytes(&self) -> usize {
-        self.frames.capacity() * std::mem::size_of::<Snapshot>() + self.data.capacity()
+        self.frames.capacity() * size_of::<Snapshot>()
+            + self.origins.capacity() * size_of::<(usize, Origin)>()
+            + self.data.capacity()
     }
 
     fn fits(&self, n: usize) -> bool {
@@ -42,9 +48,13 @@ impl Batch {
     }
 
     fn push(&mut self, frame: &Frame, ts: u64) -> Result<()> {
-        let header = Snapshot::from_frame(frame, ts)?;
+        let (origin, header) = Snapshot::from_frame(frame, ts)?;
         if self.frames.is_empty() {
-            let capacity = (BATCH_BYTES / (SLOT_OVERHEAD + header.len as usize)).min(MAX_FRAMES);
+            let capacity = if header.len <= 64 {
+                SHORT_FRAMES
+            } else {
+                (BATCH_BYTES / (SLOT_OVERHEAD + header.len as usize)).min(DEFAULT_FRAMES)
+            };
             if capacity == 0 {
                 return Err(Error::Invalid("frame exceeds recording batch budget"));
             }
@@ -55,7 +65,8 @@ impl Batch {
                 || capacity * 2 < self.frames.capacity()
             {
                 self.frames = Vec::with_capacity(capacity);
-                let bytes = if capacity == MAX_FRAMES {
+                self.origins = Vec::with_capacity(1);
+                let bytes = if capacity >= DEFAULT_FRAMES {
                     (capacity * (header.len as usize).max(64)).min(self.payload_limit())
                 } else {
                     self.payload_limit()
@@ -73,23 +84,41 @@ impl Batch {
             clear_bytes(&mut self.data);
             self.data = larger;
         }
+        // Charge every frame for a possible interface change, but allocate
+        // just one entry for the common single-interface batch.
+        if self
+            .origins
+            .last()
+            .is_none_or(|(_, prior)| !prior.matches(origin))
+        {
+            if self.origins.len() == self.origins.capacity() {
+                self.origins
+                    .reserve_exact(self.frames.capacity() - self.origins.len());
+            }
+            self.origins.push((self.frames.len(), origin.into()));
+        }
         self.data.extend_from_slice(frame.data());
         self.frames.push(header);
         debug_assert!(self.bytes() <= BATCH_BYTES);
         Ok(())
     }
 
-    fn packets(&self) -> impl Iterator<Item = (&Snapshot, &[u8])> {
+    fn packets(&self) -> impl Iterator<Item = (&Origin, &Snapshot, &[u8])> {
         let mut data = self.data.as_slice();
-        self.frames.iter().map(move |meta| {
+        let mut origins = self.origins.as_slice();
+        self.frames.iter().enumerate().map(move |(index, meta)| {
+            if origins.get(1).is_some_and(|(start, _)| *start == index) {
+                origins = &origins[1..];
+            }
             // Each header length was taken from the very slice appended above.
             let (current, rest) = data.split_at(meta.len as usize);
             data = rest;
-            (meta, current)
+            (&origins[0].1, meta, current)
         })
     }
 
     fn reset(&mut self) {
+        self.origins.clear();
         self.frames.clear();
         clear_bytes(&mut self.data);
         self.data.clear();
@@ -160,8 +189,8 @@ impl Writer {
                     stats.largest_batch_bytes = stats.largest_batch_bytes.max(job.batch.bytes());
                     #[cfg(feature = "replay-profile")]
                     let batch = profile::Start::now();
-                    for (header, bytes) in job.batch.packets() {
-                        recorder.record(header, bytes, &mut stats)?;
+                    for (origin, header, bytes) in job.batch.packets() {
+                        recorder.record(origin, header, bytes, &mut stats)?;
                     }
                     #[cfg(feature = "replay-profile")]
                     batch.finish(|p| &mut p.batch);
@@ -355,10 +384,9 @@ mod tests {
     #[test]
     fn stalled_writer_loses_only_batches_beyond_the_existing_budget() {
         let slots = QUEUE_SLOTS - SPARES;
-        for len in [512, 1500] {
+        for (len, per_batch) in [(64, SHORT_FRAMES), (512, 224), (1500, 83)] {
             let (mut writer, rx) = writer(slots);
             let f = frame(len);
-            let per_batch = if len == 512 { 224 } else { 83 };
             let queued = slots * per_batch;
             // Do not schedule a receiver until the producer has submitted
             // two full batches beyond capacity and started the final batch.
@@ -407,11 +435,12 @@ mod tests {
     fn short_batches_start_compact_and_grow_only_for_mixed_payloads() {
         let short = frame(64);
         let mut batch = Batch::default();
-        for n in 0..MAX_FRAMES {
+        for n in 0..SHORT_FRAMES {
             batch.push(&short, n as u64).unwrap();
         }
-        assert_eq!(batch.frames.len(), MAX_FRAMES);
-        assert_eq!(batch.data.capacity(), MAX_FRAMES * 64);
+        assert_eq!(batch.frames.len(), SHORT_FRAMES);
+        assert_eq!(batch.origins.capacity(), 1);
+        assert_eq!(batch.data.capacity(), SHORT_FRAMES * 64);
         assert!(batch.bytes() <= BATCH_BYTES / 2);
         assert!(!batch.fits(0));
         batch.reset();
@@ -422,9 +451,42 @@ mod tests {
         assert!(batch.bytes() <= BATCH_BYTES);
         assert!(!batch.fits(65535));
         let mut packets = batch.packets();
-        assert_eq!(packets.next().unwrap().1, short.data());
-        assert_eq!(packets.next().unwrap().1, jumbo.data());
+        assert_eq!(packets.next().unwrap().2, short.data());
+        assert_eq!(packets.next().unwrap().2, jumbo.data());
         assert!(packets.next().is_none());
+    }
+
+    #[test]
+    fn interface_runs_are_bounded_and_reset_on_reuse() {
+        let a = frame(64);
+        let mut origin = a.origin().unwrap().clone();
+        origin.interface.little_endian = !origin.interface.little_endian;
+        let b = Frame::builder()
+            .origin(origin.clone())
+            .data(vec![23; 64])
+            .build()
+            .unwrap();
+        origin.interface_id += 1;
+        let c = Frame::builder()
+            .origin(origin)
+            .data(vec![42; 64])
+            .build()
+            .unwrap();
+        let mut batch = Batch::default();
+        for pattern in [[&a, &a, &b, &c, &a], [&b, &a, &b, &a, &c], [&c; 5]] {
+            for i in 0..SHORT_FRAMES {
+                batch.push(pattern[i % pattern.len()], i as u64).unwrap();
+            }
+            assert!(batch.bytes() <= BATCH_BYTES);
+            assert_eq!(batch.packets().count(), SHORT_FRAMES);
+            for (i, (origin, meta, data)) in batch.packets().enumerate() {
+                let frame = pattern[i % pattern.len()];
+                assert!(origin.matches(frame.origin().unwrap()));
+                assert_eq!(meta.received, i as u64);
+                assert_eq!(data, frame.data());
+            }
+            batch.reset();
+        }
     }
 
     #[test]
@@ -450,7 +512,7 @@ mod tests {
             if i == 0 {
                 assert!(b.frames.len() > 128);
             }
-            for (header, bytes) in b.packets() {
+            for (_, header, bytes) in b.packets() {
                 assert_eq!((header.received, bytes.len()), (i as u64, sizes[i]));
                 assert!(bytes.iter().all(|&b| b == sizes[i] as u8));
                 i += 1;

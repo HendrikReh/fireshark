@@ -125,6 +125,8 @@ pub struct WriterProfile {
     pub gap_publish: Stage,
     #[serde(default)]
     pub seal_wait: Stage,
+    #[serde(default)]
+    pub reserve: Stage,
     pub batch: Stage,
     pub rotation: Stage,
     pub seal: Stage,

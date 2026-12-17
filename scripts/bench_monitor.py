@@ -48,7 +48,7 @@ def call(cli, *args):
 
 
 def trial(cli, root, source, mode, frames, rate=0, idle=0, labels=None, flow_age_secs=3600,
-          hold_flow_ms=0):
+          hold_flow_ms=0, hold_packet_ms=0):
     with tempfile.TemporaryDirectory(dir=root) as work:
         base = Path(work)
         directory = base / "state"
@@ -71,16 +71,21 @@ def trial(cli, root, source, mode, frames, rate=0, idle=0, labels=None, flow_age
         deadline = time.monotonic() + duration + 10
         lock_ns = 0
         try:
-            if hold_flow_ms:
-                # The worker owns a fresh private fixture. Reserve its flow
-                # write lock temporarily without modifying any records.
+            if hold_flow_ms or hold_packet_ms:
+                # The worker owns a fresh private fixture. A flow writer
+                # delays BEGIN IMMEDIATE. A packet reader delays COMMIT.
                 import sqlite3
                 from contextlib import closing
-                uri = (directory / "flows.sqlite").as_uri() + "?mode=rw"
+                name = "flows.sqlite" if hold_flow_ms else "packets.sqlite"
+                uri = (directory / name).as_uri() + ("?mode=rw" if hold_flow_ms else "?mode=ro")
                 with closing(sqlite3.connect(uri, uri=True)) as db:
-                    db.execute("BEGIN IMMEDIATE")
+                    if hold_flow_ms:
+                        db.execute("BEGIN IMMEDIATE")
+                    else:
+                        db.execute("BEGIN")
+                        db.execute("SELECT id FROM records LIMIT 1").fetchone()
                     locked = time.monotonic_ns()
-                    time.sleep(hold_flow_ms / 1000)
+                    time.sleep((hold_flow_ms or hold_packet_ms) / 1000)
                     db.rollback()
                     lock_ns = time.monotonic_ns() - locked
             if idle:
@@ -134,7 +139,8 @@ def trial(cli, root, source, mode, frames, rate=0, idle=0, labels=None, flow_age
             raise RuntimeError("invalid replay timing counters")
         usage = state["usage"]
         cpu = usage["cpu_us"]
-        return dict(**({"flow_lock_ns": lock_ns} if lock_ns else {}),
+        return dict(**({"flow_lock_ns": lock_ns} if hold_flow_ms else {}),
+                    **({"packet_lock_ns": lock_ns} if hold_packet_ms else {}),
                     mode=mode, elapsed_ms=ms, frames=frames, rate_mbps=rate or None, ring_bytes=ring_bytes,
                     frames_per_second=round(1000 * frames / ms) if ms else None,
                     one_core_percent=round(cpu / (ms * 10), 3) if cpu is not None and ms else None,

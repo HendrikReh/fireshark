@@ -1,5 +1,5 @@
 //! Overlap sealing a single large section with the eviction needed to
-//! replace it. The writer owns SQLite and always waits before inserting.
+//! replace it. The writer owns SQLite and waits before filling the reserved row.
 use super::*;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 
@@ -58,11 +58,11 @@ impl Sealer {
         })
     }
 
-    pub(super) fn replace<'a>(
+    pub(super) fn replace(
         &self,
         store: &mut Store,
-        mut row: Record<'a>,
-        buffer: &'a mut Vec<u8>,
+        row: Record<'_>,
+        buffer: &mut Vec<u8>,
         expired: &mut u64,
     ) -> Result<()> {
         let len = buffer.len() + crypto::OVERHEAD - crypto::PREFIX;
@@ -79,10 +79,9 @@ impl Sealer {
                 reply,
             })
             .map_err(|_| stopped())?;
-        let packet = &mut row;
         writer_span!(
             store,
-            store.append_when_ready(true, len as u64, expired, move || {
+            store.append_when_ready(&[row], len, expired, move || {
                 let sealed = writer_span!(seal_wait, result.recv()).map_err(|_| stopped())??;
                 *buffer = sealed.data;
                 #[cfg(feature = "replay-profile")]
@@ -92,8 +91,7 @@ impl Sealer {
                     super::profile::ENCRYPTED.set(sealed.timing.0);
                     super::profile::STORED.set(Some(sealed.timing.1));
                 }
-                packet.data = buffer;
-                Ok(std::slice::from_ref(packet))
+                Ok(buffer.as_slice())
             })
         )
     }

@@ -5,7 +5,7 @@ use crate::{
     crypto::Key,
     store::{Record, Store},
 };
-use fireshark_core::CaptureInterface;
+use fireshark_core::{CaptureInterface, FrameOrigin};
 use pcap_file::{
     Endianness,
     pcapng::{
@@ -143,50 +143,78 @@ impl PacketPolicy {
 
 /// Only fields used by the pcapng writer cross the recording queue.
 /// Producer metadata and the frame's owned buffers stay on the decode side.
-pub(crate) struct Snapshot {
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct Origin {
     section_id: u32,
     interface_id: u32,
     interface: CaptureInterface,
-    timestamp: Option<Duration>,
+}
+
+impl From<&FrameOrigin> for Origin {
+    fn from(o: &FrameOrigin) -> Self {
+        Self {
+            section_id: o.section_id,
+            interface_id: o.interface_id,
+            interface: o.interface.clone(),
+        }
+    }
+}
+
+impl Origin {
+    pub fn matches(&self, o: &FrameOrigin) -> bool {
+        self.section_id == o.section_id
+            && self.interface_id == o.interface_id
+            && self.interface == o.interface
+    }
+}
+
+pub(crate) struct Snapshot {
+    ticks: u64,
+    has_time: bool,
     original_len: u32,
-    pub len: u32,
+    // The monitor grant limits captured bytes to 65,535. The original
+    // wire length is independent and can be larger.
+    pub len: u16,
     pub received: u64,
 }
 
 impl Snapshot {
-    pub fn from_frame(f: &Frame, received: u64) -> Result<Self> {
+    #[inline]
+    pub fn from_frame(f: &Frame, received: u64) -> Result<(&FrameOrigin, Self)> {
         let o = f
             .origin()
             .ok_or(Error::Invalid("missing frame coordinates"))?;
-        Ok(Self {
-            section_id: o.section_id,
-            interface_id: o.interface_id,
-            interface: o.interface.clone(),
-            timestamp: f.timestamp(),
-            original_len: f
-                .original_len()
-                .try_into()
-                .map_err(|_| Error::Invalid("wire length overflow"))?,
-            len: f
-                .data()
-                .len()
-                .try_into()
-                .map_err(|_| Error::Invalid("capture length overflow"))?,
-            received,
-        })
+        let ticks = f.timestamp().and_then(|t| u64::try_from(t.as_nanos()).ok());
+        Ok((
+            o,
+            Self {
+                ticks: ticks.unwrap_or_default(),
+                has_time: ticks.is_some(),
+                original_len: f
+                    .original_len()
+                    .try_into()
+                    .map_err(|_| Error::Invalid("wire length overflow"))?,
+                len: f
+                    .data()
+                    .len()
+                    .try_into()
+                    .map_err(|_| Error::Invalid("capture length overflow"))?,
+                received,
+            },
+        ))
     }
 }
 
 struct Batch {
     writer: PcapNgWriter<Vec<u8>>,
-    origin: (u32, u32, CaptureInterface),
+    origin: Origin,
     first: u64,
     last: u64,
     frames: u64,
 }
 
 impl Batch {
-    fn start(origin: &Snapshot, now: u64, snap: u32, mut buffer: Vec<u8>) -> Result<Self> {
+    fn start(origin: &Origin, now: u64, snap: u32, mut buffer: Vec<u8>) -> Result<Self> {
         let interface = &origin.interface;
         let order = if interface.little_endian {
             Endianness::Little
@@ -207,13 +235,13 @@ impl Batch {
         })?;
         Ok(Self {
             writer,
-            origin: (origin.section_id, origin.interface_id, interface.clone()),
+            origin: origin.clone(),
             first: now,
             last: now,
             frames: 0,
         })
     }
-    fn push(&mut self, meta: &Snapshot, data: &[u8], ticks: u64) -> Result<()> {
+    fn push(&mut self, meta: &Snapshot, data: &[u8]) -> Result<()> {
         // Each section has exactly one interface at nanosecond resolution
         // and no per-packet options. Append the enhanced packet block in
         // one pass, including the repeated size and zero alignment bytes.
@@ -227,12 +255,12 @@ impl Batch {
             6,
             size,
             0,
-            (ticks >> 32) as u32,
-            ticks as u32,
+            (meta.ticks >> 32) as u32,
+            meta.ticks as u32,
             cap,
             meta.original_len,
         ];
-        let header = if self.origin.2.little_endian {
+        let header = if self.origin.interface.little_endian {
             words.map(u32::to_le_bytes)
         } else {
             words.map(u32::to_be_bytes)
@@ -334,15 +362,20 @@ impl Recorder {
 
     #[cfg(test)]
     pub fn push(&mut self, f: &Frame, now: u64, stats: &mut PacketStats) -> Result<()> {
-        self.record(&Snapshot::from_frame(f, now)?, f.data(), stats)
+        let (origin, meta) = Snapshot::from_frame(f, now)?;
+        self.record(&origin.into(), &meta, f.data(), stats)
     }
 
-    pub fn record(&mut self, o: &Snapshot, data: &[u8], stats: &mut PacketStats) -> Result<()> {
+    pub fn record(
+        &mut self,
+        origin: &Origin,
+        o: &Snapshot,
+        data: &[u8],
+        stats: &mut PacketStats,
+    ) -> Result<()> {
         let now = o.received;
         if let Some(b) = &self.batch
-            && (b.origin.0 != o.section_id
-                || b.origin.1 != o.interface_id
-                || b.origin.2 != o.interface
+            && (&b.origin != origin
                 || now < b.last
                 || now.saturating_sub(b.first) >= self.policy.rotate_secs * 1000
                 || (b.writer.get_ref().len() - crypto::PREFIX + data.len() + 36) as u64
@@ -352,18 +385,18 @@ impl Recorder {
         }
         if self.batch.is_none() {
             self.batch = Some(Batch::start(
-                o,
+                origin,
                 now,
                 self.snap,
                 std::mem::take(&mut self.buffer),
             )?);
         }
         if let Some(b) = &mut self.batch {
-            let Some(t) = o.timestamp.and_then(|t| t.as_nanos().try_into().ok()) else {
+            if !o.has_time {
                 stats.storage_loss += 1;
                 return self.gap(stats, now, now, "missing_packet_time", Some(1));
-            };
-            b.push(o, data, t)?;
+            }
+            b.push(o, data)?;
         }
         Ok(())
     }
@@ -435,8 +468,8 @@ impl Recorder {
             frames: batch.frames,
             data: &[],
         };
-        // Small sections and initial fill have little eviction work to hide.
-        // Fall back to the serial path if the optional helper cannot start.
+        // Keep initial fill serial. Starting another thread for a short
+        // burst can delay both the decoder and the first few commits.
         let large_rotation = self.buffer.len() >= 512 * 1024 && stats.expired_segments > 0;
         if large_rotation && self.sealer.is_none() {
             self.sealer = seal::Sealer::spawn(self.key.clone(), self.run.clone()).ok();
@@ -668,13 +701,63 @@ mod tests {
     }
 
     #[test]
+    fn compact_snapshots_keep_clock_limits_and_full_wire_lengths() {
+        let seed = sample();
+        let make = |time| {
+            let frame = Frame::builder()
+                .origin(seed.origin().unwrap().clone())
+                .data(vec![0; 65535])
+                .original_len(u32::MAX as usize);
+            match time {
+                Some(t) => frame.timestamp(t),
+                None => frame,
+            }
+            .build()
+            .unwrap()
+        };
+        for ticks in [0, u64::MAX] {
+            let (_, meta) =
+                Snapshot::from_frame(&make(Some(Duration::from_nanos(ticks))), 1).unwrap();
+            assert!(meta.has_time);
+            assert_eq!(
+                (meta.ticks, meta.len, meta.original_len),
+                (ticks, u16::MAX, u32::MAX)
+            );
+        }
+        let (_tmp, mut grant) = setup();
+        let policy = grant.packets.as_mut().unwrap();
+        policy.max_bytes = 1 << 20;
+        policy.segment_bytes = 1 << 17;
+        let mut stats = PacketStats::default();
+        let mut recorder =
+            Recorder::new(policy, &grant.directory, "clock", 65535, &mut stats).unwrap();
+        for t in [
+            None,
+            Some(Duration::from_nanos(u64::MAX) + Duration::from_nanos(1)),
+        ] {
+            recorder.push(&make(t), 1, &mut stats).unwrap();
+        }
+        recorder.flush(&mut stats).unwrap();
+        assert_eq!((stats.storage_loss, stats.stored_frames), (2, 0));
+        assert_eq!(stats.gaps.len(), 2);
+        assert!(
+            stats
+                .gaps
+                .iter()
+                .all(|gap| gap.reason == "missing_packet_time")
+        );
+    }
+
+    #[test]
     fn packet_blocks_match_the_reference_writer_in_both_byte_orders() {
         use pcap_file::pcapng::blocks::enhanced_packet::EnhancedPacketBlock;
-        let mut meta = Snapshot::from_frame(&sample(), 42).unwrap();
+        let frame = sample();
+        let (source, mut meta) = Snapshot::from_frame(&frame, 42).unwrap();
+        let mut origin = Origin::from(source);
         for little in [false, true] {
-            meta.interface.little_endian = little;
-            let mut actual = Batch::start(&meta, 42, 65535, Vec::new()).unwrap();
-            let mut reference = Batch::start(&meta, 42, 65535, Vec::new()).unwrap();
+            origin.interface.little_endian = little;
+            let mut actual = Batch::start(&origin, 42, 65535, Vec::new()).unwrap();
+            let mut reference = Batch::start(&origin, 42, 65535, Vec::new()).unwrap();
             for (cap, ticks) in [
                 (0, 0),
                 (1, 1),
@@ -685,8 +768,9 @@ mod tests {
             ] {
                 let bytes = vec![0xa5; cap];
                 meta.original_len = 65535;
-                meta.len = cap as u32;
-                actual.push(&meta, &bytes, ticks).unwrap();
+                meta.len = cap as u16;
+                meta.ticks = ticks;
+                actual.push(&meta, &bytes).unwrap();
                 let mut epb = EnhancedPacketBlock::default();
                 epb.timestamp = Duration::from_nanos(ticks);
                 epb.original_len = meta.original_len;
@@ -795,6 +879,7 @@ mod tests {
         {
             let p = crate::profile::WriterProfile::take();
             assert!(p.seal_wait.samples > 1);
+            assert_eq!(p.reserve.samples, 12);
             assert_eq!(
                 (p.seal.samples, p.encrypt.samples, p.digest.samples),
                 (12, 12, 12)

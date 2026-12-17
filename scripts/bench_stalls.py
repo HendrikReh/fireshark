@@ -18,25 +18,27 @@ from bench_monitor import ROOT, corpus, trial
 @contextmanager
 def contention(source, count):
     """Keep independent CPU work on fixture bytes outside the timed workers."""
+    completed = [0] * count
     if not count:
-        yield
+        yield completed
         return
     with source.open("rb") as stream:
         block = stream.read(1 << 20)
     stop = Event()
     ready = Barrier(count + 1, timeout=10)
 
-    def hash_fixture():
+    def hash_fixture(index):
         hashlib.sha256(block).digest()
         ready.wait()
         while not stop.is_set():
             hashlib.sha256(block).digest()
+            completed[index] += len(block)
 
     with ThreadPoolExecutor(count) as background:
-        tasks = [background.submit(hash_fixture) for _ in range(count)]
+        tasks = [background.submit(hash_fixture, i) for i in range(count)]
         try:
             ready.wait()
-            yield
+            yield completed
         finally:
             stop.set()
             for task in tasks:
@@ -85,7 +87,8 @@ def write_pressure(root, count):
 def observe(pool, cli, root, source, mode, size, frames, args):
     rate = args.rate_mbps
     jobs = [pool.submit(trial, cli, root, source, mode, frames, rate,
-                        flow_age_secs=args.flow_age_secs, hold_flow_ms=args.hold_flow_ms)
+                        flow_age_secs=args.flow_age_secs, hold_flow_ms=args.hold_flow_ms,
+                        hold_packet_ms=args.hold_packet_ms)
             for _ in range(args.workers)]
     for worker, job in enumerate(jobs, 1):
         result = job.result()
@@ -106,6 +109,7 @@ def observe(pool, cli, root, source, mode, size, frames, args):
         profile = packets.get("writer_profile")
         yield dict(**({"writer_profile": profile} if profile else {}),
                    **({"flow_lock_ns": result["flow_lock_ns"]} if args.hold_flow_ms else {}),
+                   **({"packet_lock_ns": result["packet_lock_ns"]} if args.hold_packet_ms else {}),
                    flow_rows=flows.get("rows"), flow_expired=flows.get("expired_rows"),
                    worker=worker, size=size, frames=frames, mode=mode,
                    input_loss=result["queue_loss"], writer_loss=packets.get("writer_queue_loss", 0),
@@ -133,14 +137,21 @@ def main():
     parser.add_argument("--rate-mbps", type=int, default=1000, help="paced rate for each replay worker")
     parser.add_argument("--flow-age-secs", type=int, default=3600,
                         help="flow retention, also bounds the periodic flush interval")
-    parser.add_argument("--hold-flow-ms", type=int, default=0,
+    locks = parser.add_mutually_exclusive_group()
+    locks.add_argument("--hold-flow-ms", type=int, default=0,
                         help="reserve the fixture flow write lock after startup for up to 1500 ms")
+    locks.add_argument("--hold-packet-ms", type=int, default=0,
+                       help="hold a read lock on each fixture packet database for up to 1500 ms")
     parser.add_argument("--short", action="store_true", help="use the original intermittent-loss workloads")
     args = parser.parse_args()
     if not 0 <= args.hold_flow_ms <= 1500:
         parser.error("--hold-flow-ms must be 0..1500")
     if args.hold_flow_ms and args.mode not in ("flows", "packets"):
         parser.error("--hold-flow-ms requires --mode flows or packets")
+    if not 0 <= args.hold_packet_ms <= 1500:
+        parser.error("--hold-packet-ms must be 0..1500")
+    if args.hold_packet_ms and args.mode != "packets":
+        parser.error("--hold-packet-ms requires --mode packets")
     if not 1 <= args.flow_age_secs <= 31_536_000:
         parser.error("--flow-age-secs must be 1..31536000")
     if not 1 <= args.rate_mbps <= 100000:
@@ -158,6 +169,7 @@ def main():
     print(json.dumps(dict(kind="offline_fixture", platform=platform.platform(), binary_sha256=digests,
                           flow_age_secs=args.flow_age_secs,
                           **({"hold_flow_ms": args.hold_flow_ms} if args.hold_flow_ms else {}),
+                          **({"hold_packet_ms": args.hold_packet_ms} if args.hold_packet_ms else {}),
                           workers=args.workers, repeats=args.repeats, rate_mbps=args.rate_mbps,
                           load_workers=args.load_workers, write_workers=args.write_workers, logical_cpus=os.cpu_count())), flush=True)
     with tempfile.TemporaryDirectory(dir=args.work_dir or builds[1][1].parent) as tmp, ThreadPoolExecutor(args.workers) as pool:
@@ -165,14 +177,16 @@ def main():
         source = root / "input.pcap"
         for size, frames in workloads:
             corpus(source, size, frames)
-            with contention(source, args.load_workers), write_pressure(root, args.write_workers) as writes:
+            with contention(source, args.load_workers) as hashes, write_pressure(root, args.write_workers) as writes:
                 for i in range(args.repeats):
                     for mode in modes:
                         for build, cli in (reversed(builds) if i % 2 else builds):
                             start = time.monotonic_ns()
+                            hashed = sum(hashes)
                             before = sum(writes)
                             rows = list(observe(pool, cli, root, source, mode, size, frames, args))
                             pressure = dict(competing_bytes=sum(writes) - before,
+                                            hashed_bytes=sum(hashes) - hashed,
                                             group_ns=time.monotonic_ns() - start)
                             for row in rows:
                                 print(json.dumps(dict(build=build, run=i + 1, **pressure, **row)), flush=True)
