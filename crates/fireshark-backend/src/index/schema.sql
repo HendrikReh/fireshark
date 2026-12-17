@@ -18,3 +18,9 @@ CREATE TABLE flows(
  PRIMARY KEY(seg,stream)
 ) WITHOUT ROWID;
 CREATE INDEX latest ON flows(seg,tuple,stream DESC);
+CREATE INDEX timeline ON frames(coalesce(ts,-1),seg,number);
+CREATE TABLE tags(
+ kind TEXT, value TEXT, time_key INTEGER, seg INTEGER, number INTEGER, roles INTEGER,
+ PRIMARY KEY(kind,value,time_key,seg,number)
+) WITHOUT ROWID;
+CREATE INDEX frame_tags ON tags(seg,number,kind,value);

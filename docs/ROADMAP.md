@@ -6,7 +6,7 @@
 
 Give people and assistants the same way to answer that question. An analyst should be able to select a time window, compare an app's behavior with a previous version, examine individual connections and hand a second analyst a reproducible case. A trace from another machine may support only host-level conclusions. Show what was recorded, what was inferred and where coverage ends.
 
-Fireshark v0.10.0 is the offline baseline. **v0.12 is in development on the v0.11 evidence foundation.** The following releases describe intended outcomes. Beads holds live status, priorities and blocking dependencies. Use `bd show fireshark-tau --json` for the first epic and `bd ready --json` for available work.
+Fireshark v0.10.0 is the offline baseline. **v0.13 is in development on the v0.12 process attribution branch.** The following releases describe intended outcomes. Beads holds live status, priorities and blocking dependencies. Use `bd show fireshark-ipo --json` for the current epic and `bd ready --json` for available work.
 
 | Release | Outcome | Beads epic | Priority |
 |---|---|---|---|
@@ -47,9 +47,9 @@ Use the [offline investigation guide](stakeholders/user.md#investigate-a-process
 
 ## v0.13 — Indexed local history
 
-Use immutable segments with a rebuildable index over time, connection instance, process, name and frame location. Prototype batched SQLite writes and compact offsets. Bound active flow state and caches, page historical results and decode detail on demand. Check indexed answers against direct scans, including source changes and missing intervals.
+[Index immutable capture segments](stakeholders/user.md#index-large-captures) with batched SQLite writes, bounded connection state and direct packet offsets. [Cross-segment searches](stakeholders/user.md#search-across-segments) return ordered evidence pages by time, connection, process, app and observed name. Tests compare results with direct scans and check missing sources, changed files and gaps in coverage.
 
-Indexing can begin once frame and connection identity are reliable. App history also needs the v0.12 attribution queries. Publish cold import, first answer and warm query measurements separately.
+Measure fresh import, first answer and warm queries separately on Apple silicon.
 
 ## v1.0 — Live monitoring
 

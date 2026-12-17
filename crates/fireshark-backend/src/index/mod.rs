@@ -1,6 +1,8 @@
 //! Derived SQLite indexes for immutable, user-selected capture segments.
 //! Only the builder writes. Completed indexes are published atomically.
 mod build;
+mod query;
+pub use query::{ConnectionSummary, Gap, Hit, IndexQuery, SearchPage, Unavailable};
 
 use fireshark_core::{DecodedFrame, Frame, FrameOrigin};
 use fireshark_dissectors::decode_frame;

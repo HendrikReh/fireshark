@@ -113,7 +113,19 @@ fn ethernet() -> u32 {
 impl FrameReference {
     pub fn from_frame(frame: &Frame) -> Option<Self> {
         let origin = frame.origin()?;
-        Some(Self {
+        Some(Self::from_origin(
+            origin,
+            frame.captured_len(),
+            frame.original_len(),
+        ))
+    }
+
+    pub(crate) fn from_origin(
+        origin: &fireshark_core::FrameOrigin,
+        captured_len: usize,
+        original_len: usize,
+    ) -> Self {
+        Self {
             source: origin.source.to_string(),
             frame_number: origin.frame_number,
             section_id: origin.section_id,
@@ -128,11 +140,11 @@ impl FrameReference {
             metadata_flags: origin.metadata.metadata_flags,
             trace_tag: origin.metadata.trace_tag,
             record_offset: origin.record_offset,
-            captured_len: frame.captured_len(),
-            original_len: frame.original_len(),
+            captured_len,
+            original_len,
             timestamp_ticks: origin.clock.map(|c| c.ticks.to_string()),
             timestamp_resolution: origin.clock.map(|c| c.resolution),
             timestamp_offset_seconds: origin.clock.map(|c| c.offset_seconds),
-        })
+        }
     }
 }

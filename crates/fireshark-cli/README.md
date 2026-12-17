@@ -8,6 +8,10 @@ Thin CLI binary (`fireshark`) that exercises the library stack. Provides packet 
 
 ## Commands
 
+### `index`
+
+[Build, verify and query indexes](../../docs/stakeholders/user.md#index-large-captures) over multiple captures. `index detail` seeks directly to a frame. `index audit` pages findings.
+
 ### `summary`
 
 List packets with Wireshark-style protocol coloring.

@@ -10,7 +10,8 @@ Fireshark ships two binaries: `fireshark` (CLI) and `fireshark-mcp` (MCP server)
 | Packet detail | `detail` (layer tree + color hex dump) | `get_packet` (structured JSON) | Parity (different format) |
 | Capture statistics | `stats` | `summarize_capture` + `summarize_protocols` + `top_endpoints` | Parity |
 | Decode issue listing | `issues` | `list_decode_issues` | Parity |
-| Process and app history | `history` | `process_history` | Parity |
+| Process and app history | `index` | Build and verify SQLite indexes, search across segments, audit and seek frames |
+| `history` | `process_history` | Parity |
 | Offline case handoff | `case export`, `case verify` | `export_case`, `verify_case` | Parity |
 | Security audit | `audit --profile` | `audit_capture` with profile | Parity |
 | Stream follow | `follow <id>` | `get_stream` | Parity |
@@ -36,7 +37,7 @@ Fireshark ships two binaries: `fireshark` (CLI) and `fireshark-mcp` (MCP server)
 
 ## Command Reference
 
-### CLI (11 commands)
+### CLI (12 commands)
 
 | Command | Purpose |
 |---------|---------|
@@ -52,7 +53,7 @@ Fireshark ships two binaries: `fireshark` (CLI) and `fireshark-mcp` (MCP server)
 | `search` | Multi-criteria packet search |
 | `certificates` | Extract TLS certificates (requires tshark) |
 
-### MCP (22 tools)
+### MCP (27 tools)
 
 | Family | Tools |
 |--------|-------|
@@ -62,6 +63,7 @@ Fireshark ships two binaries: `fireshark` (CLI) and `fireshark-mcp` (MCP server)
 | Overview | `summarize_capture` |
 | Comparison | `compare_captures` |
 | Process history | `process_history` |
+| Disk-backed captures | `build_index`, `verify_index`, `query_index`, `index_packet`, `audit_index` |
 | Cases | `export_case`, `verify_case` |
 | Audit | `audit_capture`, `list_findings`, `explain_finding`, `escalate_finding` |
 | TLS | `get_certificates` |

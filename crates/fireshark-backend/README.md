@@ -8,6 +8,8 @@ Provides a backend-neutral capture model that both CLI and MCP can consume. Two 
 
 ## Key Types
 
+- **`index::Index`** builds and verifies a local SQLite index, streams audits, pages frame references and decodes selected frames on demand.
+
 - **`FrameReference`** links results to original capture records across filters and decode failures.
 - **`case::CaseManifest`** exports a native analysis snapshot and verifies saved evidence through replay. Both interfaces use this format.
 

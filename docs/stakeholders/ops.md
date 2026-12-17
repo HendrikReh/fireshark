@@ -128,7 +128,7 @@ Connect from any MCP-compatible client (e.g., Claude Desktop, an LLM agent) by w
 
 A session is created by calling `open_capture` with a file path. The server returns a `session_id` that must be passed to all subsequent queries. Sessions are closed explicitly with `close_capture` or automatically after 15 minutes of inactivity.
 
-### MCP Tool Families (22 tools)
+### MCP Tool Families (27 tools)
 
 | Family | Tools |
 |--------|-------|
@@ -138,6 +138,7 @@ A session is created by calling `open_capture` with a file path. The server retu
 | Capture overview | `summarize_capture` |
 | Comparison | `compare_captures` |
 | Process history | `process_history` |
+| Disk-backed captures | `build_index`, `verify_index`, `query_index`, `index_packet`, `audit_index` |
 | Cases | `export_case`, `verify_case` |
 | Audit | `audit_capture`, `list_findings`, `explain_finding`, `escalate_finding` |
 | TLS | `get_certificates` |
@@ -146,9 +147,10 @@ A session is created by calling `open_capture` with a file path. The server retu
 
 ### Memory
 
-Memory consumption is proportional to capture file size. The entire decoded capture is held in memory for the duration of a session (MCP) or command (CLI).
-
-Rough guideline: expect 2-4x the pcap file size in peak memory usage due to decoded layer structures and metadata.
+Ordinary MCP sessions, case export and process history retain decoded packets.
+The SQLite importer batches 8,192 records, keeps at most 4,096 active flows
+and 256 metadata contexts in its Rust caches, and requests a 16 MiB SQLite
+page cache. The indexed MCP tools open the index per call.
 
 ### CPU
 
@@ -156,7 +158,11 @@ CPU usage is bound during the decode phase. Parsing is single-threaded per captu
 
 ### Disk
 
-No temporary files. No log files. No cache. The only disk access is reading the input capture file.
+Ordinary audits use a temporary index. Explicit builds persist a private
+SQLite file beside the requested destination and publish it when complete.
+Allow space for both generations during a rebuild. SQLite may use temporary
+storage to sort large groups. Treat metadata as sensitive. See the [index
+guide](user.md#index-large-captures).
 
 ## Limitations
 

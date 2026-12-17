@@ -16,6 +16,10 @@ The server speaks MCP over stdin/stdout. Connect with any MCP-compatible client.
 
 ## Tools
 
+### Disk-backed captures
+
+`build_index`, `verify_index`, `query_index`, `index_packet` and `audit_index` use local SQLite indexes independently of `open_capture`. See the [MCP reference](../../docs/references/mcp-server.md#disk-backed-captures).
+
 ### Session Management
 
 | Tool | Description |

@@ -132,6 +132,16 @@ impl FiresharkMcpServer {
         })
         .await
     }
+    #[tool(
+        description = "Search indexed segments for frames by time, application, process, DNS or TLS name and native stream. Use next_cursor as after with unchanged selectors. Inspect unavailable segments and time gaps."
+    )]
+    async fn query_index(
+        &self,
+        Parameters(r): Parameters<SearchIndex>,
+    ) -> McpResult<fireshark_backend::index::SearchPage> {
+        indexed(move || Index::open(&r.index)?.query(&r.query)).await
+    }
+
     #[tool(description = "Open a packet capture file and create an analysis session")]
     async fn open_capture(
         &self,
@@ -548,6 +558,13 @@ impl FiresharkMcpServer {
 
         Ok(Json(CertificateListView { certificates }))
     }
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct SearchIndex {
+    index: PathBuf,
+    #[serde(flatten)]
+    query: fireshark_backend::index::IndexQuery,
 }
 
 #[derive(Deserialize, JsonSchema)]

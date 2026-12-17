@@ -1,6 +1,6 @@
 # Fireshark MCP Server Reference
 
-Complete reference for the fireshark MCP server — installation, configuration, and all 22 tools.
+Complete reference for the fireshark MCP server — installation, configuration, and all 27 tools.
 
 ## Table of Contents
 
@@ -10,12 +10,13 @@ Complete reference for the fireshark MCP server — installation, configuration,
   - [Codex](#codex)
   - [Generic MCP Clients](#generic-mcp-clients)
 - [Server Constraints](#server-constraints)
-- [Tools Reference (22 tools)](#tools-reference-22-tools)
+- [Tools Reference (27 tools)](#tools-reference-27-tools)
   - [Session Management](#session-management) — `open_capture`, `describe_capture`, `close_capture`
   - [Packet Queries](#packet-queries) — `list_packets`, `get_packet`, `search_packets`, `list_decode_issues`, `summarize_protocols`, `top_endpoints`
   - [Streams](#streams) — `list_streams`, `get_stream`
   - [Capture Overview](#capture-overview) — `summarize_capture`
   - [Security Audit](#security-audit) — `audit_capture`, `list_findings`, `explain_finding`, `escalate_finding`
+  - [Disk-backed captures](#disk-backed-captures) — `build_index`, `verify_index`, `query_index`, `index_packet`, `audit_index`
   - [Process History](#process-history) — `process_history`
   - [Offline Cases](#offline-cases) — `export_case`, `verify_case`
   - [Capture Comparison](#capture-comparison) — `compare_captures`
@@ -88,7 +89,7 @@ echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | ./target/release/firesha
 | Idle timeout | 15 minutes per session |
 | Page size | 1,000 results maximum per paginated response |
 
-## Tools Reference (22 tools)
+## Tools Reference (27 tools)
 
 ### Session Management
 
@@ -444,3 +445,10 @@ optional `profile`, `offset` and `limit` (1–1000). Each request opens the
 database independently and retains no packet session. Segment IDs start
 at zero. Use the CLI to replace an index. See the [storage and evidence
 guide](../stakeholders/user.md#index-large-captures).
+
+`query_index` takes `index` and optional `start_ns`, `end_ns` (decimal strings),
+`app`, `process`, `pid`, `name`, `segment`, `stream`, `limit` and `after`. The time
+range includes its lower bound and excludes its upper bound. Pass the
+response’s `next_cursor` as `after` with the same selectors. Inspect `gaps`
+and `unavailable` before drawing conclusions. A hit’s `segment` and
+`frame.frame_number` identify the record for `index_packet`.

@@ -36,6 +36,27 @@ async fn index_operations_work_without_opening_a_packet_session() {
         .structured_content
         .unwrap();
     assert_eq!(build, verify);
+    let page = client
+        .call_tool(request(
+            "query_index",
+            serde_json::json!({"index":db,"app":"Trace","pid":41,"limit":1}),
+        ))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(page["hits"][0]["frame"]["frame_number"], 1);
+    let next = client
+        .call_tool(request(
+            "query_index",
+            serde_json::json!({"index":db,"app":"Trace","pid":41,"after":page["next_cursor"]}),
+        ))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(next["hits"][0]["frame"]["frame_number"], 2);
+    assert!(next["next_cursor"].is_null());
     assert_eq!(build["segments"][0]["frames"], 4);
     let audit = client
         .call_tool(request(

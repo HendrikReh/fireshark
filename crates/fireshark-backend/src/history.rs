@@ -109,7 +109,7 @@ pub struct QuicObservation {
     pub destination_id: String,
 }
 
-fn app_candidate(reference: &ProcessReference) -> Option<&str> {
+pub(crate) fn app_candidate(reference: &ProcessReference) -> Option<&str> {
     let ProcessReference::Observed { info, .. } = reference else {
         return None;
     };

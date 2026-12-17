@@ -258,6 +258,7 @@ fn import(
                 }
                 packet = Some(decoded);
                 decoded += 1;
+                super::query::record_tags(db, seg, &d, &origin, ts)?;
                 let p = d.packet();
                 src = source_host(p.layers());
                 dst = destination_host(p.layers());

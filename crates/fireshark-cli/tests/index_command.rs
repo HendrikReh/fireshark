@@ -10,6 +10,28 @@ fn index(command: &str) -> Command {
 }
 
 #[test]
+fn index_cli_continues_filtered_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("db");
+    let source = support::repo_root().join("fixtures/smoke/apple-history.pcapng");
+    index("build").arg(&path).arg(source).assert().success();
+    let query = |cursor: Option<&str>| {
+        let mut cmd = index("query");
+        cmd.arg(&path)
+            .args(["--name", "example.com", "--limit", "1"]);
+        if let Some(token) = cursor {
+            cmd.args(["--after", token]);
+        }
+        serde_json::from_slice::<Value>(&cmd.assert().success().get_output().stdout).unwrap()
+    };
+    let first = query(None);
+    assert_eq!(first["hits"][0]["frame"]["frame_number"], 1);
+    let second = query(first["next_cursor"].as_str());
+    assert_eq!(second["hits"][0]["frame"]["frame_number"], 5);
+    assert!(second["next_cursor"].is_null());
+}
+
+#[test]
 fn build_verify_seek_and_audit_across_processes() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("my index.db");

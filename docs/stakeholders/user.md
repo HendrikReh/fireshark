@@ -229,6 +229,37 @@ for a full source SHA-256 comparison and SQLite integrity check. Rebuild with
 the previous generation in place. The index is derived data. Use a case
 manifest for independent evidence handoff.
 
+### Search across segments
+
+```bash
+fireshark index query trace.sqlite --app Trace --name example.com
+fireshark index query trace.sqlite --start-ns 3000000000 --end-ns 4000000000
+fireshark index query trace.sqlite --segment 0 --stream 1 --limit 2
+```
+
+Each hit represents one original frame. For the first query, frame 5 in
+segment 0 carries the observed TLS server name. The earlier DNS lookup
+came from a different process. The index searches names on the frame
+itself, including DNS questions and answer owners. Names ignore ASCII
+case and trailing dots. Use `history` for inferred DNS associations.
+App, process and PID filters must match the same recorded role. App
+candidates use the same path rules as `history`.
+
+Time bounds are decimal Unix nanoseconds. The start is inclusive and the end
+exclusive. Untimed frames come first without bounds and are excluded by a
+time filter. Ties sort by segment then original frame number. Pass
+`next_cursor` to `--after` with the same filters to read the next page.
+A null cursor ends the result. The default page has 100 rows, up to 1,000.
+A stream ID requires a segment. Connection totals cover the entire native
+stream in that segment, including frames outside the query.
+
+Check `unavailable` for missing, changed or unreadable sources. Their hits
+are omitted. Restart pagination when availability changes. `segments`
+retains each original digest, time range and counts. `gaps` lists open
+intervals between the merged timestamp ranges of available segments.
+These intervals alone cannot distinguish quiet traffic from missing capture.
+Drop reports, skipped frames and absent clocks are separate evidence limits.
+
 ### Investigate a process on macOS
 
 Use an existing Apple pcapng trace. The [synthetic example](../../fixtures/smoke/apple-history.pcapng)
