@@ -193,6 +193,8 @@ fn insert(tx: rusqlite::Transaction<'_>, rows: &[Record<'_>]) -> rusqlite::Resul
             stmt.execute(params![r.run, r.first, r.last, r.frames, r.data])?;
         }
     }
+    #[cfg(test)]
+    crate::packets::profile::before_commit();
     tx.commit()
 }
 

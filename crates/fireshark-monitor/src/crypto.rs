@@ -91,6 +91,8 @@ impl Key {
                 &mut section,
             )
             .map_err(|_| Error::Invalid("packet encryption failed"))?;
+        #[cfg(test)]
+        crate::packets::profile::encrypted();
         let mut body = Vec::with_capacity(44 + section.len());
         body.extend([0; 32]);
         body.extend(nonce);

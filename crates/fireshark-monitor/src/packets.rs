@@ -363,6 +363,8 @@ impl Recorder {
             data: &[],
         };
         let sealed = self.key.seal(&row, batch.writer.into_inner())?;
+        #[cfg(test)]
+        profile::sealed();
         row.data = &sealed;
         match self.store.append(&[row], &mut stats.expired_segments) {
             Ok(()) => {
@@ -541,9 +543,12 @@ impl Grant {
 }
 
 #[cfg(test)]
+pub(crate) mod profile;
+
+#[cfg(test)]
 mod tests {
     use super::*;
-    fn setup() -> (tempfile::TempDir, Grant) {
+    pub(super) fn setup() -> (tempfile::TempDir, Grant) {
         let t = tempfile::tempdir().unwrap();
         let d = t.path().join("data");
         private_dir(&d, true).unwrap();
@@ -553,7 +558,7 @@ mod tests {
             "packets":{"max_bytes":65536,"max_age_secs":60,"segment_bytes":8192,"rotate_secs":1,"key_file":key,"export_path":t.path().join("out")}})).unwrap();
         (t, g)
     }
-    fn sample() -> Frame {
+    pub(super) fn sample() -> Frame {
         let path =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/smoke/apple-history.pcapng");
         let f = fireshark_file::CaptureReader::open(path)
