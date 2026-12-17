@@ -9,6 +9,8 @@
 
 Packet analyzer built for LLMs and humans. Rust-native protocol dissection with an MCP server for AI-driven security audits and a color-coded CLI for direct analysis.
 
+Visit the [Fireshark website](https://hendrikreh.github.io/fireshark/) for CLI examples and setup instructions.
+
 ## Table of Contents
 
 - [Elevator Pitch](#elevator-pitch)
