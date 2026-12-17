@@ -143,14 +143,29 @@ impl Store {
         if rows.is_empty() {
             return Ok(());
         }
+        self.append_when_ready(rows.len() == 1, rows[0].data.len() as u64, expired, || {
+            Ok(rows)
+        })
+    }
+
+    // Reserve room using the known ciphertext size. Resolve the data once,
+    // before insertion. Any preparation error rolls back all evictions.
+    // SQLITE_FULL retries reuse the same authenticated bytes.
+    pub(super) fn append_when_ready<'a>(
+        &mut self,
+        single: bool,
+        bytes: u64,
+        expired: &mut u64,
+        ready: impl FnOnce() -> Result<&'a [Record<'a>]>,
+    ) -> Result<()> {
+        let mut ready = Some(ready);
+        let mut rows = &[][..];
         let mut retry = None;
         loop {
             let tx = self
                 .db
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let mut removed = 0;
-            let single = rows.len() == 1;
-            let bytes = rows[0].data.len() as u64;
             // A large blob can use at most one existing leaf page before it
             // needs overflow pages. Reuse pages in this transaction instead
             // of compacting the database between the delete and the insert.
@@ -174,6 +189,15 @@ impl Store {
                     break;
                 }
                 removed += 1;
+            }
+            if let Some(ready) = ready.take() {
+                rows = ready()?;
+                if rows.is_empty()
+                    || (rows.len() == 1) != single
+                    || rows[0].data.len() as u64 != bytes
+                {
+                    return Err(Error::Invalid("prepared record size changed"));
+                }
             }
             // SQLite may roll back the entire transaction on SQLITE_FULL.
             // Publish the count only once the replacement is durable.
@@ -248,6 +272,40 @@ fn insert(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn failed_preparation_rolls_back_an_eviction() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("monitor");
+        private_dir(&dir, true).unwrap();
+        let mut store = Store::open(&dir, "packets.sqlite", 1 << 20, 60, true).unwrap();
+        store
+            .db
+            .execute(
+                "INSERT INTO records VALUES (1,'old',1,2,1,zeroblob(700000))",
+                [],
+            )
+            .unwrap();
+        let before = store.db.total_changes();
+        let mut expired = 0;
+        let err = store
+            .append_when_ready(true, 700000, &mut expired, || {
+                Err(Error::Invalid("sealing failed"))
+            })
+            .unwrap_err();
+        assert!(matches!(err, Error::Invalid("sealing failed")));
+        assert!(store.db.total_changes() > before);
+        assert_eq!(expired, 0);
+        let old: bool = store
+            .db
+            .query_row(
+                "SELECT data=zeroblob(700000) FROM records WHERE id=1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(old);
+    }
+
     #[test]
     fn oversized_replacement_keeps_the_last_unpinned_record() {
         let t = tempfile::tempdir().unwrap();

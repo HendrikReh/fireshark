@@ -302,7 +302,27 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
             #[cfg(feature = "replay-profile")]
             let checkpoint_start = profile::Start::now();
             let before = counters.queue_loss.load(Relaxed);
-            owner.with(|state| {
+            let stop = checkpoint_span!(
+                stop_read,
+                File::open(dir.join("stop.json"))
+                    .ok()
+                    .and_then(|v| serde_json::from_reader::<_, String>(v.take(256)).ok())
+            );
+            let pending = owner.with(|state| {
+                checkpoint_span!(
+                    held,
+                    state
+                        .flows
+                        .as_mut()
+                        .and_then(|flows| flows.take_due(now_ms()))
+                )
+            });
+            // The reader can keep decoding into the next interval. Only the
+            // worker flushes, so the two intervals cannot commit out of order.
+            let mut committed = flows::FlowStats::default();
+            let flushed =
+                pending.map(|batch| checkpoint_span!(flow_flush, batch.write(&mut committed)));
+            let (snapshot, stop_now) = owner.with(|state| {
                 checkpoint_span!(held, {
                     let Decoder {
                         flows,
@@ -311,18 +331,16 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
                         error,
                         ..
                     } = state;
-                    if let (Some(store), Some(stats)) = (flows.as_mut(), &mut status.flows)
-                        && let Err(e) = store.tick(now_ms(), stats)
-                    {
-                        *error = Some(e);
-                        *flows = None;
+                    if let Some(result) = flushed {
+                        if let Some(stats) = &mut status.flows {
+                            stats.rows += committed.rows;
+                            stats.expired_rows += committed.expired_rows;
+                        }
+                        if let Err(e) = result {
+                            *error = Some(e);
+                            *flows = None;
+                        }
                     }
-                    let stop = checkpoint_span!(
-                        stop_read,
-                        File::open(dir.join("stop.json"))
-                            .ok()
-                            .and_then(|v| serde_json::from_reader::<_, String>(v.take(256)).ok())
-                    );
                     update(status);
                     if let (Some(recorder), Some(stats)) = (packets.as_mut(), &mut status.packets)
                         && let Err(e) = checkpoint_span!(
@@ -345,30 +363,34 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
                             .as_ref()
                             .map(|k| (k.received, k.dropped, k.interface_dropped)),
                     );
-                    if counts != last_counts {
-                        if let Err(e) =
-                            checkpoint_span!(publish, write_json(dir, "status.json", &status))
-                        {
-                            *error = Some(e);
-                        }
-                        last_counts = counts;
-                    }
-                    if stop.as_ref() == Some(&status.id)
+                    let changed = counts != last_counts;
+                    last_counts = counts;
+                    let stop_now = stop.as_ref() == Some(&status.id)
                         || start.elapsed().as_secs() >= u64::from(grant.duration_secs)
                         || now_ms().saturating_sub(status.started_ms)
                             >= 1000 * u64::from(grant.duration_secs)
-                        || error.is_some()
-                    {
-                        stopping = true;
-                        if let Some(c) = &mut child {
-                            drop(c.stdin.take());
-                        } else {
-                            cancel.store(true, Relaxed);
-                            task.thread().unpark();
-                        }
-                    }
+                        || error.is_some();
+                    (changed.then(|| status.clone()), stop_now)
                 })
             });
+            // The worker is the sole publisher. Release the decoder before
+            // creating or renaming files, and publish final status last.
+            let mut failed = false;
+            if let Some(snapshot) = snapshot
+                && let Err(e) = checkpoint_span!(publish, write_json(dir, "status.json", &snapshot))
+            {
+                owner.with(|state| state.error = Some(e));
+                failed = true;
+            }
+            if stop_now || failed {
+                stopping = true;
+                if let Some(c) = &mut child {
+                    drop(c.stdin.take());
+                } else {
+                    cancel.store(true, Relaxed);
+                    task.thread().unpark();
+                }
+            }
             if paced {
                 #[cfg(feature = "replay-profile")]
                 checkpoints.finish(checkpoint_start);

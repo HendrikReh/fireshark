@@ -117,12 +117,14 @@ fn thread_cpu_ns() -> Option<u64> {
     None
 }
 
-/// Aggregate only on the writer thread. Commit, eviction and native
+/// Aggregate per thread. Commit, eviction and native
 /// I/O are nested in store time. No frame data or per-job logs escape.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
 pub struct WriterProfile {
     #[serde(default)]
     pub gap_publish: Stage,
+    #[serde(default)]
+    pub seal_wait: Stage,
     pub batch: Stage,
     pub rotation: Stage,
     pub seal: Stage,
@@ -147,6 +149,20 @@ thread_local! {
 impl WriterProfile {
     pub(super) fn take() -> Self {
         WRITER.take()
+    }
+
+    pub(crate) fn merge_seal(&self) {
+        WRITER.with_borrow_mut(|writer| {
+            for (dst, src) in [
+                (&mut writer.seal, &self.seal),
+                (&mut writer.encrypt, &self.encrypt),
+                (&mut writer.digest, &self.digest),
+            ] {
+                if src.samples == 1 {
+                    dst.add(src.wall_ns, src.cpu_ns);
+                }
+            }
+        });
     }
 }
 

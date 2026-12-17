@@ -142,7 +142,7 @@ fn timestamp_ns(frame: &Frame) -> Option<u64> {
 }
 
 pub(crate) struct Flows {
-    store: Store,
+    store: Arc<std::sync::Mutex<Store>>,
     paced: bool,
     pending: HashMap<PendingKey, Flow>,
     reports: Vec<Report>,
@@ -232,7 +232,7 @@ impl Flows {
         let reports = policy.load_reports()?;
         let store = policy.open(dir, true)?;
         Ok(Self {
-            store,
+            store: Arc::new(std::sync::Mutex::new(store)),
             paced,
             pending: HashMap::new(),
             reports,
@@ -386,15 +386,42 @@ impl Flows {
         Ok(())
     }
 
-    pub fn tick(&mut self, now: u64, stats: &mut FlowStats) -> Result<()> {
-        if now.saturating_sub(self.since) >= self.interval || now < self.since {
-            checkpoint_span!(flow_flush, self.flush(now, stats))?;
+    pub(super) fn take_due(&mut self, now: u64) -> Option<FlowBatch> {
+        (now.saturating_sub(self.since) >= self.interval || now < self.since)
+            .then(|| self.take_batch(now))
+    }
+
+    fn take_batch(&mut self, now: u64) -> FlowBatch {
+        FlowBatch {
+            batch: self.pending.drain().map(|(_, row)| row).collect(),
+            store: self.store.clone(),
+            since: std::mem::replace(&mut self.since, now),
+            now,
         }
-        Ok(())
     }
 
     pub fn flush(&mut self, now: u64, stats: &mut FlowStats) -> Result<()> {
-        let mut batch: Vec<_> = self.pending.drain().map(|(_, row)| row).collect();
+        self.take_batch(now).write(stats)
+    }
+}
+
+// One bounded interval may be committing while the reader fills the next.
+// The store lock is never taken for a buffered observation.
+pub(super) struct FlowBatch {
+    store: Arc<std::sync::Mutex<Store>>,
+    batch: Vec<Flow>,
+    since: u64,
+    now: u64,
+}
+
+impl FlowBatch {
+    pub(super) fn write(self, stats: &mut FlowStats) -> Result<()> {
+        let Self {
+            store,
+            mut batch,
+            since,
+            now,
+        } = self;
         batch.sort_unstable_by_key(|row| row.first_frame);
         let bytes = batch
             .iter()
@@ -405,16 +432,18 @@ impl Flows {
             .zip(&bytes)
             .map(|(row, data)| Record {
                 run: &row.run,
-                first: self.since,
+                first: since,
                 last: now,
                 frames: row.inbound.frames + row.outbound.frames + row.unknown.frames,
                 data,
             })
             .collect();
-        self.store.append(&rows, &mut stats.expired_rows)?;
+        let mut store = store
+            .lock()
+            .map_err(|_| Error::Invalid("flow store unavailable"))?;
+        store.append(&rows, &mut stats.expired_rows)?;
         stats.rows += rows.len() as u64;
-        stats.expired_rows += self.store.expire(now)?;
-        self.since = now;
+        stats.expired_rows += store.expire(now)?;
         Ok(())
     }
 }
@@ -485,6 +514,63 @@ mod tests {
         let distinct = std::collections::HashSet::from(keys.map(|k| k.pending(true)));
         assert_eq!(distinct.len(), 5);
         assert!(distinct.contains(&key(b, a).pending(true)));
+    }
+
+    #[test]
+    fn buffered_observations_stay_in_the_next_interval_during_a_checkpoint() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("monitor");
+        private_dir(&dir, true).unwrap();
+        let policy = FlowPolicy {
+            max_bytes: 131072,
+            max_age_secs: 60,
+            reports: None,
+        };
+        let mut flows = Flows::new(&policy, &dir, true).unwrap();
+        let mut stats = FlowStats::default();
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/smoke/apple-history.pcapng");
+        let frame = fireshark_file::CaptureReader::open(path)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap();
+        let packet = fireshark_dissectors::decode_frame(&frame).unwrap();
+        let t = flows.since;
+        flows.observe(&frame, &packet, "run", &mut stats).unwrap();
+        assert!(flows.take_due(t + 4999).is_none());
+        let first = flows.take_due(t + 5000).unwrap();
+        assert!(flows.can_buffer(&[(frame.clone(), None)]));
+        flows.observe(&frame, &packet, "run", &mut stats).unwrap();
+        assert_eq!((stats.frames, stats.rows), (2, 0));
+        #[cfg(feature = "replay-profile")]
+        crate::profile::CheckpointProfile::take();
+        first.write(&mut stats).unwrap();
+        assert_eq!((stats.frames, stats.rows, flows.pending.len()), (2, 1, 1));
+        flows.flush(t + 5001, &mut stats).unwrap();
+        assert_eq!((stats.rows, stats.expired_rows), (2, 0));
+        let store = flows.store.lock().unwrap();
+        let rows = store
+            .db
+            .prepare("SELECT first,last,frames FROM records ORDER BY id")
+            .unwrap()
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, u64>(0)?,
+                    r.get::<_, u64>(1)?,
+                    r.get::<_, u64>(2)?,
+                ))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(rows, [(t, t + 5000, 1), (t + 5000, t + 5001, 1)]);
+        #[cfg(all(feature = "replay-profile", unix))]
+        {
+            let profile = crate::profile::CheckpointProfile::take();
+            assert!(profile.flow_journal_sync.samples >= 4);
+            assert!(profile.flow_database_sync.samples >= 2);
+        }
     }
 
     #[test]

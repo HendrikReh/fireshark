@@ -4,8 +4,8 @@ use super::*;
 use std::cell::Cell;
 
 thread_local! {
-    static ENCRYPTED:Cell<Option<Instant>>=const {Cell::new(None)};
-    static STORED:Cell<Option<Instant>>=const {Cell::new(None)};
+    pub(super) static ENCRYPTED:Cell<Option<Instant>>=const {Cell::new(None)};
+    pub(super) static STORED:Cell<Option<Instant>>=const {Cell::new(None)};
     static COMMIT:Cell<Option<(Instant,u64,Instant)>>=const {Cell::new(None)};
     static JOURNAL:std::cell::RefCell<Option<PathBuf>>=const {std::cell::RefCell::new(None)};
 }

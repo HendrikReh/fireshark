@@ -1,4 +1,5 @@
 //! Rotate encrypted, independently readable pcapng sections on the monitor clock.
+mod seal;
 use super::*;
 use crate::{
     crypto::Key,
@@ -253,7 +254,8 @@ pub(crate) struct Recorder {
     run: String,
     snap: u32,
     store: Store,
-    key: Key,
+    key: Arc<Key>,
+    sealer: Option<seal::Sealer>,
     batch: Option<Batch>,
     // The writer returns this same allocation after each flush.
     buffer: Vec<u8>,
@@ -296,7 +298,8 @@ impl Recorder {
             run: run.into(),
             snap,
             store,
-            key,
+            key: Arc::new(key),
+            sealer: None,
             batch: None,
             buffer: Vec::with_capacity(policy.segment_bytes as usize + crypto::OVERHEAD),
             last_tick: now,
@@ -432,14 +435,30 @@ impl Recorder {
             frames: batch.frames,
             data: &[],
         };
-        writer_span!(seal, self.key.seal(&row, &mut self.buffer))?;
-        #[cfg(test)]
-        profile::sealed();
-        row.data = &self.buffer;
-        match writer_span!(
-            store,
-            self.store.append(&[row], &mut stats.expired_segments)
-        ) {
+        // Small sections and initial fill have little eviction work to hide.
+        // Fall back to the serial path if the optional helper cannot start.
+        let large_rotation = self.buffer.len() >= 512 * 1024 && stats.expired_segments > 0;
+        if large_rotation && self.sealer.is_none() {
+            self.sealer = seal::Sealer::spawn(self.key.clone(), self.run.clone()).ok();
+        }
+        let result = if large_rotation && let Some(sealer) = &self.sealer {
+            sealer.replace(
+                &mut self.store,
+                row,
+                &mut self.buffer,
+                &mut stats.expired_segments,
+            )
+        } else {
+            writer_span!(seal, self.key.seal(&row, &mut self.buffer))?;
+            #[cfg(test)]
+            profile::sealed();
+            row.data = &self.buffer;
+            writer_span!(
+                store,
+                self.store.append(&[row], &mut stats.expired_segments)
+            )
+        };
+        match result {
             Ok(()) => {
                 stats.stored_frames += batch.frames;
                 stats.segments += 1;
@@ -711,6 +730,76 @@ mod tests {
             assert_eq!(r.key.decrypt(&row, &mut sealed).unwrap(), section);
         }
         assert_eq!((stats.segments, stats.stored_frames), (2, 3));
+    }
+
+    #[test]
+    fn large_rotations_reuse_one_buffer_and_preserve_pinned_ciphertext() {
+        let (_tmp, mut grant) = setup();
+        let policy = grant.packets.as_mut().unwrap();
+        policy.max_bytes = 4 << 20;
+        policy.segment_bytes = 1 << 20;
+        let mut stats = PacketStats::default();
+        let mut r = Recorder::new(policy, &grant.directory, "rotation", 4096, &mut stats).unwrap();
+        let frame = sample();
+        let initial = r.buffer.as_ptr();
+        let mut pinned = vec![];
+        #[cfg(feature = "replay-profile")]
+        crate::profile::WriterProfile::take();
+        for t in 1..=12 {
+            for _ in 0..240 {
+                r.push(&frame, t, &mut stats).unwrap();
+            }
+            let clear = r.batch.as_ref().unwrap().writer.get_ref()[crypto::PREFIX..].to_vec();
+            r.flush(&mut stats).unwrap();
+            assert_eq!(r.buffer.as_ptr(), initial);
+            let mut stored: Vec<u8> = r
+                .store
+                .db
+                .query_row(
+                    "SELECT data FROM records WHERE first=? AND last=?",
+                    [t, t],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            if t == 1 {
+                r.store
+                    .db
+                    .execute("INSERT INTO pins VALUES (1,1)", [])
+                    .unwrap();
+                pinned = stored.clone();
+            }
+            let row = Record {
+                run: "rotation",
+                first: t,
+                last: t,
+                frames: 240,
+                data: &[],
+            };
+            assert_eq!(r.key.decrypt(&row, &mut stored).unwrap(), clear);
+        }
+        assert!(r.sealer.is_some());
+        assert_eq!(
+            (stats.segments, stats.stored_frames, stats.storage_loss),
+            (12, 2880, 0)
+        );
+        assert!(stats.expired_segments > 1);
+        let retained: Vec<u8> = r
+            .store
+            .db
+            .query_row("SELECT data FROM records WHERE first=1", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(pinned, retained);
+        #[cfg(feature = "replay-profile")]
+        {
+            let p = crate::profile::WriterProfile::take();
+            assert!(p.seal_wait.samples > 1);
+            assert_eq!(
+                (p.seal.samples, p.encrypt.samples, p.digest.samples),
+                (12, 12, 12)
+            );
+        }
     }
 
     #[test]
