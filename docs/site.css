@@ -1,12 +1,12 @@
 :root {
   --ink: #1d1c19;
-  --paper: #ffefd1;
-  --red: #e33910;
+  --paper: #fffcf5;
+  --red: #dd6417;
   --rule: #27201545;
-  --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --mono: FrontMono, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
   color: var(--ink);
-  background: var(--paper) url("assets/paper.svg");
-  font: 17px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+  background: var(--paper);
+  font: 17px/1.55 FrontSans, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
 }
 
 * { box-sizing: border-box; }
@@ -16,7 +16,7 @@ a:hover { color: #b42c0a; }
 button { font: inherit; color: inherit; cursor: pointer; }
 :focus-visible { outline: 3px solid #0871c9; outline-offset: 4px; }
 ::selection { color: white; background: #ad3214; }
-.wrap { width: min(85%, 1240px); margin-inline: auto; }
+.wrap { width: min(88%, 1160px); margin-inline: auto; }
 .symbols { position: absolute; width: 0; height: 0; }
 .icon {
   width: 1.25em;
@@ -30,38 +30,13 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 .skip { position: absolute; top: -5rem; left: 1rem; z-index: 1; background: white; padding: 1rem; }
 .skip:focus { top: 1rem; }
-header, nav, .brand, .github, .actions, .button, .more, footer .wrap {
-  display: flex;
-  align-items: center;
-}
-
-header {
-  justify-content: space-between;
-  height: 88px;
-  border-bottom: 1px solid var(--rule);
-}
-
-header a, .button, .brand, .more, .guides a, footer a {
-  text-decoration: none;
-  font-weight: 650;
-}
-
-.brand {
-  gap: 10px;
-  font-size: 1.56rem;
-  font-weight: 850;
-  letter-spacing: -.055em;
-}
-
+.brand, .more, footer .wrap { display: flex; align-items: center; }
+.brand, .more, .guides a, footer a { text-decoration: none; font-weight: 600; }
+.brand { gap: 10px; letter-spacing: -.025em; }
 .brand img { background: var(--red); border-radius: 50%; }
-nav { gap: clamp(20px, 3vw, 48px); font-size: .93rem; }
-nav a { padding-block: 9px 5px; border-bottom: 3px solid transparent; }
-nav a:first-child, nav a:hover { border-color: var(--red); }
-.github { gap: 9px; font-size: 1rem; }
-.github .icon, .more .icon { width: 1em; height: 1em; }
+.more .icon { width: 1em; height: 1em; }
+footer { background: var(--ink); color: var(--paper); }
 
-.hero { position: relative; overflow: hidden; }
-.hero .wrap { position: relative; padding-block: clamp(78px, 6.7vw, 102px) clamp(110px, 10.2vw, 155px); }
 .label {
   display: flex;
   align-items: center;
@@ -79,93 +54,9 @@ nav a:first-child, nav a:hover { border-color: var(--red); }
   margin: 0 14px 0 3px;
 }
 
-/* Place the two parts of the project poster independently so the copy can reflow. */
-.hero::before, h1::after {
-  content: "";
-  background: url("assets/social-preview.jpg") no-repeat;
-  mix-blend-mode: multiply;
-}
-
-.hero::before {
-  position: absolute;
-  aspect-ratio: 2;
-  width: min(104%, 1540px);
-  top: max(-1vw, 100% - min(46vw, 685px));
-  left: 50%;
-  transform: translateX(-51%);
-  background-size: cover;
-  filter: url(#ink);
-  clip-path: polygon(55% 0, 100% 0, 100% 100%, 0 100%, 0 70%, 48% 70%, 48% 50%, 52% 50%, 52% 33%, 55% 26%);
-}
-
-h1 {
-  position: relative;
-  width: 49%;
-  aspect-ratio: 656/158;
-  margin-block: 25px 20px;
-  font: italic 900 min(8vw, 120px)/1 Arial, sans-serif;
-  letter-spacing: -.07em;
-  text-transform: uppercase;
-  color: transparent;
-}
-
-h1::after {
-  position: absolute;
-  inset: 0;
-  background-size: 195.122% auto;
-  background-position: 6.9% 31.12%;
-  clip-path: polygon(0 0, 100% 0, 95% 40%, 95% 100%, 0 100%);
-  filter: grayscale(1) contrast(1.25);
-}
-
-.intro {
-  max-width: 46%;
-  margin: 0;
-  font-size: clamp(20px, 1.65vw, 25px);
-  font-weight: 500;
-  letter-spacing: -.015em;
-  line-height: 1.43;
-  text-wrap: balance;
-}
-
-.actions { gap: 16px; margin-top: 32px; }
-.button {
-  gap: 12px;
-  justify-content: center;
-  min-height: 54px;
-  padding: 12px 25px;
-  border: 2px solid;
-  border-radius: 6px;
-  letter-spacing: -.01em;
-}
-
-.primary { color: white; background: #d8340d; border-color: #d8340d; }
-.button:hover { color: white; background: var(--ink); border-color: var(--ink); }
-.features, footer { background: var(--ink); color: var(--paper); }
-.features ul {
-  display: grid;
-  grid-template-columns: repeat(4, auto);
-  justify-content: space-between;
-  column-gap: 1.5vw;
-  list-style: none;
-  padding: 39px 0;
-}
-.features li {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  align-items: center;
-  column-gap: clamp(13px, 1.4vw, 24px);
-  color: #d6cebe;
-  font-size: .88rem;
-}
-
-.features li + li { border-left: 1px solid #ffefd140; padding-left: clamp(22px, 3.4vw, 56px); }
-.features .icon { grid-row: span 2; width: 39px; height: 39px; color: #ff542a; stroke-width: 1.65; }
-.features strong { color: var(--paper); font-size: 1.13rem; letter-spacing: -.02em; }
-
 section { padding-block: clamp(56px, 6vw, 90px); }
-section + section { border-top: 1px solid var(--rule); }
-h2 { font-size: clamp(2.1rem, 3.6vw, 3.2rem); line-height: 1.1; font-weight: 800; letter-spacing: -.055em; }
+main > section + section { border-top: 1px solid var(--rule); }
+h2 { font: 700 clamp(2rem, 3.2vw, 2.55rem)/1.1 FrontSerif, Georgia, serif; letter-spacing: -.035em; }
 .label + h2 { margin-top: 18px; }
 h3 { font-size: 1.33rem; letter-spacing: -.03em; }
 section p { max-width: 65ch; text-wrap: pretty; }
@@ -223,59 +114,21 @@ code, pre { font-family: var(--mono); font-size: .9em; }
 footer .wrap { padding-block: 32px; gap: 30px; font-size: .88rem; }
 footer .brand { margin-right: auto; font-size: 1.25rem; }
 
-@media (min-width: 1470px) {
-  .hero::before { mask-image: linear-gradient(to right, transparent, black 8% 94%, transparent); }
-}
-
-@media (max-width: 1250px) {
-  .features li { font-size: .78rem; }
-  .features li + li { padding-left: 2vw; }
-  .features strong { font-size: 1rem; }
-  .features .icon { width: 30px; height: 30px; }
-}
-
 @media (max-width: 1100px) {
   .wrap { width: 90%; }
-  .hero .wrap { padding-block: 65px 120px; }
-  .hero::before { width: 109%; top: auto; bottom: -13%; }
 }
 
 @media (max-width: 900px) {
-  header { height: 76px; }
   .brand { font-size: 1.3rem; }
   .brand img { width: 36px; height: 36px; }
-  nav { gap: 16px; font-size: .84rem; }
-  nav a:first-child { display: none; }
-  .hero .wrap { padding-block: 56px 110px; }
-  .hero::before { width: 113%; transform: translateX(-51%); bottom: -12%; }
-  .intro { font-size: 18px; }
   .label { font-size: .73rem; }
-  .actions { gap: 12px; }
-  .button { font-size: .91rem; padding: 9px 16px; min-height: 48px; gap: 8px; }
-  .features ul { grid-template-columns: 1fr 1fr; gap: 26px 0; padding-block: 32px; }
-  .features li:nth-child(odd) { border: 0; padding: 0; }
-  .features li:nth-child(even) { padding-left: 10%; }
   #quick-start { grid-template-columns: 1fr; gap: 22px; }
   .console pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 }
 
 @media (max-width: 740px) {
   .wrap { width: 88%; }
-  header { flex-wrap: wrap; height: auto; padding-top: 16px; }
-  .github { font-size: .91rem; }
-  nav { order: 1; width: 100%; justify-content: space-between; padding-block: 6px; gap: 0; }
-  .hero .wrap { padding-block: 40px min(86vw, 455px); }
-  .hero::before { width: min(188%, 1030px); transform: translateX(-72%); bottom: -6%; }
   .label { font-size: .7rem; }
-  h1 { width: min(100%, 450px); margin-block: 18px 14px; font-size: min(16vw, 75px); }
-  .intro { max-width: 470px; text-wrap: pretty; }
-  .actions { margin-top: 22px; }
-  .button { padding-inline: 14px; }
-  .features ul { gap: 22px 10px; }
-  .features li { display: block; text-wrap: balance; }
-  .features li:nth-child(even) { padding-left: 12%; }
-  .features strong { display: block; }
-  .features .icon { display: block; margin-bottom: 8px; }
   .switcher { justify-content: space-between; gap: 0; }
   .switcher button { padding: 9px 3px; font-size: .87rem; }
   .console { padding: 18px; }
@@ -288,19 +141,6 @@ footer .brand { margin-right: auto; font-size: 1.25rem; }
   footer .brand { width: 100%; }
 }
 
-@media (min-width: 545px) and (max-width: 740px) {
-  .hero .wrap { display: grid; justify-items: center; text-align: center; }
-  .hero::before { mask-image: linear-gradient(to left, transparent, black 7%); }
-}
-
 @media (max-width: 370px) {
-  .button { padding-inline: 9px; font-size: .84rem; }
-  .intro { font-size: 17px; }
-  nav, .switcher button { font-size: .78rem; }
-  .features strong { font-size: .88rem; }
-}
-
-@media (forced-colors: active) {
-  h1 { color: CanvasText; }
-  h1::after, .hero::before { display: none; }
+  .switcher button { font-size: .78rem; }
 }
