@@ -43,7 +43,7 @@ The [direct test](monitor-sync-direct.jsonl) bypasses replay and writes 96 secti
 | 1 | 1.824 → 1.466 | 2.251 → 1.839 | 0.861 → 0.863 | 1.269 → 1.222 |
 | 4 | 2.889 → 2.505 | 3.608 → 3.283 | 1.810 → 1.786 | 2.504 → 2.557 |
 
-Under concurrent 3 Gbit/s replay the six diagnostic pairs showed 732,443 → 196,448 writer drops. Median failed sends per worker fell from 139 to 37 and median drain fell from 52.58 to 44.11 ms. Individual syncs still stalled. `fireshark-nqq` tracks residual backlog. Times below are medians of each worker’s stage total divided by completed sections. The last column gives the longest individual call across all workers.
+Under concurrent 3 Gbit/s replay the six diagnostic pairs showed 732,443 → 196,448 writer drops. Median failed sends per worker fell from 139 to 37 and median drain fell from 52.58 to 44.11 ms. Individual syncs still stalled. The [combined CPU and storage study](monitor-concurrency.md) measures residual backlog and row reservation. Times below are medians of each worker’s stage total divided by completed sections. The last column gives the longest individual call across all workers.
 
 | Stage | Wall ms per section | Thread CPU ms per section | Longest call, ms |
 | --- | ---: | ---: | ---: |
