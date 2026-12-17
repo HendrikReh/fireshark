@@ -323,7 +323,10 @@ impl Recorder {
         };
         remember(&mut stats.gaps, gap.clone());
         remember(&mut self.recent, gap);
-        write_json(&self.dir, "packet-gaps.json", &self.recent)
+        writer_span!(
+            gap_publish,
+            write_json(&self.dir, "packet-gaps.json", &self.recent)
+        )
     }
 
     #[cfg(test)]

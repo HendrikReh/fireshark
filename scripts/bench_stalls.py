@@ -82,8 +82,11 @@ def write_pressure(root, count):
                 job.result()
 
 
-def observe(pool, cli, root, source, mode, size, frames, workers, rate):
-    jobs = [pool.submit(trial, cli, root, source, mode, frames, rate) for _ in range(workers)]
+def observe(pool, cli, root, source, mode, size, frames, args):
+    rate = args.rate_mbps
+    jobs = [pool.submit(trial, cli, root, source, mode, frames, rate,
+                        flow_age_secs=args.flow_age_secs, hold_flow_ms=args.hold_flow_ms)
+            for _ in range(args.workers)]
     for worker, job in enumerate(jobs, 1):
         result = job.result()
         timing = result["pacing"]
@@ -99,8 +102,11 @@ def observe(pool, cli, root, source, mode, size, frames, workers, rate):
         if packets.get("storage_loss", 0) != packets.get("writer_queue_loss", 0):
             raise RuntimeError("unexpected storage loss outside the writer queue")
         usage = result["counters"]
+        flows = result["flows"] or {}
         profile = packets.get("writer_profile")
         yield dict(**({"writer_profile": profile} if profile else {}),
+                   **({"flow_lock_ns": result["flow_lock_ns"]} if args.hold_flow_ms else {}),
+                   flow_rows=flows.get("rows"), flow_expired=flows.get("expired_rows"),
                    worker=worker, size=size, frames=frames, mode=mode,
                    input_loss=result["queue_loss"], writer_loss=packets.get("writer_queue_loss", 0),
                    storage_loss=packets.get("storage_loss", 0), stored=packets.get("stored_frames"),
@@ -125,8 +131,18 @@ def main():
                         help="additional bounded, synced streams on the fixture volume")
     parser.add_argument("--work-dir", type=Path, help="parent for temporary fixtures and databases")
     parser.add_argument("--rate-mbps", type=int, default=1000, help="paced rate for each replay worker")
+    parser.add_argument("--flow-age-secs", type=int, default=3600,
+                        help="flow retention, also bounds the periodic flush interval")
+    parser.add_argument("--hold-flow-ms", type=int, default=0,
+                        help="reserve the fixture flow write lock after startup for up to 1500 ms")
     parser.add_argument("--short", action="store_true", help="use the original intermittent-loss workloads")
     args = parser.parse_args()
+    if not 0 <= args.hold_flow_ms <= 1500:
+        parser.error("--hold-flow-ms must be 0..1500")
+    if args.hold_flow_ms and args.mode not in ("flows", "packets"):
+        parser.error("--hold-flow-ms requires --mode flows or packets")
+    if not 1 <= args.flow_age_secs <= 31_536_000:
+        parser.error("--flow-age-secs must be 1..31536000")
     if not 1 <= args.rate_mbps <= 100000:
         parser.error("--rate-mbps must be 1..100000")
     if not 1 <= args.repeats <= 100:
@@ -140,6 +156,8 @@ def main():
         workloads = [(size, count) for size, count in workloads if size == args.size]
     digests = {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in builds}
     print(json.dumps(dict(kind="offline_fixture", platform=platform.platform(), binary_sha256=digests,
+                          flow_age_secs=args.flow_age_secs,
+                          **({"hold_flow_ms": args.hold_flow_ms} if args.hold_flow_ms else {}),
                           workers=args.workers, repeats=args.repeats, rate_mbps=args.rate_mbps,
                           load_workers=args.load_workers, write_workers=args.write_workers, logical_cpus=os.cpu_count())), flush=True)
     with tempfile.TemporaryDirectory(dir=args.work_dir or builds[1][1].parent) as tmp, ThreadPoolExecutor(args.workers) as pool:
@@ -153,7 +171,7 @@ def main():
                         for build, cli in (reversed(builds) if i % 2 else builds):
                             start = time.monotonic_ns()
                             before = sum(writes)
-                            rows = list(observe(pool, cli, root, source, mode, size, frames, args.workers, args.rate_mbps))
+                            rows = list(observe(pool, cli, root, source, mode, size, frames, args))
                             pressure = dict(competing_bytes=sum(writes) - before,
                                             group_ns=time.monotonic_ns() - start)
                             for row in rows:

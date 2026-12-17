@@ -11,6 +11,37 @@ pub struct ReplayProfile {
     pub inline: Stage,
     pub worker: Stage,
     pub checkpoint: Stage,
+    #[serde(default)]
+    pub phases: CheckpointProfile,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct CheckpointProfile {
+    pub held: Stage,
+    pub stop_read: Stage,
+    pub publish: Stage,
+    pub writer_tick: Stage,
+    pub flow_flush: Stage,
+    pub flow_drain: Stage,
+    pub flow_journal_sync: Stage,
+    pub flow_database_sync: Stage,
+}
+
+thread_local! {
+    static CHECKPOINT: std::cell::RefCell<CheckpointProfile> = std::cell::RefCell::default();
+}
+
+impl CheckpointProfile {
+    pub(super) fn take() -> Self {
+        CHECKPOINT.take()
+    }
+}
+
+impl Start {
+    pub(super) fn checkpoint(self, field: impl FnOnce(&mut CheckpointProfile) -> &mut Stage) {
+        let elapsed = self.wall.elapsed();
+        CHECKPOINT.with_borrow_mut(|stats| field(stats).record(self, elapsed));
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
@@ -90,6 +121,8 @@ fn thread_cpu_ns() -> Option<u64> {
 /// I/O are nested in store time. No frame data or per-job logs escape.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
 pub struct WriterProfile {
+    #[serde(default)]
+    pub gap_publish: Stage,
     pub batch: Stage,
     pub rotation: Stage,
     pub seal: Stage,

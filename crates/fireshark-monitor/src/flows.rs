@@ -388,7 +388,7 @@ impl Flows {
 
     pub fn tick(&mut self, now: u64, stats: &mut FlowStats) -> Result<()> {
         if now.saturating_sub(self.since) >= self.interval || now < self.since {
-            self.flush(now, stats)?;
+            checkpoint_span!(flow_flush, self.flush(now, stats))?;
         }
         Ok(())
     }

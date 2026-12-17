@@ -280,6 +280,9 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
     let mut checkpoint = Instant::now();
     #[cfg(feature = "replay-profile")]
     let mut checkpoints = profile::Stage::default();
+    // Exclude the setup transactions from flow sync timing.
+    #[cfg(feature = "replay-profile")]
+    profile::CheckpointProfile::take();
     let mut max_checkpoint = Duration::ZERO;
     let mut checkpoint_drops = 0;
     let mut last_counts = (0, 0, None, None, None);
@@ -300,61 +303,71 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
             let checkpoint_start = profile::Start::now();
             let before = counters.queue_loss.load(Relaxed);
             owner.with(|state| {
-                let Decoder {
-                    flows,
-                    packets,
-                    status,
-                    error,
-                    ..
-                } = state;
-                if let (Some(store), Some(stats)) = (flows.as_mut(), &mut status.flows)
-                    && let Err(e) = store.tick(now_ms(), stats)
-                {
-                    *error = Some(e);
-                    *flows = None;
-                }
-                let stop = File::open(dir.join("stop.json"))
-                    .ok()
-                    .and_then(|v| serde_json::from_reader::<_, String>(v.take(256)).ok());
-                update(status);
-                if let (Some(recorder), Some(stats)) = (packets.as_mut(), &mut status.packets)
-                    && let Err(e) = recorder.tick(status.queue_loss, status.kernel.clone(), stats)
-                {
-                    *error = Some(e);
-                }
-                let counts = (
-                    status.received,
-                    status.processed,
-                    status.flows.as_ref().map(|s| (s.rows, s.expired_rows)),
-                    status
-                        .packets
-                        .as_ref()
-                        .map(|s| (s.segments, s.expired_segments, s.storage_loss)),
-                    status
-                        .kernel
-                        .as_ref()
-                        .map(|k| (k.received, k.dropped, k.interface_dropped)),
-                );
-                if counts != last_counts {
-                    if let Err(e) = write_json(dir, "status.json", &status) {
+                checkpoint_span!(held, {
+                    let Decoder {
+                        flows,
+                        packets,
+                        status,
+                        error,
+                        ..
+                    } = state;
+                    if let (Some(store), Some(stats)) = (flows.as_mut(), &mut status.flows)
+                        && let Err(e) = store.tick(now_ms(), stats)
+                    {
+                        *error = Some(e);
+                        *flows = None;
+                    }
+                    let stop = checkpoint_span!(
+                        stop_read,
+                        File::open(dir.join("stop.json"))
+                            .ok()
+                            .and_then(|v| serde_json::from_reader::<_, String>(v.take(256)).ok())
+                    );
+                    update(status);
+                    if let (Some(recorder), Some(stats)) = (packets.as_mut(), &mut status.packets)
+                        && let Err(e) = checkpoint_span!(
+                            writer_tick,
+                            recorder.tick(status.queue_loss, status.kernel.clone(), stats)
+                        )
+                    {
                         *error = Some(e);
                     }
-                    last_counts = counts;
-                }
-                if stop.as_ref() == Some(&status.id)
-                    || start.elapsed().as_secs() >= u64::from(grant.duration_secs)
-                    || now_ms().saturating_sub(status.started_ms)
-                        >= 1000 * u64::from(grant.duration_secs)
-                    || error.is_some()
-                {
-                    stopping = true;
-                    if let Some(c) = &mut child {
-                        drop(c.stdin.take());
-                    } else {
-                        cancel.store(true, Relaxed);
-                        task.thread().unpark();
+                    let counts = (
+                        status.received,
+                        status.processed,
+                        status.flows.as_ref().map(|s| (s.rows, s.expired_rows)),
+                        status
+                            .packets
+                            .as_ref()
+                            .map(|s| (s.segments, s.expired_segments, s.storage_loss)),
+                        status
+                            .kernel
+                            .as_ref()
+                            .map(|k| (k.received, k.dropped, k.interface_dropped)),
+                    );
+                    if counts != last_counts {
+                        if let Err(e) =
+                            checkpoint_span!(publish, write_json(dir, "status.json", &status))
+                        {
+                            *error = Some(e);
+                        }
+                        last_counts = counts;
                     }
-                }
+                    if stop.as_ref() == Some(&status.id)
+                        || start.elapsed().as_secs() >= u64::from(grant.duration_secs)
+                        || now_ms().saturating_sub(status.started_ms)
+                            >= 1000 * u64::from(grant.duration_secs)
+                        || error.is_some()
+                    {
+                        stopping = true;
+                        if let Some(c) = &mut child {
+                            drop(c.stdin.take());
+                        } else {
+                            cancel.store(true, Relaxed);
+                            task.thread().unpark();
+                        }
+                    }
+                })
             });
             if paced {
                 #[cfg(feature = "replay-profile")]
@@ -396,9 +409,13 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
     }
     update(&mut status);
     if let (Some(store), Some(stats)) = (&mut flows, &mut status.flows)
-        && let Err(e) = store.flush(now_ms(), stats)
+        && let Err(e) = checkpoint_span!(flow_drain, store.flush(now_ms(), stats))
     {
         error = Some(e);
+    }
+    #[cfg(feature = "replay-profile")]
+    if let Some(timing) = &mut status.pacing {
+        timing.profile.get_or_insert_with(Box::default).phases = profile::CheckpointProfile::take();
     }
     if let Some(writer) = packets {
         match writer.finish(status.queue_loss, status.kernel.clone()) {

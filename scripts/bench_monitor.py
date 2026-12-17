@@ -47,7 +47,8 @@ def call(cli, *args):
     return json.loads(raw) if raw else None
 
 
-def trial(cli, root, source, mode, frames, rate=0, idle=0, labels=None):
+def trial(cli, root, source, mode, frames, rate=0, idle=0, labels=None, flow_age_secs=3600,
+          hold_flow_ms=0):
     with tempfile.TemporaryDirectory(dir=root) as work:
         base = Path(work)
         directory = base / "state"
@@ -58,7 +59,7 @@ def trial(cli, root, source, mode, frames, rate=0, idle=0, labels=None):
                                   idle_secs=idle), queue_capacity=1024)
         args = []
         if mode in ("flows", "packets"):
-            policy["flows"] = dict(max_bytes=8 << 20, max_age_secs=3600)
+            policy["flows"] = dict(max_bytes=8 << 20, max_age_secs=flow_age_secs)
         if mode == "packets":
             key = base / "key"
             call(cli, "keygen", key)
@@ -68,7 +69,20 @@ def trial(cli, root, source, mode, frames, rate=0, idle=0, labels=None):
         grant.write_text(json.dumps(policy))
         start = call(cli, "start", grant, *args)
         deadline = time.monotonic() + duration + 10
+        lock_ns = 0
         try:
+            if hold_flow_ms:
+                # The worker owns a fresh private fixture. Reserve its flow
+                # write lock temporarily without modifying any records.
+                import sqlite3
+                from contextlib import closing
+                uri = (directory / "flows.sqlite").as_uri() + "?mode=rw"
+                with closing(sqlite3.connect(uri, uri=True)) as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    locked = time.monotonic_ns()
+                    time.sleep(hold_flow_ms / 1000)
+                    db.rollback()
+                    lock_ns = time.monotonic_ns() - locked
             if idle:
                 time.sleep(idle)
             while time.monotonic() < deadline:
@@ -120,7 +134,8 @@ def trial(cli, root, source, mode, frames, rate=0, idle=0, labels=None):
             raise RuntimeError("invalid replay timing counters")
         usage = state["usage"]
         cpu = usage["cpu_us"]
-        return dict(mode=mode, elapsed_ms=ms, frames=frames, rate_mbps=rate or None, ring_bytes=ring_bytes,
+        return dict(**({"flow_lock_ns": lock_ns} if lock_ns else {}),
+                    mode=mode, elapsed_ms=ms, frames=frames, rate_mbps=rate or None, ring_bytes=ring_bytes,
                     frames_per_second=round(1000 * frames / ms) if ms else None,
                     one_core_percent=round(cpu / (ms * 10), 3) if cpu is not None and ms else None,
                     counters=usage, pacing=pacing, queue_loss=state["queue_loss"], kernel=state["kernel"],

@@ -18,17 +18,30 @@ mod tests;
 
 pub(super) fn name() -> Option<&'static str> {
     static REGISTERED: OnceLock<bool> = OnceLock::new();
+    register(&REGISTERED, NAME)
+}
+
+#[cfg(feature = "replay-profile")]
+const FLOW_NAME: &std::ffi::CStr = c"fireshark-flow-timing";
+
+#[cfg(feature = "replay-profile")]
+pub(super) fn flow_name() -> Option<&'static str> {
+    static REGISTERED: OnceLock<bool> = OnceLock::new();
+    register(&REGISTERED, FLOW_NAME)
+}
+
+fn register(slot: &OnceLock<bool>, name: &'static std::ffi::CStr) -> Option<&'static str> {
     // SAFETY: the bundled Unix VFS lives for the process. Copy its immutable
     // callbacks and data, excluding SQLite's mutable registration link. Leave
     // any application-selected default VFS in charge.
-    let registered = REGISTERED.get_or_init(|| unsafe {
+    let registered = slot.get_or_init(|| unsafe {
         let unix = ffi::sqlite3_vfs_find(c"unix".as_ptr());
         if unix.is_null() || unix != ffi::sqlite3_vfs_find(std::ptr::null()) {
             return false;
         }
         let vfs = Vfs {
             pNext: std::ptr::null_mut(),
-            zName: NAME.as_ptr(),
+            zName: name.as_ptr(),
             xOpen: Some(open),
             ..*unix
         };
@@ -41,7 +54,7 @@ pub(super) fn name() -> Option<&'static str> {
         true
     });
     if *registered {
-        NAME.to_str().ok()
+        name.to_str().ok()
     } else {
         None
     }
@@ -137,13 +150,30 @@ unsafe extern "C" fn open(
             xClose: Some(close),
             ..*native
         };
+        // For profiling flow history, forward all native methods except
+        // sync and close. No packet write buffering or changes to locking.
+        #[cfg(feature = "replay-profile")]
+        let (methods, capacity) = if std::ffi::CStr::from_ptr((*_vfs).zName) == FLOW_NAME {
+            (
+                Methods {
+                    xSync: Some(flow_sync),
+                    xClose: Some(close),
+                    ..*native
+                },
+                0,
+            )
+        } else {
+            (methods, LIMIT)
+        };
+        #[cfg(not(feature = "replay-profile"))]
+        let capacity = LIMIT;
         let buffered = Box::new(BufferedFile {
             methods,
             native,
             database,
             error: SQLITE_OK,
             offset: 0,
-            bytes: Vec::with_capacity(LIMIT),
+            bytes: Vec::with_capacity(capacity),
         });
         (*file).pMethods = Box::into_raw(buffered).cast();
         rc
@@ -276,6 +306,21 @@ forward!(size, xFileSize, result: *mut i64);
 forward!(truncate, xTruncate, len: i64);
 forward!(control, xFileControl, op: c_int, arg: *mut c_void);
 forward!(sync, xSync, flags: c_int);
+
+#[cfg(feature = "replay-profile")]
+unsafe extern "C" fn flow_sync(file: *mut File, flags: c_int) -> c_int {
+    unsafe {
+        let j = (*file).pMethods.cast::<BufferedFile>();
+        let Some(call) = (*(*j).native).xSync else {
+            return ffi::SQLITE_IOERR_FSYNC;
+        };
+        if (*j).database {
+            checkpoint_span!(flow_database_sync, call(file, flags))
+        } else {
+            checkpoint_span!(flow_journal_sync, call(file, flags))
+        }
+    }
+}
 
 unsafe extern "C" fn unlock(file: *mut File, level: c_int) -> c_int {
     unsafe {

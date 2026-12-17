@@ -14,6 +14,18 @@ macro_rules! writer_span {
     }};
 }
 
+// Checkpoint phases run on the decoder thread, separately from packet I/O.
+macro_rules! checkpoint_span {
+    ($field:ident, $work:expr) => {{
+        #[cfg(feature = "replay-profile")]
+        let start = crate::profile::Start::now();
+        let result = $work;
+        #[cfg(feature = "replay-profile")]
+        start.checkpoint(|p| &mut p.$field);
+        result
+    }};
+}
+
 mod crypto;
 pub mod flows;
 mod input;

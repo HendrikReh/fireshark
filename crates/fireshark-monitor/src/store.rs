@@ -63,7 +63,18 @@ impl Store {
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW;
         let packets = file == "packets.sqlite";
         #[cfg(unix)]
-        let buffered = (create && packets).then(journal::name).flatten();
+        let buffered = if create && packets {
+            journal::name()
+        } else {
+            #[cfg(feature = "replay-profile")]
+            if create {
+                journal::flow_name()
+            } else {
+                None
+            }
+            #[cfg(not(feature = "replay-profile"))]
+            None
+        };
         #[cfg(not(unix))]
         let buffered: Option<&str> = None;
         let db = match buffered {
