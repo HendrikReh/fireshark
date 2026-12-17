@@ -59,6 +59,18 @@ fn paced_limit_drains_the_last_frames_and_reports_wire_time() {
     );
     assert!(s["pacing"]["delivery_ns"].is_u64());
     assert_eq!(s["pacing"]["recovered"], 0);
+    let timing = &s["pacing"];
+    for field in [
+        "max_reader_lag_ns",
+        "max_wake_lag_ns",
+        "max_queue_ns",
+        "max_decode_ns",
+        "max_checkpoint_ns",
+    ] {
+        assert!(timing[field].is_u64(), "missing {field}");
+    }
+    assert!(timing["max_wake_lag_ns"].as_u64() <= timing["max_reader_lag_ns"].as_u64());
+    assert_eq!(timing["checkpoint_drops"], 0);
 }
 
 fn recording(file: &Path) -> Value {

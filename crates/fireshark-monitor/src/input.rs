@@ -117,6 +117,18 @@ impl Input {
             if let Some((count, buffer)) = returned {
                 *free += count;
                 *current = buffer;
+                // After a stall there may be many returned short groups.
+                // Reclaim enough slots for one full group in a single pass.
+                // Never wait for more space once even one slot is free.
+                while *free < GROUP {
+                    let Ok((slots, spare)) = completed.try_recv() else {
+                        break;
+                    };
+                    *free += slots;
+                    if spare.capacity() > current.capacity() {
+                        *current = spare;
+                    }
+                }
             }
             current.reserve_exact(GROUP.min(*free));
         }
@@ -266,6 +278,36 @@ mod tests {
         assert_eq!(order, (0..37).chain([38]).collect::<Vec<_>>());
         assert_eq!(counts.received.load(Relaxed), 39);
         assert_eq!(counts.queue_loss.load(Relaxed), 1);
+    }
+
+    #[test]
+    fn short_returns_do_not_force_single_frame_groups_after_a_stall() {
+        let (mut send, mut recv) = channel(GROUP, true);
+        let counts = Counters::default();
+        let past = Some(Instant::now() - Duration::from_secs(1));
+        // A series of pacing sleeps split the input into singleton groups.
+        // Simulate the decoder resuming after the whole queue has filled.
+        for n in 0..GROUP {
+            assert!(send.push(frame(n as u8), None, past, &counts));
+            assert!(send.flush());
+        }
+        for _ in 0..GROUP {
+            recv.visit(|_, _| {}).unwrap();
+        }
+        // The reader is now catching up. All slots are available at once.
+        for n in 0..GROUP {
+            assert!(send.push(frame(n as u8), Some(n as u64), past, &counts));
+        }
+        drop(send);
+        let mut received = 0;
+        recv.visit(|f, ts| {
+            assert_eq!(f.data()[0], received as u8);
+            assert_eq!(ts, Some(received));
+            received += 1;
+        })
+        .unwrap();
+        assert_eq!(received, GROUP as u64);
+        assert_eq!(counts.queue_loss.load(Relaxed), 0);
     }
 
     #[test]

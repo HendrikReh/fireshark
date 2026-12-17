@@ -331,7 +331,9 @@ fn lease(dir: &Path, create: bool) -> Result<File> {
 
 fn write_json(dir: &Path, name: &str, v: &impl Serialize) -> Result<()> {
     let mut file = tempfile::NamedTempFile::new_in(dir)?;
-    serde_json::to_writer(&mut file, v)?;
+    // A JSON serializer emits many small writes. Keep them off the
+    // filesystem until the entire checkpoint is ready to publish.
+    file.write_all(&serde_json::to_vec(v)?)?;
     file.persist(dir.join(name)).map_err(|e| e.error)?;
     Ok(())
 }
@@ -387,6 +389,31 @@ pub fn worker_entry() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn failed_checkpoint_serialization_preserves_the_published_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = "status.json";
+        let initial = serde_json::json!({"state":"running","received":42});
+        write_json(dir.path(), name, &initial).unwrap();
+        let invalid = std::collections::BTreeMap::from([((1, 2), 3)]);
+        assert!(write_json(dir.path(), name, &invalid).is_err());
+        let published = std::fs::read(dir.path().join(name)).unwrap();
+        assert_eq!(published, serde_json::to_vec(&initial).unwrap());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn prior_replay_timing_is_readable_without_stall_counters() {
+        let old = serde_json::json!({"scheduled_ns":512,"delivery_ns":520,"recovered":1});
+        let timing: ReplayTiming = serde_json::from_value(old).unwrap();
+        assert_eq!(
+            (timing.scheduled_ns, timing.delivery_ns, timing.recovered),
+            (512, 520, 1)
+        );
+        assert_eq!(timing.max_checkpoint_ns, 0);
+        assert_eq!(timing.checkpoint_drops, 0);
+    }
+
     #[test]
     fn permission_is_separate_from_policy_and_all_limits_are_checked() {
         let mut grant:Grant=serde_json::from_str(r#"{"directory":"/tmp/monitor","duration_secs":5,"snaplen":128,"source":{"kind":"live","interface":"lo0","bpf":"udp"}}"#).unwrap();
