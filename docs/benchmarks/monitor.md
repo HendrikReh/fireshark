@@ -1,5 +1,7 @@
 # Offline monitoring measurements on Apple silicon
 
+See the [six-run comparison](monitor-ring.md) for updated queue loss, disk writes and memory usage after the rotation and batching changes on the v1.0 branch.
+
 On 17 December 2026 a 64 GiB M4 Pro running macOS 27.0.1 replayed 65,536 frames per load trial. The input files were generated from local UDP fixtures with 64 repeating tuples. The process did not open a network interface. Each measurement is one run. Storage power mode and thermal conditions were uncontrolled.
 
 The [raw results](monitor-m4-pro.jsonl) include the binary digest, labeled coverage, resource counters, loss by stage and segment expiry. The [first run](monitor-before-writer.jsonl) used synchronous segment commits. It led to a bounded recording thread. The two executions illustrate the change on this workload. Scheduler variation and short trials limit extrapolation.

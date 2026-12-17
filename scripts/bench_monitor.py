@@ -89,6 +89,26 @@ def trial(cli, root, source, mode, frames, rate=0, idle=0, labels=None):
         stats = state["packets"]
         if stats and stats["stored_frames"] + stats["storage_loss"] != state["processed"]:
             raise RuntimeError("unaccounted recording loss")
+        ring_bytes = 0
+        if stats:
+            ring_bytes = (directory / "packets.sqlite").stat().st_size
+            if (ring_bytes > policy["packets"]["max_bytes"]
+                    or stats.get("largest_batch_bytes", 0) > 128 * 1024
+                    or stats["writer_queue_loss"] > stats["storage_loss"]):
+                raise RuntimeError("recording budget or loss accounting violation")
+            after = 0
+            segments = 0
+            while True:
+                window = call(cli, "window", grant, "--after", str(after))
+                segments += len(window["segments"])
+                next_after = window["next_after"]
+                if next_after is None:
+                    break
+                if next_after <= after:
+                    raise RuntimeError("window cursor did not advance")
+                after = next_after
+            if segments + stats["expired_segments"] != stats["segments"]:
+                raise RuntimeError("unaccounted segment expiry")
         if not stats and (directory / "packets.sqlite").exists():
             raise RuntimeError("unexpected packet file")
         if labels is not None:
@@ -97,7 +117,7 @@ def trial(cli, root, source, mode, frames, rate=0, idle=0, labels=None):
         ms = state["elapsed_ms"]
         usage = state["usage"]
         cpu = usage["cpu_us"]
-        return dict(mode=mode, elapsed_ms=ms, frames=frames, rate_mbps=rate or None,
+        return dict(mode=mode, elapsed_ms=ms, frames=frames, rate_mbps=rate or None, ring_bytes=ring_bytes,
                     frames_per_second=round(1000 * frames / ms) if ms else None,
                     one_core_percent=round(cpu / (ms * 10), 3) if cpu is not None and ms else None,
                     counters=usage, queue_loss=state["queue_loss"], kernel=state["kernel"],
@@ -144,12 +164,45 @@ def compare(rows, labels):
     return counts
 
 
+def compare_recording(root, source, baseline, cli, frames, repeats):
+    """Alternate the two workers on identical file contents and fixed grants."""
+    for size in (64, 512, 1500):
+        corpus(source, size, frames)
+        for rate in (1000, 0):
+            for i in range(repeats):
+                pair = [("baseline", baseline), ("candidate", cli)]
+                if i % 2:
+                    pair.reverse()
+                for build, binary in pair:
+                    result = trial(binary, root, source, "packets", frames, rate)
+                    packets = result["packets"]
+                    usage = result["counters"]
+                    record = dict(
+                        build=build, run=i + 1, size=size, rate_mbps=rate or None,
+                        elapsed_ms=result["elapsed_ms"], cpu_us=usage["cpu_us"],
+                        peak_bytes=usage["peak_footprint_bytes"],
+                        disk_write_bytes=usage["disk_write_bytes"],
+                        ring_bytes=result["ring_bytes"], processed=result["processed"],
+                        input_loss=result["queue_loss"], writer_loss=packets["writer_queue_loss"],
+                        storage_loss=packets["storage_loss"], stored=packets["stored_frames"],
+                        expired=packets["expired_segments"], segments=packets["segments"],
+                        batches=packets.get("writer_batches"),
+                        largest_batch_frames=packets.get("largest_batch_frames"),
+                        largest_batch_bytes=packets.get("largest_batch_bytes"),
+                    )
+                    print(json.dumps(record), flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, default=ROOT / "target/release/fireshark")
     parser.add_argument("--idle-seconds", type=int, default=5)
     parser.add_argument("--frames", type=int, default=65536)
+    parser.add_argument("--baseline", type=Path, help="compare combined recording with this earlier CLI")
+    parser.add_argument("--repeats", type=int, help="paired runs per workload, default 6")
     args = parser.parse_args()
+    if args.repeats is not None and (not args.baseline or not 1 <= args.repeats <= 100):
+        parser.error("--repeats requires --baseline and a count from 1 through 100")
     if not 1 <= args.idle_seconds <= 86400 or not 1024 <= args.frames <= 1000000:
         parser.error("idle seconds 1–86400, frames 1024–1000000")
     cli = args.cli.resolve(strict=True)
@@ -158,6 +211,10 @@ def main():
     if platform.system() == "Darwin":
         for key in ("machdep.cpu.brand_string", "hw.memsize"):
             metadata[key] = subprocess.check_output(["sysctl", "-n", key], text=True).strip()
+    if args.baseline:
+        baseline = args.baseline.resolve(strict=True)
+        metadata.update(baseline_sha256=hashlib.sha256(baseline.read_bytes()).hexdigest(),
+                        frames=args.frames, repeats=args.repeats or 6)
     print(json.dumps(metadata), flush=True)
     with tempfile.TemporaryDirectory(dir=cli.parent) as tmp:
         root = Path(tmp)
@@ -170,6 +227,9 @@ def main():
         if coverage["wrong_direct"] or coverage["wrong_effective"] or coverage["missed_roles"]:
             raise RuntimeError("attribution regression")
         source = root / "input.pcap"
+        if args.baseline:
+            compare_recording(root, source, baseline, cli, args.frames, metadata["repeats"])
+            return
         corpus(source, 64, 0)
         start = time.monotonic()
         time.sleep(args.idle_seconds)
