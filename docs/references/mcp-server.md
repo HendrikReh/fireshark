@@ -73,11 +73,11 @@ Add to your Codex MCP configuration:
 
 ### Generic MCP Clients
 
-Fireshark uses **stdio transport** — reads JSON-RPC from stdin, writes to stdout. Spawn the binary as a subprocess:
+Launch `fireshark-mcp` as a local subprocess with separate stdin and stdout pipes. RC2 reports `fireshark-mcp` and the workspace version. Use the SDK's `server/discover` negotiation for 2026-07-28. Older clients use `initialize` and `notifications/initialized`. The stdio tests cover 2025-03-26 and 2025-11-25 as well as discovery. Keep the subprocess alive until you close your capture sessions.
 
-```bash
-echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | ./target/release/fireshark-mcp
-```
+All 34 tools advertise an `outputSchema` for their structured JSON results. Annotations describe side effects. Opening and closing sessions, escalating findings, building indexes, starting or stopping recording, pinning and exporting incidents change state. Only `start_monitor` can start collecting from a live source. `export_case` returns the manifest in memory. A read-only tool can still expose sensitive data. Hints never grant access or replace the server's checks.
+
+On macOS 26 with Swift 6.2.3 or newer, run `just mcp-swift-test` from the repository root. The [Swift MCP 1.0 client test](../../tests/SwiftMCP/Tests/InteropTests/InteropTests.swift) uses the nine-frame synthetic capture, verifies denied monitoring, requests a page, follows effective process evidence to frames 3, 5 and 6, and closes the session. Initial builds fetch the locked packages. The test needs no model, capture privileges or live traffic.
 
 ## Server Constraints
 
@@ -450,7 +450,7 @@ A typical LLM analysis session:
 
 ---
 
-**Version:** 1.0.0-rc.1 | **Last updated:** 2026-12-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Version:** 1.0.0-rc.2 | **Last updated:** 2026-12-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
 
 ## Disk-backed captures
 

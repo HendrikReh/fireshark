@@ -4,10 +4,12 @@
 
 [![Prerelease](https://img.shields.io/badge/prerelease-1.0.0--rc.1-orange)](https://github.com/HendrikReh/fireshark/releases/tag/v1.0.0-rc.1)
 [![Stable](https://img.shields.io/badge/stable-0.9.0-blue)](https://github.com/HendrikReh/fireshark/releases/latest)
-[![Rust](https://img.shields.io/badge/rust-1.85%2B-orange?logo=rust)](https://www.rust-lang.org/)
-[![Tests](https://img.shields.io/badge/tests-629%20passing-brightgreen)]()
+[![Rust](https://img.shields.io/badge/rust-1.89%2B-orange?logo=rust)](https://www.rust-lang.org/)
+[![Tests](https://img.shields.io/badge/tests-631%20passing-brightgreen)](#development)
 
 Fireshark helps you inspect packet captures on your Mac, trace a connection to an observed process, and share evidence another analyst can verify. The SwiftUI viewer, Rust CLI and local MCP server use the same packet decoder.
+
+**RC2 development builds** target macOS 26 on Apple silicon. The [MCP server](docs/references/mcp-server.md) supports modern discovery and older clients, with output schemas and side-effect hints for all 34 tools. The downloads below are RC1.
 
 **[Download the Mac app](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.1/Fireshark-v1.0.0-rc.1-macOS-arm64.zip)** · [Command-line tools](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.1/fireshark-v1.0.0-rc.1-aarch64-apple-darwin.zip) · [Release notes](https://github.com/HendrikReh/fireshark/releases/tag/v1.0.0-rc.1) · [Website](https://hendrikreh.github.io/fireshark/)
 
@@ -120,7 +122,7 @@ tshark --version   # must be >= 3.0.0
 
 | Dependency | Version | Required | Purpose |
 |-----------|---------|----------|---------|
-| [Rust](https://www.rust-lang.org/) | 1.85+ (edition 2024) | Yes | Compiler toolchain |
+| [Rust](https://www.rust-lang.org/) | 1.89+ (edition 2024) | Yes | Compiler toolchain |
 | [cargo](https://doc.rust-lang.org/cargo/) | (bundled with Rust) | Yes | Build system and package manager |
 | [just](https://github.com/casey/just) | any | Yes | Task runner (`just check`, `just test`, etc.) |
 | [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) | any | Only for fuzzing | Fuzz testing targets |
@@ -152,7 +154,7 @@ tshark --version   # must be >= 3.0.0
 
 ## Quick Start
 
-Build the candidate from its tag with Rust, a C compiler and `just`. The app also needs Swift 6.
+To build the published RC1 viewer from its tag, install Rust, a C compiler, `just` and Swift 6. For RC2, use macOS 26 and Swift 6.2.3 or later and run `just viewer` from this checkout.
 
 ```bash
 git clone --branch v1.0.0-rc.1 --depth 1 https://github.com/HendrikReh/fireshark.git
@@ -413,12 +415,7 @@ Add to your Codex MCP configuration (typically `codex-mcp.json` or equivalent):
 
 ### Generic MCP Clients
 
-Fireshark's MCP server uses **stdio transport** — it reads JSON-RPC from stdin and writes to stdout. Any MCP-compatible client can connect by spawning the binary as a subprocess:
-
-```bash
-# Direct stdio interaction (for testing)
-echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | cargo run -p fireshark-mcp
-```
+Spawn `fireshark-mcp` as a local stdio subprocess. Use `server/discover` for MCP 2026-07-28 or an `initialize` handshake for older clients. See the [connection and tool contract](docs/references/mcp-server.md#generic-mcp-clients). On macOS 26, run `just mcp-swift-test` to exercise the Swift SDK against the bundled sample.
 
 ### Example LLM Workflow
 
@@ -472,6 +469,8 @@ just fmt-check    # cargo fmt --all -- --check
 just clippy       # cargo clippy --workspace --all-targets -- -D warnings
 just test         # cargo test --workspace
 just check        # all of the above
+just viewer-test  # native viewer on macOS 26+
+just mcp-swift-test  # Swift SDK 1.0 against the local Rust MCP server
 ```
 
 ### Fuzz Testing
@@ -536,4 +535,4 @@ Copyright 2026 Hendrik Reh <hendrik.reh@blacksmith-consulting.ai>. See [`COPYRIG
 
 ---
 
-**Version:** 1.0.0-rc.1 | **Last updated:** 2026-12-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Version:** 1.0.0-rc.2 | **Last updated:** 2026-12-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>

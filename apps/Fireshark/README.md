@@ -1,23 +1,23 @@
 # Fireshark for macOS
 
-This first SwiftUI viewer opens offline pcap and pcapng files on macOS 14 or newer. It includes a synthetic capture. The packaged Rust helper runs `fireshark summary --backend native --json` on the selected file. The viewer has no recording controls and needs no capture privileges.
+The RC2 SwiftUI viewer opens offline pcap and pcapng files on Apple silicon with macOS 26 or newer. It includes a synthetic capture. The packaged Rust helper runs `fireshark summary --backend native --json` on the selected file. The viewer has no recording controls and needs no capture privileges.
 
-## Install the prerelease
+## Install the published RC1 prerelease
 
-[Download Fireshark v1.0.0-rc.1 for Apple silicon](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.1/Fireshark-v1.0.0-rc.1-macOS-arm64.zip). Unzip the file, move **Fireshark.app** to Applications and open it. The download is ad hoc signed without Apple notarization. If macOS blocks it, build locally from the tagged source below. See the [release notes](../../docs/releases/v1.0.0-rc.1.md) for checksums and the separate command-line tools.
+The existing RC1 download supports macOS 14 or newer.
+
+[Download Fireshark v1.0.0-rc.1 for Apple silicon](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.1/Fireshark-v1.0.0-rc.1-macOS-arm64.zip). Unzip the file, move **Fireshark.app** to Applications and open it. The download is ad hoc signed without Apple notarization. If macOS blocks it, build locally from source. See the [release notes](../../docs/releases/v1.0.0-rc.1.md) for checksums and the separate command-line tools.
 
 ## Build and open
 
-Install Swift 6 with the macOS developer tools and use the repository's Rust toolchain. To build the tagged release in a new checkout, run
+For RC2 install Swift 6.2.3 or later, Rust 1.89 or later and `just`. From this checkout run
 
 ```sh
-git clone --branch v1.0.0-rc.1 --depth 1 https://github.com/HendrikReh/fireshark.git
-cd fireshark
 just viewer
 open target/Fireshark.app
 ```
 
-The build produces a locally signed app with its decoder and sample inside. Rebuild the app after changing the Rust or Swift code. Use `just viewer-test` to rebuild and run the offline Swift tests.
+The build produces a locally signed app with its decoder and sample inside. Rebuild the app after changing the Rust or Swift code. Use `just viewer-test` to rebuild and run the offline Swift tests. The separate `just mcp-swift-test` exercises the official Swift SDK against the Rust server. The viewer still uses the bundled CLI for packet previews.
 
 ## Appearance
 

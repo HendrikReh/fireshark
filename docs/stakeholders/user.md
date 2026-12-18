@@ -20,9 +20,11 @@ The [tools archive](https://github.com/HendrikReh/fireshark/releases/download/v1
 
 ### Prerequisites
 
-- [Rust](https://www.rust-lang.org/tools/install) 1.85 or newer (includes `cargo`)
+The RC2 source targets macOS 26 on Apple silicon for the viewer. Use Swift 6.2.3 or later for native builds. The download links above refer to RC1.
 
-### Build
+- [Rust](https://www.rust-lang.org/tools/install) 1.89 or newer (includes `cargo`)
+
+### Build the published RC1 tools
 
 ```bash
 git clone --branch v1.0.0-rc.1 --depth 1 https://github.com/HendrikReh/fireshark.git
@@ -1114,4 +1116,4 @@ fireshark audit --profile quality capture.pcap
 
 ---
 
-**Version:** 1.0.0-rc.1 | **Last updated:** 2026-12-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Version:** 1.0.0-rc.2 | **Last updated:** 2026-12-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>

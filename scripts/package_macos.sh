@@ -12,6 +12,9 @@ bash scripts/build_viewer.sh
 
 app="target/Fireshark.app"
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :FiresharkReleaseVersion' "$app/Contents/Info.plist")" == "${tag#v}" ]]
+minimum=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Contents/Info.plist")
+[[ "$minimum" == "26.0" ]]
+[[ "$(otool -l "$app/Contents/MacOS/FiresharkViewer" | awk '$1 == "minos" {print $2}')" == "$minimum" ]]
 codesign --verify --deep --strict "$app"
 for binary in "$app/Contents/MacOS/FiresharkViewer" "$app/Contents/Helpers/fireshark" \
     target/release/fireshark{,-mcp,-collector}; do

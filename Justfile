@@ -24,11 +24,20 @@ check: fmt-check clippy test
 viewer:
     bash scripts/build_viewer.sh
 
-viewer-test: viewer
+viewer-test: viewer (_swift-test "apps/Fireshark" "target/viewer")
+
+# Check the official Swift SDK against a local Rust server and synthetic fixtures.
+mcp-swift-test: _mcp-test-server (_swift-test "tests/SwiftMCP" "target/swift-mcp")
+
+_mcp-test-server:
+    cargo build --locked --target-dir target -p fireshark-mcp
+
+_swift-test package scratch:
     #!/usr/bin/env bash
     set -eu
     # Some Command Line Tools installations omit this directory on incremental builds.
     plugins="$(dirname "$(xcrun --find swiftc)")/../lib/swift/host/plugins/testing"
-    set -- swift test --package-path apps/Fireshark --scratch-path target/viewer
+    set -- swift test --package-path "{{package}}" --scratch-path "{{scratch}}"
+    if [[ -f "{{package}}/Package.resolved" ]]; then set -- "$@" --disable-automatic-resolution; fi
     if [[ -d "$plugins" ]]; then set -- "$@" -Xswiftc -plugin-path -Xswiftc "$plugins"; fi
     "$@"

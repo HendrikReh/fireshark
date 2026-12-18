@@ -15,6 +15,7 @@ const RULES_VERSION: &str = "native-audit-1";
 // Both the original Ethernet exporter and the first schema 2 builds
 // carried this workspace version.
 const PRE_RC_TOOL: &str = "0.10.0";
+const RC1_TOOL: &str = "1.0.0-rc.1";
 const TOOL_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Debug, Error)]
@@ -275,7 +276,8 @@ impl CaseManifest {
     pub fn verify(&self, capture: &AnalyzedCapture) -> Result<CaseVerification, CaseError> {
         let supported = matches!(
             (self.schema_version, self.tool_version.as_str()),
-            (ETHERNET_SCHEMA, PRE_RC_TOOL) | (SCHEMA_VERSION, PRE_RC_TOOL | TOOL_VERSION)
+            (ETHERNET_SCHEMA, PRE_RC_TOOL)
+                | (SCHEMA_VERSION, PRE_RC_TOOL | RC1_TOOL | TOOL_VERSION)
         );
         if !supported || self.rules_version != RULES_VERSION {
             return Err(CaseError::Version);

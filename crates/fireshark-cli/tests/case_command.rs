@@ -136,10 +136,18 @@ fn replay_accepts_only_known_producer_versions_and_checks_their_evidence() {
             .failure()
             .stderr(contains("unsupported case"));
     }
-    manifest["tool_version"] = "0.10.0".into();
-    verify(&manifest).success();
-    manifest["frames"][0]["frame"]["process"]["pid"] = 999.into();
-    verify(&manifest).failure().stderr(contains("replay"));
+    for version in ["0.10.0", "1.0.0-rc.1"] {
+        let mut previous = manifest.clone();
+        previous["tool_version"] = version.into();
+        verify(&previous).success();
+        previous["frames"][0]["frame"]["process"]["pid"] = 999.into();
+        verify(&previous).failure().stderr(contains("replay"));
+    }
+    manifest["schema_version"] = 1.into();
+    manifest["tool_version"] = "1.0.0-rc.1".into();
+    verify(&manifest)
+        .failure()
+        .stderr(contains("unsupported case"));
 }
 
 #[test]
