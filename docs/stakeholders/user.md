@@ -20,7 +20,7 @@ The [tools archive](https://github.com/HendrikReh/fireshark/releases/download/v1
 
 ### Prerequisites
 
-The RC2 source targets macOS 26 on Apple silicon for the viewer. Use Swift 6.2.3 or later for native builds. The download links above refer to RC1.
+The v1.1 viewer targets macOS 26 on Apple silicon. It uses a local session for paged search and frame inspection. Use Swift 6.2.3 or later for native builds. The download links above refer to RC1.
 
 - [Rust](https://www.rust-lang.org/tools/install) 1.89 or newer (includes `cargo`)
 
@@ -827,7 +827,7 @@ Any MCP-compatible client can connect by spawning the binary as a subprocess ove
 |------|-----------|---------|
 | `list_packets` | `session_id`, optional `offset`, `limit`, `protocol`, `has_issues` | Paginated packet summaries |
 | `get_packet` | `session_id`, `packet_number` | Full packet detail with all layer fields |
-| `search_packets` | `session_id`, search criteria (protocol, address, port, text, issues) | Matching packet list |
+| `search_packets` | `session_id`, search criteria (protocol, address, port, text, issues) | Matching packets. Like `fireshark search --text`, text matches protocols, endpoints, layers and directly observed process names. |
 | `list_decode_issues` | `session_id`, optional `kind` filter | Paginated decode issues |
 | `summarize_protocols` | `session_id` | Protocol distribution table |
 | `top_endpoints` | `session_id` | Most active endpoints by packet count |

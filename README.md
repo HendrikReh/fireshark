@@ -5,11 +5,11 @@
 [![Prerelease](https://img.shields.io/badge/prerelease-1.0.0--rc.1-orange)](https://github.com/HendrikReh/fireshark/releases/tag/v1.0.0-rc.1)
 [![Stable](https://img.shields.io/badge/stable-0.9.0-blue)](https://github.com/HendrikReh/fireshark/releases/latest)
 [![Rust](https://img.shields.io/badge/rust-1.89%2B-orange?logo=rust)](https://www.rust-lang.org/)
-[![Tests](https://img.shields.io/badge/tests-631%20passing-brightgreen)](#development)
+[![Tests](https://img.shields.io/badge/tests-633%20passing-brightgreen)](#development)
 
 Fireshark helps you inspect packet captures on your Mac, trace a connection to an observed process, and share evidence another analyst can verify. The SwiftUI viewer, Rust CLI and local MCP server use the same packet decoder.
 
-**RC2 development builds** target macOS 26 on Apple silicon. The [MCP server](docs/references/mcp-server.md) supports modern discovery and older clients, with output schemas and side-effect hints for all 34 tools. The downloads below are RC1.
+**v1.1 development builds** target macOS 26 on Apple silicon. The [viewer](apps/Fireshark/README.md) keeps one offline capture open for paged search and frame inspection. It bundles the Rust helper and starts it without monitoring permissions. The [MCP server](docs/references/mcp-server.md) supports modern discovery and older clients, with output schemas and side-effect hints for all 34 tools. The downloads below are RC1.
 
 **[Download the Mac app](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.1/Fireshark-v1.0.0-rc.1-macOS-arm64.zip)** · [Command-line tools](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.1/fireshark-v1.0.0-rc.1-aarch64-apple-darwin.zip) · [Release notes](https://github.com/HendrikReh/fireshark/releases/tag/v1.0.0-rc.1) · [Website](https://hendrikreh.github.io/fireshark/)
 
@@ -20,7 +20,7 @@ Fireshark helps you inspect packet captures on your Mac, trace a connection to a
   <img src="docs/assets/fireshark-viewer-light.png" alt="Fireshark showing nine packets in the bundled process attribution sample">
 </picture>
 
-The app is ad hoc signed and has no Apple notarization. macOS may block a downloaded copy. See the [viewer guide](apps/Fireshark/README.md) for a local build and the [checksums](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.1/SHA256SUMS) for both downloads. The viewer previews up to 10,000 decoded packets. Tests used offline fixtures. Live capture and extended power measurements remain unverified.
+The app is ad hoc signed and has no Apple notarization. macOS may block a downloaded copy. See the [viewer guide](apps/Fireshark/README.md) for a local build and the [checksums](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.1/SHA256SUMS) for both downloads. The RC1 viewer previews up to 10,000 decoded packets. Tests used offline fixtures. Live capture and extended power measurements remain unverified.
 
 ## Table of Contents
 
@@ -154,7 +154,7 @@ tshark --version   # must be >= 3.0.0
 
 ## Quick Start
 
-To build the published RC1 viewer from its tag, install Rust, a C compiler, `just` and Swift 6. For RC2, use macOS 26 and Swift 6.2.3 or later and run `just viewer` from this checkout.
+To build the published RC1 viewer from its tag, install Rust, a C compiler, `just` and Swift 6. For the development viewer, use macOS 26 and Swift 6.2.3 or later and run `just viewer` from this checkout.
 
 ```bash
 git clone --branch v1.0.0-rc.1 --depth 1 https://github.com/HendrikReh/fireshark.git
@@ -492,7 +492,8 @@ cargo fuzz run fuzz_capture_reader -- -max_total_time=60
 | **v0.12** | Apple trace import and offline process history | Included in RC1 |
 | **v0.13** | Indexed local history and large captures | Included in RC1, hardware comparison pending |
 | **v1.0** | Monitoring, BPF capture filters and bounded packet recording | Release candidate, live validation pending |
-| **v1.1–2.0** | Native macOS timeline, behavioral comparisons and optional local AI assistance | Planned |
+| **v1.1** | Persistent offline sessions, packet search and source frame inspection | In development, timeline and menu bar pending live validation |
+| **v1.2–2.0** | Behavioral comparisons and optional local AI assistance | Planned |
 
 ## Design Rules
 

@@ -29,6 +29,12 @@ The first launch follows macOS. Click the **moon** to switch to dark mode or the
 
 ## Inspect a capture
 
-Choose **Try Sample** to open the nine-frame Apple process fixture. Use **Open Capture** or **⌘O** for another file. Filter the table by protocol, endpoint or observed process name. Select a row to copy its endpoints. Hover over the UTC time to see the date.
+Choose **Try Sample** to open the nine-frame Apple process fixture. Use **Open Capture** or **⌘O** for another local file. The viewer keeps one snapshot open and reads 250 summaries at a time. Use **⌘[** and **⌘]** to move between pages. Press **⌘F** and type `Resolver` to find two DNS replies in the sample. Search checks protocols, layers, endpoints and directly observed process names across the snapshot. **Cancel** or **Esc** returns to the last loaded page during a search.
 
-The viewer shows up to 10,000 decoded summaries in file order. A footer identifies limited previews and decoder warnings. Frame numbers can skip when the decoder reports an unsupported frame. A dash in the process column means there is no observed process name. Search covers only the displayed preview. Use the CLI for complete analysis, recording windows and verified exports.
+Select a row to inspect and copy its UTC timestamp, endpoints, section, interface, byte offset and decoded layers. The first decode issue appears alongside the layers when available. The frame number identifies the original record in the file. Gaps can occur when the decoder skips unsupported frames. Check the footer for skipped frames and decode issues. A dash in the process column means there is no directly observed process name.
+
+If the session expires or the helper stops, the last page stays visible. Choose **Reopen Capture** or press **⌘R** to read the current file into a fresh session. The viewer clears the previous selection and search when it reopens.
+
+### Large captures
+
+Above 100,000 input frames the viewer switches to a labeled **Preview** of up to 10,000 decoded summaries. Search in this mode covers only those summaries and matches protocols, endpoints and observed process names. Layer details are unavailable in preview. Use the CLI for full-file analysis, recording windows and verified exports.

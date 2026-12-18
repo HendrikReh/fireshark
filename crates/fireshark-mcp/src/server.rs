@@ -499,7 +499,7 @@ impl FiresharkMcpServer {
     }
 
     #[tool(
-        description = "Search packets by protocol, endpoint, port, free text, or issue state",
+        description = "Search packets by protocol, endpoint, port, free text (including observed process names), or issue state",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn search_packets(

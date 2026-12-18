@@ -1,3 +1,4 @@
+use fireshark_backend::analysis::PacketText;
 use fireshark_core::DecodedFrame;
 use fireshark_filter::CompiledFilter;
 
@@ -28,6 +29,17 @@ pub fn list_packets(
     has_issues: Option<bool>,
     filter: Option<&CompiledFilter>,
 ) -> Vec<PacketSummaryView> {
+    // An ordinary page can seek directly, even near the end of a large session.
+    if protocol.is_none() && has_issues.is_none() && filter.is_none() {
+        return capture
+            .packets()
+            .iter()
+            .enumerate()
+            .skip(offset)
+            .take(clamp_limit(limit))
+            .map(|(index, packet)| PacketSummaryView::from_frame(index, packet))
+            .collect();
+    }
     let search = PacketSearch {
         protocol,
         has_issues,
@@ -169,12 +181,13 @@ fn filtered_packets<'a>(
     search: &'a PacketSearch<'_>,
     filter: Option<&'a CompiledFilter>,
 ) -> impl Iterator<Item = (usize, &'a DecodedFrame)> + 'a {
+    let text = search.text.map(PacketText::new);
     capture
         .packets()
         .iter()
         .enumerate()
         .filter(move |(_, packet)| {
-            if !matches_search(packet, search) {
+            if !matches_search(packet, search, text.as_ref()) {
                 return false;
             }
             if let Some(expr) = filter
@@ -190,7 +203,11 @@ fn clamp_limit(limit: usize) -> usize {
     limit.min(MAX_PAGE_SIZE)
 }
 
-fn matches_search(packet: &DecodedFrame, search: &PacketSearch<'_>) -> bool {
+fn matches_search(
+    packet: &DecodedFrame,
+    search: &PacketSearch<'_>,
+    text: Option<&PacketText>,
+) -> bool {
     let summary = packet.summary();
     let has_issues = !packet.packet().issues().is_empty();
 
@@ -220,24 +237,7 @@ fn matches_search(packet: &DecodedFrame, search: &PacketSearch<'_>) -> bool {
         }
     }
 
-    if let Some(text) = search.text {
-        let needle = text.to_ascii_lowercase();
-        let summary_match = [&summary.protocol, &summary.source, &summary.destination]
-            .iter()
-            .any(|v| v.to_ascii_lowercase().contains(&needle));
-        if !summary_match {
-            let layer_match = packet
-                .packet()
-                .layers()
-                .iter()
-                .any(|l| l.name().to_ascii_lowercase().contains(&needle));
-            if !layer_match {
-                return false;
-            }
-        }
-    }
-
-    true
+    text.is_none_or(|text| text.matches(packet, &summary))
 }
 
 impl PacketSummaryView {

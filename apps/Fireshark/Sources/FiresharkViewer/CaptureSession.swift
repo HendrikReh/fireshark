@@ -180,6 +180,41 @@ actor CaptureSession {
         return rows.packets
     }
 
+    func page(offset: Int, size: Int, query: String) async throws -> PacketPage {
+        // Search has no result count. Look ahead one match without ever exceeding
+        // the server's 1,000-row cap or skipping that match on the next page.
+        guard (1...999).contains(size), (0...packetCount).contains(offset) else {
+            throw SessionFailure.invalidResponse
+        }
+        let rows = try await packets(offset: offset, limit: query.isEmpty ? size : size + 1, text: query)
+        guard rows.allSatisfy({ (0..<packetCount).contains($0.index) && $0.frame != nil }),
+              zip(rows, rows.dropFirst()).allSatisfy({ $0.index < $1.index })
+        else { throw SessionFailure.invalidResponse }
+        if query.isEmpty {
+            guard rows.count == min(size, packetCount - offset),
+                  rows.enumerated().allSatisfy({ $0.element.index == offset + $0.offset })
+            else { throw SessionFailure.invalidResponse }
+        }
+        let more = query.isEmpty ? offset + rows.count < packetCount : rows.count > size
+        return PacketPage(packets: Array(rows.prefix(size)), offset: offset, query: query, hasNext: more)
+    }
+
+    func details(for packet: Packet) async throws -> PacketDetails {
+        guard !closed else { throw SessionFailure.expired }
+        let detail: PacketDetails = try await server.call(.detail, [
+            "session_id": .string(id), "packet_index": .int(packet.index),
+        ])
+        guard detail.index == packet.index, detail.frame == packet.frame else {
+            throw SessionFailure.invalidResponse
+        }
+        return detail
+    }
+
+    /// Abort a stalled request without waiting for the server to finish decoding.
+    nonisolated func interrupt() {
+        server.terminate()
+    }
+
     func close() async {
         guard !closed else { return }
         closed = true

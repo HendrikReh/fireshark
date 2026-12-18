@@ -10,6 +10,22 @@ use fireshark_mcp::query::{
 };
 
 #[test]
+fn observed_process_matches_across_search_pages() {
+    use fireshark_mcp::query::{PacketSearch, search_packets};
+    let path = support::repo_root().join("fixtures/smoke/apple-history.pcapng");
+    let capture = AnalyzedCapture::open(path).unwrap();
+    let search = PacketSearch {
+        text: Some("reSOLver"),
+        ..Default::default()
+    };
+    let second = search_packets(&capture, &search, 1, 1, None);
+    assert_eq!(second.len(), 1);
+    assert_eq!(second[0].index, 1);
+    assert_eq!(second[0].frame.as_ref().unwrap().frame_number, 2);
+    assert!(search_packets(&capture, &search, 2, 1, None).is_empty());
+}
+
+#[test]
 fn list_packets_returns_packet_summaries() {
     let fixture = support::repo_root().join("fixtures/smoke/minimal.pcap");
     let capture = AnalyzedCapture::open(&fixture).unwrap();

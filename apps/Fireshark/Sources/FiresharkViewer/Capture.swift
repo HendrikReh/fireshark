@@ -1,13 +1,19 @@
 import Foundation
 
 struct Packet: Identifiable, Decodable, Sendable {
-    struct Frame: Decodable {
-        struct Role: Decodable {
+    struct Frame: Decodable, Sendable, Equatable {
+        struct Role: Decodable, Sendable, Equatable {
+            let pid: Int?
             let name: String?
             let status: String
         }
         let frameNumber: Int
+        let recordOffset: UInt64
+        let sectionId: Int
+        let interfaceId: Int
+        let direction: String
         let process: Role?
+        let effectiveProcess: Role?
         let interfaceName: String?
     }
     let index: Int
@@ -29,6 +35,29 @@ struct Packet: Identifiable, Decodable, Sendable {
         text.isEmpty || [`protocol`, source, destination, process ?? ""].contains {
             $0.localizedCaseInsensitiveContains(text)
         }
+    }
+}
+
+struct PacketDetails: Decodable, Sendable {
+    struct Layer: Decodable, Sendable { let type: String }
+    struct Issue: Decodable, Sendable {
+        let kind: String
+        let offset: Int
+    }
+    let index: Int
+    let frame: Packet.Frame
+    let layers: [Layer]
+    let issues: [Issue]
+}
+
+struct PacketPage: Sendable {
+    let packets: [Packet]
+    let offset: Int
+    let query: String
+    let hasNext: Bool
+
+    var rangeDescription: String {
+        packets.isEmpty ? "0" : "\(offset + 1)–\(offset + packets.count)"
     }
 }
 
@@ -76,7 +105,19 @@ struct Capture: Sendable {
         task.standardInput = FileHandle.nullDevice
         task.standardOutput = output
         task.standardError = errors
+        try Task.checkCancellation()
         try task.run()
+        return try await withTaskCancellationHandler {
+            try await readOutput(task, output: output, errors: errors, limit: limit)
+        } onCancel: {
+            // A capture with long stretches of skipped frames can leave stdout silent.
+            if task.isRunning { task.terminate() }
+        }
+    }
+
+    private static func readOutput(
+        _ task: Process, output: Pipe, errors: Pipe, limit: Int
+    ) async throws -> Capture {
         async let warnings = diagnostics(errors.fileHandleForReading)
         let stream = output.fileHandleForReading
         let decoder = JSONDecoder()
@@ -84,7 +125,7 @@ struct Capture: Sendable {
         var packets: [Packet] = []
         var pending = Data()
         var truncated = false
-        // Stop the helper on a malformed row or after the first page.
+        // Stop the helper on a malformed row or after the preview limit.
         // Close stdout before waiting so a blocked write cannot deadlock.
         do {
             chunks: while let chunk = try stream.read(upToCount: 64 * 1024), !chunk.isEmpty {
@@ -111,6 +152,7 @@ struct Capture: Sendable {
         try? stream.close()
         if truncated && task.isRunning { task.terminate() }
         task.waitUntilExit()
+        try Task.checkCancellation()
         guard truncated || task.terminationStatus == 0 else { throw Failure.unreadable }
         guard truncated || pending.isEmpty else { throw Failure.invalidOutput }
         return try await Capture(packets: packets, truncated: truncated, warnings: warnings)

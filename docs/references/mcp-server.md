@@ -187,7 +187,7 @@ Multi-field packet search with optional display filter.
 | `source` | string | no | Source address filter |
 | `destination` | string | no | Destination address filter |
 | `port` | integer | no | Port number (matches src or dst) |
-| `text` | string | no | Free-text search across fields |
+| `text` | string | no | Case-insensitive match on protocol, endpoints, layer names or a directly observed process name, shared with CLI `search --text` |
 | `has_issues` | boolean | no | Filter by decode issue presence |
 | `filter` | string | no | Display filter expression |
 

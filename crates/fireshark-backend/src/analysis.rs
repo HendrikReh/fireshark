@@ -1,12 +1,38 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use fireshark_core::{DecodedFrame, PipelineError, StreamTracker};
+use fireshark_core::{DecodedFrame, PacketSummary, PipelineError, ProcessReference, StreamTracker};
 use fireshark_dissectors::{CaptureDecodeError, decode_frame};
 use fireshark_file::{CaptureError, CaptureReader};
 use thiserror::Error;
 
 pub const DEFAULT_MAX_PACKETS: usize = 100_000;
+
+/// The CLI and MCP search the same summary fields. Only a directly observed
+/// process name is eligible, never a path, guessed app or unresolved reference.
+pub struct PacketText(String);
+
+impl PacketText {
+    pub fn new(text: &str) -> Self {
+        Self(text.to_lowercase())
+    }
+
+    pub fn matches(&self, frame: &DecodedFrame, summary: &PacketSummary) -> bool {
+        let matches = |s: &str| s.to_lowercase().contains(&self.0);
+        matches(&summary.protocol)
+            || matches(&summary.source)
+            || matches(&summary.destination)
+            || frame
+                .packet()
+                .layers()
+                .iter()
+                .any(|layer| matches(layer.name()))
+            || matches!(
+                frame.frame().origin().map(|origin| &origin.metadata.process),
+                Some(ProcessReference::Observed { info, .. }) if info.name.as_deref().is_some_and(matches)
+            )
+    }
+}
 
 #[derive(Debug, Error)]
 pub enum AnalysisError {

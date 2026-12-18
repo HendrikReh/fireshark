@@ -6,7 +6,7 @@
 
 Give people and assistants the same way to answer that question. An analyst should be able to select a time window, compare an app's behavior with a previous version, examine individual connections and hand a second analyst a reproducible case. A trace from another machine may support only host-level conclusions. Show what was recorded, what was inferred and where coverage ends.
 
-[Fireshark v1.0.0-rc.1](releases/v1.0.0-rc.1.md) is a prerelease with a [native offline viewer](../apps/Fireshark/README.md), indexed history, case verification and opt-in recording. Testing used offline fixtures. Live capture, long-duration energy measurements, sleep and wake, and the base 16 GiB Mac comparison remain open. The following releases describe intended outcomes. Beads holds live status, priorities and blocking dependencies. Use `bd show fireshark-loy --json` for RC2 and `bd ready --json` for available work.
+[Fireshark v1.0.0-rc.1](releases/v1.0.0-rc.1.md) is a prerelease with a [native offline viewer](../apps/Fireshark/README.md), indexed history, case verification and opt-in recording. Testing used offline fixtures. Live capture, long-duration energy measurements, sleep and wake, and the base 16 GiB Mac comparison remain open. The following releases describe intended outcomes. Beads holds live status, priorities and blocking dependencies. Use `bd show fireshark-0z9 --json` for v1.1 and `bd ready --json` for available work.
 
 | Release | Outcome | Beads epic | Priority |
 |---|---|---|---|
@@ -92,7 +92,9 @@ Separate kernel capture drops, queue loss, decode failures and expiry. Preserve 
 
 ## v1.1 through v2.0 — Investigation and review
 
-**v1.1** builds on the [offline viewer](../apps/Fireshark/README.md). After the Swift interoperability test, bundle a local MCP helper and manage its lifetime (`fireshark-0z9.2`). Keep a session open for the selected file. Page through results, report progress, support cancellation and recover from expiry or a helper restart (`fireshark-0z9.3`). The timeline and menu bar work (`fireshark-0z9.1`) shows coverage, loss and retention. Keep evidence links accessible by keyboard.
+**v1.1** development builds of the [offline viewer](../apps/Fireshark/README.md) start a bundled MCP helper without recording grants and verify its identity and tools before sharing a file path (`fireshark-0z9.2`). Each selected capture stays open for paged search and frame inspection. The viewer reports progress, supports cancellation and requires explicit reopening after expiry or a helper exit (`fireshark-0z9.3`). Large files have a labeled, limited preview.
+
+The timeline and menu bar work (`fireshark-0z9.1`) still depends on live recording validation (`fireshark-uni.4`). It will show coverage, loss and retention with keyboard navigation to original evidence.
 
 **v1.2** compares matched windows around app updates (`fireshark-erm.1`). Show first-seen destinations, directional volume changes, failures and observable DNS, connection and TLS timings. Cite frames, coverage and competing explanations. Require scoped reads, redaction and denial tests (`fireshark-9pg.1`) before offering **Ask Fireshark** (`fireshark-erm.2`). With persistent sessions and explicit opt-in, use Apple Foundation Models on supported Macs. Treat packet strings as untrusted. Limit the assistant to approved case queries, cite evidence for every claim and separate observations from inferences. Keep ordinary queries available with the model disabled or unavailable.
 
