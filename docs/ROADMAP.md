@@ -61,6 +61,8 @@ The [storage pressure study](benchmarks/monitor-pressure.md) measured 31.7% fewe
 
 [Reusing recording buffers and shortening packet window locks](benchmarks/monitor-overload.md) reduced median peak memory from 39.41 to 30.19 MiB and stored 799,233 more frames in 12 sustained pairs. With a 75 ms reader lock the median worst commit per worker fell from 90.38 to 82.76 ms. The longest storage syncs still stalled writers. Unpaced 64-byte recording stored 9.4% more frames, with small declines at the two larger sizes.
 
+[Removing a redundant packet database write](benchmarks/monitor-window.md) reduced p95 window query time from 619 to 28 ms across 24 simultaneous recording groups. Storage rose by 304,528 frames in those groups and fell in separate alternating groups. Single-recorder paced replay remained lossless. Native sync outliers and higher loss publication waits remain under investigation.
+
 Live collector behavior, eight-hour energy and sleep/wake measurements, sustained line rate and a hardware comparison remain release gates. Network Extension metadata is evaluated through optional local reports.
 
 Offer two independent retention choices.

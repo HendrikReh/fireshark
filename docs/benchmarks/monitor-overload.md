@@ -68,7 +68,7 @@ The [first five pairs](monitor-overload-finalprobe.jsonl) crossed a large change
 
 Faster workers contribute more 16-section intervals. The rotation medians are sensitive to the mix of fast and slow periods. Across all commits the pooled mean was **6.19 → 6.21 ms**. Journal and database syncs together consumed 5.76 → 5.81 ms per commit. All 8,217 → 8,257 commits retained two journal syncs and one database sync each.
 
-The median worker's worst commit took 26.14 → 23.75 ms, but its p95 rose from 114.72 to 143.88 ms. The longest call rose from 119.18 to 157.37 ms. In the update’s second group of the repeat, all four workers saw a commit above 109 ms, each using less than 0.73 ms of thread CPU during that call. These clocks alone cannot separate I/O latency from descheduling. `fireshark-6hb` tracks these remaining stalls.
+The median worker's worst commit took 26.14 → 23.75 ms, but its p95 rose from 114.72 to 143.88 ms. The longest call rose from 119.18 to 157.37 ms. In the update’s second group of the repeat, all four workers saw a commit above 109 ms, each using less than 0.73 ms of thread CPU during that call. These clocks alone cannot separate I/O latency from descheduling. The [follow-up study](monitor-window.md) separates packet client writes, busy waits and native sync durations under shared storage pressure.
 
 Median discarded buffers fell from 717 to 112 per recorder. Median final drain fell from 205 to 182 ms. Across 6,623 → 6,612 reports, the writer spent 31.35 → 29.42 µs per report submitting and collecting results, measured as in the [loss study](monitor-gaps.md#diagnostic-timing). The probe stored 72,510 more frames overall. Writer drops rose by 21,177 while input drops fell by 93,687.
 
