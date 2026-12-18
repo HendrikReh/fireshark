@@ -18,7 +18,7 @@ Fireshark helps you inspect packet captures on your Mac, trace a connection to a
   <img src="docs/assets/fireshark-viewer-light.png" alt="Fireshark showing nine packets in the bundled process attribution sample">
 </picture>
 
-The app is ad hoc signed and has no Apple notarization. macOS may block a downloaded copy. See the [viewer guide](apps/Fireshark/README.md) for a local build and the [checksums](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.1/SHA256SUMS) for both downloads. The viewer previews up to 10,000 decoded packets. Tests used offline fixtures. Live capture and extended power measurements remain unverified.
+The Mac app and all three command-line tools are signed with Developer ID and notarized by Apple. See the [viewer guide](apps/Fireshark/README.md) for a local build and the [checksums](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.1/SHA256SUMS) for both downloads. The viewer previews up to 10,000 decoded packets. Tests used offline fixtures. Live capture and extended power measurements remain unverified.
 
 ## Table of Contents
 

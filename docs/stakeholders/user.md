@@ -14,7 +14,7 @@
 
 ### Apple silicon downloads
 
-[Download the Mac app](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.1/Fireshark-v1.0.0-rc.1-macOS-arm64.zip) for macOS 14 or newer. Unzip it and move **Fireshark.app** to Applications. Use **Try Sample** to inspect a synthetic capture, **⌘O** to open a file, and the moon or sun icon to change appearance. This prerelease is ad hoc signed without Apple notarization. See the [viewer guide](../../apps/Fireshark/README.md) for a local build if macOS blocks the downloaded copy.
+[Download the Mac app](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.1/Fireshark-v1.0.0-rc.1-macOS-arm64.zip) for macOS 14 or newer. Unzip it and move **Fireshark.app** to Applications. Use **Try Sample** to inspect a synthetic capture, **⌘O** to open a file, and the moon or sun icon to change appearance. The app and its bundled decoder are signed with Developer ID and notarized by Apple. See the [viewer guide](../../apps/Fireshark/README.md) for local build instructions.
 
 The [tools archive](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.1/fireshark-v1.0.0-rc.1-aarch64-apple-darwin.zip) includes `fireshark`, `fireshark-mcp` and `fireshark-collector`. Keep them together on your PATH. Run `fireshark --version` to check for `1.0.0-rc.1`. See [release notes and checksums](../releases/v1.0.0-rc.1.md) and [monitoring limits](../monitoring.md).
 
