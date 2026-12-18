@@ -139,7 +139,26 @@ To exercise the same packaging checks on a GitHub macOS runner, select the branc
 gh workflow run release.yml --ref master -f tag=v1.0.0-rc.1 -f publish=false
 ```
 
-Manual runs verify the selected commit by default. The tag input checks the expected version, so you can test a packaging fix that landed after a release. The smoke test reads only the bundled synthetic capture. The publication step is skipped. Enabling `publish` instead checks out the existing tag and attempts to create its release.
+Manual runs verify the selected commit by default. The tag input checks the expected version, so you can test a packaging fix that landed after a release. The smoke test reads only the bundled synthetic capture. The publication step is skipped. To publish manually, dispatch from the same existing tag as the tag input and enable `publish`.
+
+#### Signing release downloads
+
+Use the [shared signing setup](https://github.com/HendrikReh/Folio/blob/main/docs/DeveloperGuide.md#configure-developer-id-once)
+on the release Mac. The optional GitHub step configures Folio and Fireshark.
+Set the repository variable `MACOS_TEAM_ID` and use the `macos-signing`
+environment restricted to release tags `v*`. The environment holds
+`MACOS_P12_BASE64`, `MACOS_P12_PASSWORD`, `MACOS_APPLE_ID` and
+`MACOS_APP_PASSWORD` (an app-specific password). Restrict tag creation to
+trusted maintainers. Only the packaging step of a publishing run receives
+these secrets. It uses a temporary keychain and deletes it on exit.
+
+Without setup the app stays ad hoc signed. After setup the release command
+signs the bundled decoder before the viewer, submits the app to Apple, staples
+the ticket and checks the extracted app with Gatekeeper. It signs separate
+copies of all three command-line programs and submits the tools ZIP. Standalone
+binaries use online ticket lookup. Both submissions must be accepted before
+the checksums are generated. For local development without submission, use
+`just viewer-test` or `bash scripts/package_macos.sh vX.Y.Z --prepare`.
 
 ### 5. Tag
 

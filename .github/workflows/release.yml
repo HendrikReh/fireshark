@@ -21,6 +21,8 @@ jobs:
   release:
     name: Package and verify (macOS ARM64)
     runs-on: macos-latest
+    timeout-minutes: 100
+    environment: ${{ (github.event_name == 'push' || inputs.publish) && 'macos-signing' || 'build-only' }}
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
       PUBLISH: ${{ github.event_name == 'push' || inputs.publish }}
@@ -29,17 +31,38 @@ jobs:
         run: |
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
 
-      - uses: actions/checkout@v4
+          if [[ "$PUBLISH" == true && "$GITHUB_REF" != "refs/tags/$TAG" ]]; then
+            echo "Publish from the matching release tag" >&2
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ env.PUBLISH == 'true' && format('refs/tags/{0}', env.TAG) || github.sha }}
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@stable
+      - run: rustup default stable
 
       - name: Build and verify the app and command-line tools
         run: |
           echo "Packaging $(git rev-parse HEAD) for $TAG"
-          bash scripts/package_macos.sh "$TAG"
+          python3 -B scripts/test_macos_release.py
+          python3 -B scripts/test_ci_macos.py
+          python3 -B scripts/test_distribute_macos.py
+          bash scripts/package_macos.sh "$TAG" --prepare
+
+      - name: Package a rehearsal without signing credentials
+        if: env.PUBLISH != 'true'
+        run: bash scripts/package_macos.sh "$TAG" --finish
+
+      - name: Sign, notarize and verify release downloads when configured
+        if: env.PUBLISH == 'true'
+        env:
+          MACOS_TEAM_ID: ${{ vars.MACOS_TEAM_ID }}
+          MACOS_P12_BASE64: ${{ secrets.MACOS_P12_BASE64 }}
+          MACOS_P12_PASSWORD: ${{ secrets.MACOS_P12_PASSWORD }}
+          MACOS_APPLE_ID: ${{ secrets.MACOS_APPLE_ID }}
+          MACOS_APP_PASSWORD: ${{ secrets.MACOS_APP_PASSWORD }}
+        run: bash scripts/package_macos.sh "$TAG" --finish
 
       - name: Publish the verified archives
         if: env.PUBLISH == 'true'
