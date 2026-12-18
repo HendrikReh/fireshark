@@ -92,7 +92,7 @@ The fuzz crate (`fuzz/Cargo.toml`) depends on:
 
 ### 1. Version Bump
 
-Set the release version in the root `Cargo.toml`. All eight member crates inherit
+Set the release version in the root `Cargo.toml`. All ten member crates inherit
 the version and Rust edition from `[workspace.package]`.
 
 ```toml
@@ -101,15 +101,11 @@ version = "X.Y.Z"
 ```
 
 Run `cargo check --workspace` and include the updated `Cargo.lock` in the
-release commit. The `fuzz/` workspace has its own version.
+release commit. The `fuzz/` workspace has its own version. Set the numeric Mac short version, build identifier and exact `FiresharkReleaseVersion` in `apps/Fireshark/Info.plist`. Add release notes under `docs/releases/vX.Y.Z.md`, including any prerelease suffix in the filename.
 
 ### 2. Update Badges
 
-Update the version badge in `README.md`:
-
-```markdown
-[![Version](https://img.shields.io/badge/version-X.Y.Z-blue)]()
-```
+Update the matching badge in `README.md`. Point the prerelease badge at its exact tag and keep the stable badge on the latest stable version.
 
 Update the test count badge if the test count has changed:
 
@@ -128,9 +124,22 @@ Update the `Last updated` date and version in the footer of:
 
 ### 4. Verify
 
+On Apple silicon, run the Rust and Swift checks and inspect the packaged archives.
+
 ```bash
 just check
+just viewer-test
+bash scripts/package_macos.sh vX.Y.Z
+(cd target/dist && shasum -a 256 -c SHA256SUMS)
 ```
+
+To exercise the same packaging checks on a GitHub macOS runner, select the branch and pass the expected version. For example, run
+
+```bash
+gh workflow run release.yml --ref master -f tag=v1.0.0-rc.1 -f publish=false
+```
+
+Manual runs verify the selected commit by default. The tag input checks the expected version, so you can test a packaging fix that landed after a release. The smoke test reads only the bundled synthetic capture. The publication step is skipped. Enabling `publish` instead checks out the existing tag and attempts to create its release.
 
 ### 5. Tag
 
@@ -138,6 +147,8 @@ just check
 git tag -a vX.Y.Z -m "Release vX.Y.Z"
 git push origin vX.Y.Z
 ```
+
+The tag triggers the Release workflow. It checks the CLI, MCP server and app versions, verifies the application signature, reads the bundled offline sample and publishes two archives with `SHA256SUMS`. Tags with a prerelease suffix publish as GitHub prereleases and leave the latest stable release unchanged. Link prerelease downloads by tag on the `gh-pages` branch.
 
 ## Dependencies
 
@@ -173,9 +184,11 @@ Fireshark follows a minimal-dependency philosophy. External crates are used only
 | `libfuzzer-sys` | 0.4 | libFuzzer integration for cargo-fuzz |
 | `tempfile` | 3 | Write fuzz input to disk for capture reader target |
 
-### Zero-Dependency Crates
+### Native build dependencies
 
-`fireshark-core` has no external runtime dependencies (only workspace path dependencies). `fireshark-filter` depends on `regex` (added in v0.7 for the `matches` string operator).
+`fireshark-core` uses Serde and thiserror. The backend builds SQLite from
+the sources included with `libsqlite3-sys`. Install the platform C compiler
+when building from source. Release users need no separate SQLite install.
 
 ## Tooling Requirements
 
@@ -212,7 +225,7 @@ fireshark/
   Cargo.toml              # Workspace root
   Justfile                 # Task runner recipes
   crates/
-    fireshark-core/        # Domain types (no external deps)
+    fireshark-core/        # Shared domain types
     fireshark-dissectors/  # Protocol decoders
     fireshark-file/        # Capture file readers
     fireshark-filter/      # Display filter language
@@ -230,4 +243,4 @@ fireshark/
 
 ---
 
-**Version:** 0.9.0 | **Last updated:** 2026-03-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Version:** 1.0.0-rc.1 | **Last updated:** 2026-12-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>

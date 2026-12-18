@@ -1,12 +1,16 @@
 mod audit;
+mod case;
 mod certificates;
 mod color;
 mod detail;
 mod diff;
 mod follow;
 mod hexdump;
+mod history;
+mod index;
 mod issues;
 mod json;
+mod monitor;
 mod render;
 mod search;
 mod stats;
@@ -20,6 +24,7 @@ use fireshark_backend::BackendKind;
 #[derive(Debug, Parser)]
 #[command(
     name = "fireshark",
+    version,
     about = "Packet analyzer built for LLMs and humans",
     long_about = "Rust-native protocol dissection with MCP server for LLM-driven security audits,\n\
                   Wireshark-style display filters, stream tracking, and an optional tshark backend."
@@ -31,6 +36,17 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Control a permission-scoped capture or offline replay
+    #[command(subcommand)]
+    Monitor(monitor::Monitor),
+    /// Build, verify and query indexes of immutable capture segments
+    #[command(subcommand)]
+    Index(index::IndexCommand),
+    /// Query offline process and application history with packet evidence
+    History(history::HistoryArgs),
+    /// Export or verify an offline case against its original capture
+    #[command(subcommand)]
+    Case(case::CaseCommand),
     /// List packets with color-coded protocol summary
     Summary {
         /// Path to a pcap or pcapng capture file
@@ -183,9 +199,16 @@ fn require_native(backend: &str, command_name: &str) -> Result<(), Box<dyn std::
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if fireshark_monitor::worker_entry() {
+        return Ok(());
+    }
     let cli = Cli::parse();
 
     match cli.command {
+        Command::Monitor(action) => monitor::run(action)?,
+        Command::Index(args) => index::run(args)?,
+        Command::History(args) => history::run(args)?,
+        Command::Case(command) => command.run()?,
         Command::Summary {
             path,
             filter,
@@ -246,7 +269,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     )
                     .into());
                 }
-                follow::run_reassembly(&path, stream, payload, http)?;
+                follow::run_reassembly(&path, stream, payload, http).map_err(|e| e.to_string())?;
             } else {
                 if kind.is_some() && kind != Some(BackendKind::Native) {
                     return Err("the 'follow' command requires the native backend".into());

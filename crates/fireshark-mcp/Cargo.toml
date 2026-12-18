@@ -9,6 +9,7 @@ name = "fireshark-mcp"
 path = "src/main.rs"
 
 [dependencies]
+fireshark-monitor = { path = "../fireshark-monitor" }
 fireshark-backend = { path = "../fireshark-backend" }
 fireshark-core = { path = "../fireshark-core" }
 fireshark-dissectors = { path = "../fireshark-dissectors" }
@@ -23,5 +24,6 @@ thiserror = "2.0.17"
 tokio = { version = "1", features = ["io-std", "macros", "process", "rt-multi-thread"] }
 
 [dev-dependencies]
+tempfile = "3"
 assert_cmd = "2.1.1"
 predicates = "3.1.3"

@@ -5,40 +5,24 @@
 [![Prerelease](https://img.shields.io/badge/prerelease-1.0.0--rc.1-orange)](https://github.com/HendrikReh/fireshark/releases/tag/v1.0.0-rc.1)
 [![Stable](https://img.shields.io/badge/stable-0.9.0-blue)](https://github.com/HendrikReh/fireshark/releases/latest)
 [![Rust](https://img.shields.io/badge/rust-1.85%2B-orange?logo=rust)](https://www.rust-lang.org/)
+[![Tests](https://img.shields.io/badge/tests-629%20passing-brightgreen)]()
 
 Fireshark helps you inspect packet captures on your Mac, trace a connection to an observed process, and share evidence another analyst can verify. The SwiftUI viewer, Rust CLI and local MCP server use the same packet decoder.
 
 **[Download the Mac app](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.1/Fireshark-v1.0.0-rc.1-macOS-arm64.zip)** · [Command-line tools](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.1/fireshark-v1.0.0-rc.1-aarch64-apple-darwin.zip) · [Release notes](https://github.com/HendrikReh/fireshark/releases/tag/v1.0.0-rc.1) · [Website](https://hendrikreh.github.io/fireshark/)
 
-**v1.0.0-rc.1 is a prerelease for Apple silicon.** The app requires macOS 14 or newer. Unzip it, drag **Fireshark.app** to Applications and choose **Try Sample**. Use **⌘O** to open a pcap or pcapng file. Click the moon or sun, or press **⇧⌘L**, to change the theme. The viewer remembers your choice.
+**v1.0.0-rc.1 is a prerelease for Apple silicon.** The app requires macOS 14 or newer. Unzip it, drag **Fireshark.app** to Applications and choose **Try Sample**. Filter for `Resolver` to see two DNS replies. Use **⌘O** to open a pcap or pcapng file. Click the moon or sun, or press **⇧⌘L**, to change the theme. The viewer remembers your choice.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/HendrikReh/fireshark/v1.0.0-rc.1/docs/assets/fireshark-viewer-dark.png">
-  <img src="https://raw.githubusercontent.com/HendrikReh/fireshark/v1.0.0-rc.1/docs/assets/fireshark-viewer-light.png" alt="Fireshark showing nine packets in the bundled process attribution sample">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/fireshark-viewer-dark.png">
+  <img src="docs/assets/fireshark-viewer-light.png" alt="Fireshark showing nine packets in the bundled process attribution sample">
 </picture>
 
-The app is ad hoc signed and has no Apple notarization. macOS may block a downloaded copy. See the [viewer guide](https://github.com/HendrikReh/fireshark/blob/v1.0.0-rc.1/apps/Fireshark/README.md) for a local build and the [checksums](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.1/SHA256SUMS) for both downloads. The viewer previews up to 10,000 decoded packets. Tests used offline fixtures. Live capture and extended power measurements remain unverified.
-
-## Try the release candidate
-
-Choose **Try Sample** and filter for `Resolver` to see two DNS replies. For deeper investigation, use the [CLI](https://github.com/HendrikReh/fireshark/blob/v1.0.0-rc.1/docs/stakeholders/user.md) to search indexed captures or verify a case against its original source. Connect the [MCP server](https://github.com/HendrikReh/fireshark/blob/v1.0.0-rc.1/docs/references/mcp-server.md) to a compatible client for structured packet queries. [Monitoring](https://github.com/HendrikReh/fireshark/blob/v1.0.0-rc.1/docs/monitoring.md) is opt-in and requires a grant.
-
-The app and these features are available from the [RC1 tag](https://github.com/HendrikReh/fireshark/blob/v1.0.0-rc.1/README.md). To build the app locally, install the macOS Command Line Tools, Swift 6, Rust and `just`, then run
-
-```sh
-git clone --branch v1.0.0-rc.1 --depth 1 https://github.com/HendrikReh/fireshark.git
-cd fireshark
-just viewer
-open target/Fireshark.app
-```
-
-## Default branch guide
-
-The reference below covers the `0.10.0` source on `master`. GitHub’s [latest stable release](https://github.com/HendrikReh/fireshark/releases/latest) remains v0.9.0.
+The app is ad hoc signed and has no Apple notarization. macOS may block a downloaded copy. See the [viewer guide](apps/Fireshark/README.md) for a local build and the [checksums](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.1/SHA256SUMS) for both downloads. The viewer previews up to 10,000 decoded packets. Tests used offline fixtures. Live capture and extended power measurements remain unverified.
 
 ## Table of Contents
 
-- [Try the release candidate](#try-the-release-candidate)
+- [Choose an interface](#choose-an-interface)
 - [Why native dissectors when tshark exists?](#why-native-dissectors-when-tshark-exists)
 - [System Requirements](#system-requirements)
 - [Features](#features)
@@ -50,6 +34,12 @@ The reference below covers the `0.10.0` source on `master`. GitHub’s [latest s
 - [Design Rules](#design-rules)
 - [Documentation](#documentation)
 - [License](#license)
+
+## Choose an interface
+
+- **Mac app** — Browse a capture, filter the packet table by protocol, endpoint or process, and copy addresses from a selected row.
+- **[CLI](#quick-start)** — Inspect frame details, search indexed captures, follow conversations and verify cases. Optional TShark integration adds TCP and HTTP reassembly and TLS certificate extraction.
+- **[MCP server](#mcp-server)** — Give a compatible client structured access to local packet evidence. [Monitoring](docs/monitoring.md) requires an explicit grant.
 
 ## Why native dissectors when tshark exists?
 
@@ -70,7 +60,7 @@ The native Rust dissectors are the semantics engine: they give Fireshark stable,
 | Runtime dependencies | No Wireshark installation required | Requires the `tshark` binary |
 | Best use in Fireshark | Deterministic analysis, filtering, audits, MCP semantics | Broad protocol triage, reassembly, compatibility, validation |
 
-### Why the native 11 protocols still matter
+### Why native protocol coverage matters
 
 The native dissectors are not trying to out-Wireshark Wireshark. They cover the protocols that most of Fireshark's higher-level features actually depend on:
 
@@ -99,9 +89,9 @@ Both backends matter. `tshark` gives Fireshark reach. The native dissectors give
 
 ### Runtime
 
-The native backend (default) has **zero external runtime dependencies** — no Wireshark, libpcap, or other system libraries required. All protocol dissection is pure Rust. A pre-built `fireshark` or `fireshark-mcp` binary is all you need.
+Native offline analysis requires no Wireshark or libpcap installation. The optional macOS collector links system libpcap. Build the workspace together so the helper resides beside the CLI and MCP server.
 
-**Pre-built binaries** for macOS (Apple Silicon) are available on the [GitHub Releases](https://github.com/HendrikReh/fireshark/releases) page.
+The [release candidate](https://github.com/HendrikReh/fireshark/releases/tag/v1.0.0-rc.1) has separate downloads for the Mac app and command-line tools. Keep the three command-line executables in the same directory. Check the build with `fireshark --version` and `fireshark-mcp --version`.
 
 | Dependency | Version | Required | Purpose |
 |-----------|---------|----------|---------|
@@ -137,7 +127,11 @@ tshark --version   # must be >= 3.0.0
 
 ## Features
 
-- **Capture file reading** — pcap and pcapng with timestamps and original wire length
+- **[Indexed local history](docs/stakeholders/user.md#index-large-captures)** — search multiple immutable captures by time, app, DNS or TLS name and connection, then decode a single original frame. See the [10 GiB Apple silicon benchmark](docs/benchmarks/index.md).
+- **[Apple process history](docs/stakeholders/user.md#investigate-a-process-on-macos)** — resolve process and effective process references in pcapng, inspect directional traffic, and follow DNS, TLS and QUIC evidence to original frames
+- **Capture references** — original frame numbers, record offsets, section and interface IDs, exact capture clocks, captured and wire lengths
+- **[Monitoring](docs/monitoring.md)** — replay fixtures, inspect bounded flow history and opt into encrypted packet recording. [Offline trials](docs/benchmarks/monitor.md) cover worker loss and attribution. Live capture still needs validation.
+- **[Offline cases](docs/stakeholders/user.md#export-and-verify-an-offline-case)** — verify a source by SHA-256 and replay saved packet filters and audit profiles with CLI or MCP
 - **Protocol dissection** — Ethernet, ARP, IPv4, IPv6, TCP, UDP, ICMP, DNS, TLS (ClientHello + ServerHello), HTTP with full RFC field extraction
 - **Checksum validation** — IPv4 header, TCP, and UDP checksums verified for both IPv4 and IPv6; zero checksums skipped for NIC offload (IPv4) or flagged as invalid (IPv6 UDP per RFC 8200)
 - **IPv6 extension headers** — Hop-by-Hop, Routing, Fragment, and Destination Options headers are skipped to reach transport; AH/ESP stop the walk (IPsec not decoded)
@@ -153,10 +147,21 @@ tshark --version   # must be >= 3.0.0
 - **Display filters** — Wireshark-style expression language (`-f "tcp and port 443"`, `tcp.stream == 0`) with string operators (`contains`, `matches` for regex) and field name typo detection
 - **JSON export** — `--json` flag on `summary`, `stats`, `issues`, `audit`, `search`, `certificates` for JSONL output (one JSON object per line, no color codes)
 - **Capture comparison** — `fireshark diff <file1> <file2>` shows new/missing hosts, protocols, and ports between two captures
-- **MCP server** — offline capture analysis for LLM-driven workflows and security audits with 21 tools across sessions, packets, streams, audit, comparison, and TLS
+- **MCP server** — offline capture analysis for LLM-driven workflows and security audits with 34 tools across sessions, packets, streams, audit, comparison, and TLS
 - **Fuzz testing** — cargo-fuzz infrastructure with two fuzz targets
 
 ## Quick Start
+
+Build the candidate from its tag with Rust, a C compiler and `just`. The app also needs Swift 6.
+
+```bash
+git clone --branch v1.0.0-rc.1 --depth 1 https://github.com/HendrikReh/fireshark.git
+cd fireshark
+just viewer
+open target/Fireshark.app
+```
+
+For the CLI and MCP server, start at the repository root.
 
 ```bash
 # Build and verify
@@ -189,8 +194,16 @@ cargo run -p fireshark-cli -- audit your-capture.pcap
 # Security audit with a focused profile
 cargo run -p fireshark-cli -- audit --profile security your-capture.pcap
 
+# Query the synthetic macOS trace and inspect the TLS evidence
+cargo run -p fireshark-cli -- history fixtures/smoke/apple-history.pcapng --app Trace
+cargo run -p fireshark-cli -- detail fixtures/smoke/apple-history.pcapng 5
+
 # Security audit with custom packet limit
 cargo run -p fireshark-cli -- audit --max-packets 500000 large-capture.pcap
+
+# Hand off a case with its original capture and replay the recorded queries
+cargo run -p fireshark-cli -- case export your-capture.pcap case.json --profile security --filter tcp
+cargo run -p fireshark-cli -- case verify your-capture.pcap case.json
 
 # Multi-criteria search (combinable flags)
 cargo run -p fireshark-cli -- search your-capture.pcap --protocol TCP --port 443
@@ -313,22 +326,25 @@ Shows a decoded layer tree with field values and a color-coded hex dump where ea
 |-------|---------|
 | `fireshark-core` | Domain types (`Frame`, `Packet`, `Layer`, `Pipeline`, `StreamTracker`, `TrackingPipeline`), summaries, decode issues |
 | `fireshark-file` | pcap and pcapng ingestion with timestamp/length extraction |
-| `fireshark-dissectors` | Protocol decoders (11 protocols) with full RFC field extraction |
+| `fireshark-dissectors` | Typed protocol decoders including visible QUIC v1 and v2 long headers |
 | `fireshark-filter` | Display filter language: lexer, parser, evaluator (including `tcp.stream`/`udp.stream`, `contains`/`matches` string operators) |
-| `fireshark-cli` | CLI with 9 commands: `summary`, `detail`, `stats`, `issues`, `audit`, `follow`, `diff`, `search`, `certificates` |
+| `fireshark-monitor` | Shared worker, flow history and encrypted packet recording |
+| `fireshark-collector` | Isolated macOS libpcap helper |
+| `fireshark-cli` | 13 CLI commands including `monitor`, `index`, `history`, `case`, `summary`, `detail`, `stats`, `issues`, `audit`, `follow`, `diff`, `search`, `certificates` |
 | `fireshark-backend` | Backend abstraction, `AnalyzedCapture`, `AuditEngine`, native pipeline and tshark subprocess adapters |
 | `fireshark-tshark` | tshark subprocess discovery, execution, and output normalization |
-| `fireshark-mcp` | Offline MCP server (21 tools) for LLM-driven capture analysis, security audits, stream reassembly, certificate extraction, finding escalation, and capture comparison |
+| `fireshark-mcp` | MCP server (34 tools) for LLM-driven capture analysis, security audits, stream reassembly, certificate extraction, finding escalation, and capture comparison |
 
 Other directories:
 
+- `apps/Fireshark/` — native SwiftUI viewer for macOS
 - `fixtures/` — handcrafted binary fixtures and smoke captures for testing
 - `fuzz/` — cargo-fuzz targets for dissector and capture reader fuzzing
 - `docs/` — design specs and implementation plans
 
 ## MCP Server
 
-Offline MCP server for LLM-driven packet analysis and security audits. Stateful: open a capture once, get a `session_id`, reuse it for queries. For complete tool reference, see [MCP Server Reference](docs/references/mcp-server.md).
+The MCP server supports offline packet analysis, security audits and optional operator-authorized monitoring. Open a file once and reuse its session ID for queries. For complete tool reference, see [MCP Server Reference](docs/references/mcp-server.md).
 
 ```bash
 cargo run -p fireshark-mcp
@@ -341,10 +357,14 @@ cargo run -p fireshark-mcp
 | Streams | `list_streams`, `get_stream`, `get_stream_payload` |
 | Capture overview | `summarize_capture` |
 | Comparison | `compare_captures` |
+| Process history | `process_history` |
+| [Monitoring](docs/monitoring.md) | `start_monitor`, `monitor_status`, `stop_monitor`, `monitor_flows`, `packet_window`, `pin_incident`, `export_incident` |
+| Disk-backed captures | `build_index`, `verify_index`, `query_index`, `index_packet`, `audit_index` |
+| Cases | `export_case`, `verify_case` |
 | Audit | `audit_capture`, `list_findings`, `explain_finding`, `escalate_finding` |
 | TLS | `get_certificates` |
 
-Constraints: stdio transport, offline captures, configurable packet limit (default 100k), 8 concurrent sessions, 15-minute idle timeout.
+File sessions use stdio, a configurable packet limit (default 100k), up to 8 concurrent sessions and a 15-minute idle timeout. Monitoring requires an operator grant and has independent limits.
 
 ### Connecting to Claude Code
 
@@ -420,16 +440,20 @@ A typical analysis session through MCP:
 | Surface | Packet limit | Behavior |
 |---------|-------------|----------|
 | `summary`, `detail`, `stats`, `issues`, `follow`, `search` | None -- streaming | Processes any capture size |
-| `audit` | 100,000 (configurable via `--max-packets`) | Rejects capture if exceeded |
-| MCP tools | 100,000 (configurable via `max_packets` parameter in `open_capture`) | Rejects capture if exceeded |
+| `audit`, `case`, `history` | 100,000 (configurable via `--max-packets`) | Rejects capture if exceeded |
+| `index` and disk-backed MCP tools | 1–1,024 sources, 16 MiB per frame | Query pages up to 1,000 rows |
+| In-memory MCP sessions | 100,000 (configurable via `max_packets` parameter in `open_capture`) | Rejects capture if exceeded |
 | tshark backend | None | Loads whatever tshark outputs |
 
-The streaming CLI commands (`summary`, `detail`, `stats`, `issues`, `follow`) iterate packets one at a time and have no memory limit. The `audit` command and MCP tools load all packets into memory for indexing and cross-referencing, so they enforce a configurable packet limit (default 100,000).
+For large captures use `fireshark index` or the disk-backed MCP tools. The ordinary `audit` command streams findings from a temporary SQLite index. The `case`, `history` and MCP `open_capture` workflows retain decoded packets in memory.
 
 To analyze larger captures:
 
 ```bash
-# CLI: increase the limit for audit
+fireshark index build trace.sqlite first.pcapng second.pcapng
+fireshark index query trace.sqlite --name example.com --limit 25
+
+# Single-file audit with a temporary index
 fireshark audit --max-packets 500000 large-capture.pcap
 ```
 
@@ -440,7 +464,7 @@ For MCP, pass `max_packets` when opening:
 
 ## Development
 
-Requirements: Rust toolchain, `cargo`, and [`just`](https://github.com/casey/just).
+Builds use Rust, `cargo`, [`just`](https://github.com/casey/just) and a C compiler for bundled SQLite. On macOS, install the Command Line Tools.
 
 ```bash
 just fmt          # cargo fmt --all
@@ -465,7 +489,11 @@ cargo fuzz run fuzz_capture_reader -- -max_total_time=60
 | **Crawl** | Offline capture parsing, dissection, CLI, MCP server, display filters, stream tracking | Complete |
 | **Walk** | tshark backend, capture comparison, JSON export, checksum validation (IPv4+IPv6), tshark stream reassembly, TLS certificate extraction | Complete |
 | **Run** | String filters, audit profiles, HTTP dissector, finding escalation, IPv6 extension headers, DNS compression pointers, RFC compliance hardening, CLI/MCP feature parity | Complete |
-| **v1.0** | Live capture backends (libpcap, AF_PACKET), BPF capture filters | Planned |
+| **v0.11** | Forensic correctness, reliable reassembly, evidence-based audit and case verification | Included in RC1 |
+| **v0.12** | Apple trace import and offline process history | Included in RC1 |
+| **v0.13** | Indexed local history and large captures | Included in RC1, hardware comparison pending |
+| **v1.0** | Monitoring, BPF capture filters and bounded packet recording | Release candidate, live validation pending |
+| **v1.1–2.0** | Native macOS timeline, behavioral comparisons and optional local AI assistance | Planned |
 
 ## Design Rules
 
@@ -484,11 +512,13 @@ Detailed documentation by audience:
 |----------|----------|
 | [Architect Guide](docs/stakeholders/architect.md) | System architecture, crate boundaries, design decisions, extension points |
 | [Developer Guide](docs/stakeholders/developer.md) | Getting started, adding protocols/filters/commands, code patterns |
+| [Mac viewer](apps/Fireshark/README.md) | Install, open captures, switch appearance and filter packets |
+| [Release notes](docs/releases/v1.0.0-rc.1.md) | Downloads, checksums and RC1 limitations |
 | [User Guide](docs/stakeholders/user.md) | CLI commands, display filter reference, MCP tool guide, backend selection |
 | [Tester Guide](docs/stakeholders/tester.md) | Test architecture, fixtures, coverage by crate, fuzz workflow |
 | [DevOps Guide](docs/stakeholders/devops.md) | CI pipeline, release checklist, dependency inventory |
 | [Ops Guide](docs/stakeholders/ops.md) | Deployment, MCP server operation, runtime requirements, troubleshooting |
-| [MCP Server Reference](docs/references/mcp-server.md) | MCP installation, all 21 tools with parameters, example workflow |
+| [MCP Server Reference](docs/references/mcp-server.md) | MCP installation, all 34 tools with parameters, example workflow |
 | [CLI / MCP Feature Parity](docs/references/feature-parity.md) | Side-by-side comparison of CLI and MCP capabilities |
 | [RFC Compliance Audit](docs/references/rfc-compliance-audit.md) | Canonical RFC-level protocol compliance audit summary and source list |
 | [Roadmap](docs/ROADMAP.md) | Version history, planned features, current metrics |
@@ -506,4 +536,4 @@ Copyright 2026 Hendrik Reh <hendrik.reh@blacksmith-consulting.ai>. See [`COPYRIG
 
 ---
 
-**Default branch version:** 0.10.0 | **Last updated:** 2026-12-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Version:** 1.0.0-rc.1 | **Last updated:** 2026-12-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>

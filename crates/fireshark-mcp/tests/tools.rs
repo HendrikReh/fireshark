@@ -3,6 +3,46 @@ mod support;
 use fireshark_mcp::tools::ToolService;
 
 #[tokio::test]
+async fn apple_process_roles_are_kept_in_packet_detail_and_summary() {
+    let service = ToolService::new_default();
+    let session = service
+        .open_capture(
+            support::repo_root().join("fixtures/smoke/apple-processes.pcapng"),
+            None,
+        )
+        .await
+        .unwrap();
+    let packet = service.get_packet(&session.session_id, 0).await.unwrap();
+    let row = serde_json::to_value(packet).unwrap();
+    let packets = service
+        .list_packets(&session.session_id, 0, 10, None, None, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        row["frame"],
+        serde_json::to_value(&packets[0]).unwrap()["frame"]
+    );
+    assert_eq!(row["frame"]["process"]["name"], "TraceHelper");
+    assert_eq!(row["frame"]["effective_process"]["pid"], 41);
+}
+
+#[tokio::test]
+async fn mixed_interfaces_preserve_vpn_copies_and_report_partial_coverage() {
+    let service = ToolService::new_default();
+    let path = support::repo_root().join("fixtures/smoke/mixed-interfaces.pcapng");
+    let session = service.open_capture(path, None).await.unwrap();
+    let metadata = serde_json::to_value(&session).unwrap();
+    assert_eq!(metadata["skipped_frames"], 1);
+    assert_eq!(metadata["unsupported_link_types"]["258"], 1);
+    assert_eq!(session.packet_count, 4);
+    let detail = service.get_packet(&session.session_id, 2).await.unwrap();
+    let row = serde_json::to_value(detail).unwrap();
+    assert_eq!(row["frame"]["frame_number"], 4);
+    assert_eq!(row["frame"]["interface_name"], "utun3");
+    assert_eq!(row["layers"][0]["type"], "IPv4");
+}
+
+#[tokio::test]
 async fn open_capture_tool_returns_session_metadata() {
     let fixture = support::repo_root().join("fixtures/smoke/minimal.pcap");
     let service = ToolService::new_default();
@@ -11,6 +51,23 @@ async fn open_capture_tool_returns_session_metadata() {
 
     assert_eq!(result.packet_count, 1);
     assert!(!result.session_id.is_empty());
+}
+
+#[tokio::test]
+async fn packet_reference_survives_skipped_frame_and_dense_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("short.pcap");
+    let mut bytes =
+        std::fs::read(support::repo_root().join("fixtures/smoke/minimal.pcap")).unwrap();
+    bytes.splice(24..24, [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 60, 0, 0, 0, 0]);
+    std::fs::write(&path, bytes).unwrap();
+    let service = ToolService::new_default();
+    let session = service.open_capture(path, None).await.unwrap();
+    let packet = service.get_packet(&session.session_id, 0).await.unwrap();
+    let row = serde_json::to_value(packet).unwrap();
+    assert_eq!(row["index"], 0);
+    assert_eq!(row["frame"]["frame_number"], 2);
+    assert_eq!(row["frame"]["record_offset"], 41);
 }
 
 #[tokio::test]
@@ -126,6 +183,58 @@ async fn compare_captures_returns_differences() {
 }
 
 #[tokio::test]
+async fn credential_evidence_excludes_unrelated_packets_and_secret_values() {
+    let fixture = support::repo_root().join("fixtures/smoke/cleartext-observations.pcap");
+    let service = ToolService::new_default();
+    let session = service.open_capture(fixture, None).await.unwrap();
+    let findings = service
+        .audit_capture(&session.session_id, Some("security"))
+        .await
+        .unwrap();
+    for (id, index) in [
+        ("cleartext-http", 1),
+        ("cleartext-ftp", 2),
+        ("cleartext-pop3", 3),
+        ("cleartext-imap", 4),
+    ] {
+        let finding = findings.iter().find(|f| f.id == id).unwrap();
+        assert_eq!(finding.category, "cleartext_credentials");
+        assert_eq!(finding.severity, "high");
+        assert_eq!(finding.evidence[0].packet_indexes, [index]);
+    }
+    let telnet = findings
+        .iter()
+        .find(|f| f.id == "cleartext-protocol-telnet")
+        .unwrap();
+    assert_eq!(telnet.category, "cleartext_protocol");
+    assert_eq!(telnet.severity, "low");
+    assert_eq!(telnet.evidence[0].packet_indexes, [5]);
+    assert!(
+        !serde_json::to_string(&findings)
+            .unwrap()
+            .contains("fixture-marker")
+    );
+}
+
+#[tokio::test]
+async fn handshake_alone_never_reports_credentials() {
+    let fixture = support::repo_root().join("fixtures/smoke/ppa-tcp-handshake.pcapng");
+    let service = ToolService::new_default();
+    let session = service.open_capture(fixture, None).await.unwrap();
+    for profile in [None, Some("security")] {
+        let findings = service
+            .audit_capture(&session.session_id, profile)
+            .await
+            .unwrap();
+        assert!(
+            findings
+                .iter()
+                .all(|f| !f.category.starts_with("cleartext"))
+        );
+    }
+}
+
+#[tokio::test]
 async fn audit_capture_with_no_profile_returns_findings() {
     let fixture = support::repo_root().join("fixtures/smoke/fuzz-2006-06-26-2594.pcap");
     let service = ToolService::new_default();
@@ -155,6 +264,7 @@ async fn audit_capture_with_security_profile_filters_findings() {
         "scan_activity",
         "suspicious_ports",
         "cleartext_credentials",
+        "cleartext_protocol",
         "connection_anomaly",
     ];
 

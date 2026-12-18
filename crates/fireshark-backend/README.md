@@ -8,6 +8,11 @@ Provides a backend-neutral capture model that both CLI and MCP can consume. Two 
 
 ## Key Types
 
+- **`index::Index`** builds and verifies a local SQLite index, streams audits, pages frame references and decodes selected frames on demand.
+
+- **`FrameReference`** links results to original capture records across filters and decode failures.
+- **`case::CaseManifest`** exports a native analysis snapshot and verifies saved evidence through replay. Both interfaces use this format.
+
 - **`BackendKind`** -- `Native` or `Tshark`, parsed from strings
 - **`BackendCapture`** -- backend-neutral analyzed capture with packets, protocol counts, endpoint counts
 - **`BackendPacket`** -- single packet with summary, layers, and issues
@@ -49,4 +54,4 @@ Each backend declares its capabilities. Consumers check before using features:
 
 ---
 
-**Version:** 0.9.0 | **Last updated:** 2026-03-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Version:** 1.0.0-rc.1 | **Last updated:** 2026-12-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>

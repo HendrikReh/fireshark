@@ -1,3 +1,6 @@
+use fireshark_backend::case::{CaseManifest, CaseQuery, CaseVerification};
+use fireshark_backend::history::{History, HistoryQuery, history};
+use fireshark_backend::index::{AuditPage, Index, Segment};
 use rmcp::{
     ErrorData, Json, ServerHandler, ServiceExt,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
@@ -7,6 +10,7 @@ use rmcp::{
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 
 use crate::model::{
     CaptureComparisonView, CaptureDescriptionView, CaptureSummaryView, CertificateListView,
@@ -29,6 +33,19 @@ fn parse_filter_opt(
     }
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct FlowPage {
+    limit: Option<u32>,
+    before: Option<u64>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct WindowPage {
+    after: Option<u64>,
+}
+
 type McpResult<T> = Result<Json<T>, ErrorData>;
 
 #[tool_handler(router = self.tool_router)]
@@ -36,7 +53,7 @@ impl ServerHandler for FiresharkMcpServer {
     fn get_info(&self) -> ServerInfo {
         ServerInfo {
             instructions: Some(
-                "Offline packet-capture analysis and security-audit tools for .pcap and .pcapng files."
+                "Offline analysis with optional monitoring restricted to a server-supplied grant."
                     .into(),
             ),
             capabilities: ServerCapabilities::builder().enable_tools().build(),
@@ -47,13 +64,25 @@ impl ServerHandler for FiresharkMcpServer {
 
 #[derive(Clone)]
 pub struct FiresharkMcpServer {
+    grant: Option<std::sync::Arc<fireshark_monitor::Launch>>,
+    used: std::sync::Arc<std::sync::atomic::AtomicBool>,
     tools: ToolService,
     tool_router: ToolRouter<Self>,
 }
 
 impl FiresharkMcpServer {
+    fn grant(&self) -> Result<std::sync::Arc<fireshark_monitor::Launch>, ErrorData> {
+        self.grant.clone().ok_or_else(|| {
+            ErrorData::invalid_params(
+                "monitoring disabled; server operator must provide --monitor-grant",
+                None,
+            )
+        })
+    }
     pub fn new() -> Self {
         Self {
+            grant: None,
+            used: Default::default(),
             tools: ToolService::new_default(),
             tool_router: Self::tool_router(),
         }
@@ -68,6 +97,152 @@ impl Default for FiresharkMcpServer {
 
 #[tool_router(router = tool_router)]
 impl FiresharkMcpServer {
+    #[tool(
+        description = "Start the one monitor pre-authorized by the server operator. No source overrides are accepted."
+    )]
+    async fn start_monitor(&self) -> McpResult<fireshark_monitor::Status> {
+        let grant = self.grant()?;
+        if self.used.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return Err(ErrorData::invalid_params(
+                "monitor start grant has already been used",
+                None,
+            ));
+        }
+        monitor_call(move || grant.start()).await
+    }
+
+    #[tool(
+        description = "Page through flow observations in the operator-authorized history. Limit 1–100. Pass next_before as before."
+    )]
+    async fn monitor_flows(
+        &self,
+        Parameters(page): Parameters<FlowPage>,
+    ) -> McpResult<fireshark_monitor::flows::History> {
+        let grant = self.grant()?;
+        monitor_call(move || grant.grant.flows(page.limit.unwrap_or(50), page.before)).await
+    }
+
+    #[tool(
+        description = "Inspect encrypted segment intervals, SHA-256 digests and recent gaps. Use next_after to continue."
+    )]
+    async fn packet_window(
+        &self,
+        Parameters(page): Parameters<WindowPage>,
+    ) -> McpResult<fireshark_monitor::packets::Window> {
+        let grant = self.grant()?;
+        monitor_call(move || grant.grant.window(page.after.unwrap_or_default())).await
+    }
+
+    #[tool(
+        description = "Pin whole recorded segments intersecting an inclusive monitor-clock interval in Unix milliseconds, including future arrivals."
+    )]
+    async fn pin_incident(
+        &self,
+        Parameters(range): Parameters<fireshark_monitor::packets::Interval>,
+    ) -> McpResult<fireshark_monitor::packets::Incident> {
+        let grant = self.grant()?;
+        monitor_call(move || grant.grant.pin(range)).await
+    }
+
+    #[tool(
+        description = "Authenticate and export pinned segments to the single new pcapng path authorized at server startup."
+    )]
+    async fn export_incident(
+        &self,
+        Parameters(range): Parameters<fireshark_monitor::packets::Interval>,
+    ) -> McpResult<fireshark_monitor::packets::Incident> {
+        let grant = self.grant()?;
+        if !grant.allow_export {
+            return Err(ErrorData::invalid_params(
+                "export disabled by operator",
+                None,
+            ));
+        }
+        monitor_call(move || grant.grant.export(range)).await
+    }
+
+    #[tool(description = "Read loss and monitoring state for the operator-selected directory.")]
+    async fn monitor_status(&self) -> McpResult<fireshark_monitor::Status> {
+        let grant = self.grant()?;
+        monitor_call(move || fireshark_monitor::status(&grant.grant.directory)).await
+    }
+
+    #[tool(description = "Stop the operator-authorized monitor and wait for its final counters.")]
+    async fn stop_monitor(&self) -> McpResult<fireshark_monitor::Status> {
+        let grant = self.grant()?;
+        monitor_call(move || fireshark_monitor::stop(&grant.grant.directory)).await
+    }
+
+    #[tool(
+        description = "Create a new private SQLite index for immutable offline segments in the supplied order. Requires an explicit new output path and never overwrites existing files."
+    )]
+    async fn build_index(
+        &self,
+        Parameters(r): Parameters<BuildIndex>,
+    ) -> McpResult<IndexDirectory> {
+        indexed(move || {
+            Ok(IndexDirectory {
+                segments: Index::build(&r.index, &r.sources, false)?
+                    .segments()
+                    .to_vec(),
+            })
+        })
+        .await
+    }
+
+    #[tool(description = "Verify a local index against the original SHA-256 of every segment.")]
+    async fn verify_index(
+        &self,
+        Parameters(r): Parameters<IndexPath>,
+    ) -> McpResult<IndexDirectory> {
+        indexed(move || {
+            let db = Index::open(&r.index)?;
+            db.verify()?;
+            Ok(IndexDirectory {
+                segments: db.segments().to_vec(),
+            })
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Seek and decode one indexed frame. Provide the original capture path, zero-based segment and one-based frame."
+    )]
+    async fn index_packet(
+        &self,
+        Parameters(r): Parameters<IndexPacket>,
+    ) -> McpResult<PacketDetailView> {
+        indexed(move || {
+            let (i, p) = Index::open(&r.index)?.decode(r.segment, r.frame, &r.source)?;
+            Ok(PacketDetailView::from_frame(i, &p))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Audit one indexed segment without an in-memory capture session. Offset defaults to 0 and limit to 100."
+    )]
+    async fn audit_index(&self, Parameters(r): Parameters<IndexAudit>) -> McpResult<AuditPage> {
+        indexed(move || {
+            Index::open(&r.index)?.audit_page(
+                r.segment,
+                r.profile.as_deref(),
+                r.offset.unwrap_or_default(),
+                r.limit.unwrap_or(100),
+            )
+        })
+        .await
+    }
+    #[tool(
+        description = "Search indexed segments for frames by time, application, process, DNS or TLS name and native stream. Use next_cursor as after with unchanged selectors. Inspect unavailable segments and time gaps."
+    )]
+    async fn query_index(
+        &self,
+        Parameters(r): Parameters<SearchIndex>,
+    ) -> McpResult<fireshark_backend::index::SearchPage> {
+        indexed(move || Index::open(&r.index)?.query(&r.query)).await
+    }
+
     #[tool(description = "Open a packet capture file and create an analysis session")]
     async fn open_capture(
         &self,
@@ -85,6 +260,71 @@ impl FiresharkMcpServer {
             .await
             .map(Json)
             .map_err(tool_error)
+    }
+
+    #[tool(
+        description = "Export an offline case manifest from the open snapshot. Returns metadata and findings without packet bytes or notes. No files are written."
+    )]
+    async fn export_case(
+        &self,
+        Parameters(request): Parameters<ExportCaseRequest>,
+    ) -> McpResult<CaseManifest> {
+        let capture = self
+            .tools
+            .acquire_capture(&request.session_id)
+            .await
+            .map_err(tool_error)?;
+        tokio::task::spawn_blocking(move || {
+            CaseManifest::export(
+                &capture,
+                CaseQuery {
+                    profile: request.profile,
+                    filter: request.filter,
+                },
+            )
+        })
+        .await
+        .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
+        .map(Json)
+        .map_err(|e| ErrorData::invalid_params(e.to_string(), None))
+    }
+
+    #[tool(
+        description = "Verify the source hash and replay a case against a session. Open the source in a fresh session to check the file currently on disk."
+    )]
+    async fn verify_case(
+        &self,
+        Parameters(request): Parameters<VerifyCaseRequest>,
+    ) -> McpResult<CaseVerification> {
+        let capture = self
+            .tools
+            .acquire_capture(&request.session_id)
+            .await
+            .map_err(tool_error)?;
+        tokio::task::spawn_blocking(move || request.manifest.verify(&capture))
+            .await
+            .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
+            .map(Json)
+            .map_err(|e| ErrorData::invalid_params(e.to_string(), None))
+    }
+
+    #[tool(
+        description = "Query offline app and process history with packet references, direction counts and visible metadata. App and DNS candidates are inferences. Coverage is for the full capture."
+    )]
+    async fn process_history(
+        &self,
+        Parameters(request): Parameters<HistoryRequest>,
+    ) -> McpResult<History> {
+        let capture = self
+            .tools
+            .acquire_capture(&request.session_id)
+            .await
+            .map_err(tool_error)?;
+        tokio::task::spawn_blocking(move || history(&capture, &request.query))
+            .await
+            .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
+            .map(Json)
+            .map_err(|e| ErrorData::invalid_params(e, None))
     }
 
     #[tool(description = "Describe an existing analysis session")]
@@ -334,29 +574,22 @@ impl FiresharkMcpServer {
             }
         };
 
-        let (tshark_path, _version) = fireshark_tshark::discover().map_err(|e| {
-            ErrorData::internal_error(format!("tshark required for reassembly: {e}"), None)
-        })?;
-
         let capture = self
             .tools
-            .acquire_capture_for_reassembly(&request.session_id)
+            .acquire_capture(&request.session_id)
             .await
             .map_err(tool_error)?;
 
-        let capture_path = capture
-            .path()
-            .ok_or_else(|| {
-                ErrorData::internal_error("session has no capture path for reassembly", None)
-            })?
-            .to_path_buf();
-
-        let payload = fireshark_tshark::follow::follow_stream(
-            &tshark_path,
-            &capture_path,
-            request.stream_id,
-            mode,
-        )
+        // Use the immutable frames the analyst opened, even if the path changed.
+        let payload = tokio::task::spawn_blocking(move || {
+            fireshark_backend::reassembly::SelectedStream::from_capture(
+                &capture,
+                request.stream_id,
+            )?
+            .follow(mode)
+        })
+        .await
+        .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
         .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
 
         let segments = payload
@@ -428,8 +661,72 @@ impl FiresharkMcpServer {
     }
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct SearchIndex {
+    index: PathBuf,
+    #[serde(flatten)]
+    query: fireshark_backend::index::IndexQuery,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct BuildIndex {
+    index: PathBuf,
+    sources: Vec<PathBuf>,
+}
+#[derive(Deserialize, JsonSchema)]
+struct IndexPath {
+    index: PathBuf,
+}
+#[derive(Deserialize, JsonSchema)]
+struct IndexPacket {
+    index: PathBuf,
+    segment: u32,
+    frame: u64,
+    source: PathBuf,
+}
+#[derive(Deserialize, JsonSchema)]
+struct IndexAudit {
+    index: PathBuf,
+    segment: u32,
+    profile: Option<String>,
+    offset: Option<usize>,
+    limit: Option<usize>,
+}
+#[derive(Serialize, JsonSchema)]
+struct IndexDirectory {
+    segments: Vec<Segment>,
+}
+
+async fn indexed<T: Send + 'static>(
+    f: impl FnOnce() -> fireshark_backend::index::Result<T> + Send + 'static,
+) -> McpResult<T> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
+        .map(Json)
+        .map_err(|e| ErrorData::invalid_params(e.to_string(), None))
+}
+
 pub async fn run_stdio() -> Result<(), Box<dyn std::error::Error>> {
-    let server = FiresharkMcpServer::new().serve(stdio()).await?;
+    serve_with_grant(None).await
+}
+
+async fn monitor_call<T: Send + 'static>(
+    f: impl FnOnce() -> fireshark_monitor::Result<T> + Send + 'static,
+) -> McpResult<T> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
+        .map(Json)
+        .map_err(|e| ErrorData::invalid_params(e.to_string(), None))
+}
+
+pub async fn serve_with_grant(
+    grant: Option<fireshark_monitor::Launch>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut service = FiresharkMcpServer::new();
+    service.grant = grant.map(std::sync::Arc::new);
+    let server = service.serve(stdio()).await?;
     server.waiting().await?;
     Ok(())
 }
@@ -459,6 +756,28 @@ struct OpenCaptureRequest {
     backend: Option<String>,
     /// Maximum number of packets to load (default 100,000, capped at 1,000,000).
     max_packets: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+struct HistoryRequest {
+    session_id: String,
+    #[serde(flatten)]
+    query: HistoryQuery,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+struct ExportCaseRequest {
+    session_id: String,
+    /// Optional full-capture audit profile (security, quality or dns).
+    profile: Option<String>,
+    /// Independent packet display filter, recorded as matches_filter on each frame.
+    filter: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+struct VerifyCaseRequest {
+    session_id: String,
+    manifest: CaseManifest,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

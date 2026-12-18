@@ -12,7 +12,11 @@
 
 ## Installation
 
-Fireshark is built from source using the Rust toolchain.
+### Apple silicon downloads
+
+[Download the Mac app](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.1/Fireshark-v1.0.0-rc.1-macOS-arm64.zip) for macOS 14 or newer. Unzip it and move **Fireshark.app** to Applications. Use **Try Sample** to inspect a synthetic capture, **⌘O** to open a file, and the moon or sun icon to change appearance. This prerelease is ad hoc signed without Apple notarization. See the [viewer guide](../../apps/Fireshark/README.md) for a local build if macOS blocks the downloaded copy.
+
+The [tools archive](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.1/fireshark-v1.0.0-rc.1-aarch64-apple-darwin.zip) includes `fireshark`, `fireshark-mcp` and `fireshark-collector`. Keep them together on your PATH. Run `fireshark --version` to check for `1.0.0-rc.1`. See [release notes and checksums](../releases/v1.0.0-rc.1.md) and [monitoring limits](../monitoring.md).
 
 ### Prerequisites
 
@@ -21,15 +25,15 @@ Fireshark is built from source using the Rust toolchain.
 ### Build
 
 ```bash
-git clone <repository-url>
+git clone --branch v1.0.0-rc.1 --depth 1 https://github.com/HendrikReh/fireshark.git
 cd fireshark
-cargo build --release
+cargo build --locked --workspace --release
 ```
 
-The CLI binary is at `target/release/fireshark`. Copy it anywhere on your `PATH`:
+Add the release directory to your current shell’s search path.
 
 ```bash
-cp target/release/fireshark /usr/local/bin/
+export PATH="$PWD/target/release:$PATH"
 ```
 
 ## Quick Start
@@ -105,7 +109,7 @@ Stream 0: TCP 192.0.2.10:51514 ↔ 198.51.100.20:443
    3  2024-01-15T10:30:45.300Z  TCP    192.0.2.10:51514       -> 198.51.100.20:443        54
 ```
 
-The stream header shows the conversation's protocol, endpoints, packet/byte count, and duration. Use `fireshark stats` to discover available stream IDs.
+The stream header shows the conversation's protocol, endpoints, packet/byte count, and duration. Use `fireshark summary capture.pcap --json` to find the native `stream_id`.
 
 #### Stream Reassembly (requires tshark)
 
@@ -120,6 +124,27 @@ fireshark follow capture.pcap 0 --http
 ```
 
 The `--payload` flag shows the reassembled TCP payload as a hex dump, reconstructing the byte stream from individual TCP segments. The `--http` flag shows the HTTP request and response for HTTP streams. Both flags require tshark to be installed.
+
+Use the same native stream ID with either flag. Fireshark writes the selected
+IP packets to an anonymous temporary file and passes it to TShark.
+Each section and interface tracks its own streams. A packet observed on a
+physical interface and on a VPN remains two observations.
+Allow temporary space for the selected conversation. Fireshark assigns a
+new TCP stream ID when a SYN follows FIN or RST, when a new handshake
+follows a midstream capture, or when an opener's initial sequence changes.
+Repeated SYNs with the same sequence stay together during an active connection.
+If the capture misses every opener, reuse can be indistinguishable from
+continuing traffic. Payload requests reject UDP and any selection that TShark
+splits or cannot match. Ordinary `follow` still works without TShark.
+
+### Interpret cleartext findings
+
+`fireshark audit capture.pcap --profile security` distinguishes a low-severity
+HTTP request or Telnet negotiation from a high-severity observation of an
+authentication field. A handshake on a service port is insufficient evidence.
+Findings omit the authentication value. Raw packets and reassembled payloads
+can still contain it. See the [audit reference](../references/mcp-server.md#security-audit)
+for the recognized messages and limits.
 
 ### TLS Certificate Extraction
 
@@ -159,7 +184,184 @@ fireshark issues capture.pcap --json
 fireshark audit capture.pcap --json
 ```
 
-This is useful for piping into `jq`, feeding into scripts, or integrating with other tools.
+Native packet and issue JSON includes a `frame` reference. Use its one-based
+`frame_number` with `detail`. CLI packet numbers count source records. MCP
+`index` counts successfully decoded packets from zero. Filtering preserves both.
+Audit evidence cites original records in `frame_numbers`.
+
+The reference gives the source basename, zero-based section and interface,
+byte offset of the record header, captured length and original wire length.
+For precise timing, read `timestamp_ticks` as a decimal integer. Divide by
+10 raised to `timestamp_resolution`, or by 2 raised to its low seven bits
+when the high bit is set. Add `timestamp_offset_seconds` to get Unix seconds.
+Simple packet blocks have no timestamp. Classic pcap uses section and interface 0.
+
+### Mixed captures
+
+Native commands read Ethernet, NULL and LOOP loopback, raw IP, IPv4 and IPv6
+records in capture order. The frame reference includes the interface name
+when available and the numeric link type. Unsupported records, including raw
+PKTAP, remain in the case map. Check `stats --json` for `skipped_frames`
+and stderr for record numbers. MCP reports counts by unsupported link type
+when opening or describing a capture. A malformed record boundary stops
+the reader because subsequent record positions cannot be trusted.
+
+### Index large captures
+
+Keep your original pcap and pcapng segments immutable. Give each segment once,
+in a stable order. The first file is segment 0. Frame numbers start at 1 in
+each file. Use the same input order when rebuilding to preserve those IDs.
+
+```bash
+fireshark index build trace.sqlite fixtures/smoke/apple-history.pcapng fixtures/smoke/mixed-interfaces.pcapng
+fireshark index verify trace.sqlite
+fireshark index detail trace.sqlite 0 5 fixtures/smoke/apple-history.pcapng
+fireshark index audit trace.sqlite 0 --profile security --limit 25
+```
+
+Add `--progress` to `index build` for one provisional JSON record per
+segment on stderr. It shows the first decoded observation. Only a
+successful exit and the segment directory on stdout confirm completion.
+
+Detail seeks to one frame and supports `--json`. Supply the original capture
+path for that segment. An audit page includes a `next_offset` when more
+results exist. Pass it to `--offset`. The ordinary `audit` command now uses a
+temporary index, cleaned up on exit, and keeps its `--max-packets` guard.
+
+An index contains sensitive metadata including paths, endpoints, process
+identities and DNS names. Store it privately, keep only trusted local indexes,
+and delete it when finished. Packet bytes stay in the originals. A file
+identity, size or timestamp change invalidates a segment. Run `index verify`
+for a full source SHA-256 comparison and SQLite integrity check. Rebuild with
+`index build --rebuild` and the complete source list. A failed import leaves
+the previous generation in place. The index is derived data. Use a case
+manifest for independent evidence handoff.
+
+### Search across segments
+
+```bash
+fireshark index query trace.sqlite --app Trace --name example.com
+fireshark index query trace.sqlite --start-ns 3000000000 --end-ns 4000000000
+fireshark index query trace.sqlite --segment 0 --stream 1 --limit 2
+```
+
+Each hit represents one original frame. For the first query, frame 5 in
+segment 0 carries the observed TLS server name. The earlier DNS lookup
+came from a different process. The index searches names on the frame
+itself, including DNS questions and answer owners. Names ignore ASCII
+case and trailing dots. Use `history` for inferred DNS associations.
+App, process and PID filters must match the same recorded role. App
+candidates use the same path rules as `history`.
+
+Time bounds are decimal Unix nanoseconds. The start is inclusive and the end
+exclusive. Untimed frames come first without bounds and are excluded by a
+time filter. Ties sort by segment then original frame number. Pass
+`next_cursor` to `--after` with the same filters to read the next page.
+A null cursor ends the result. The default page has 100 rows, up to 1,000.
+A stream ID requires a segment. Connection totals cover the entire native
+stream in that segment, including frames outside the query.
+
+Check `unavailable` for missing, changed or unreadable sources. Their hits
+are omitted. Restart pagination when availability changes. `segments`
+retains each original digest, time range and counts. `gaps` lists open
+intervals between the merged timestamp ranges of available segments.
+These intervals alone cannot distinguish quiet traffic from missing capture.
+Drop reports, skipped frames and absent clocks are separate evidence limits.
+
+### Investigate a process on macOS
+
+Use an existing Apple pcapng trace. The [synthetic example](../../fixtures/smoke/apple-history.pcapng)
+works offline without a system extension or capture permissions.
+
+```bash
+fireshark history fixtures/smoke/apple-history.pcapng
+fireshark history fixtures/smoke/apple-history.pcapng --app Trace --role effective
+fireshark history fixtures/smoke/apple-history.pcapng --process TraceHelper --json
+fireshark history fixtures/smoke/apple-history.pcapng --section 0 --process-index 0
+fireshark detail fixtures/smoke/apple-history.pcapng 5
+fireshark summary fixtures/smoke/apple-history.pcapng -f quic
+```
+
+Frames 3, 5 and 6 show a helper acting for TraceClient. Two packets went
+out and one came in. Frame 5 contains the TLS ClientHello, and frame 6 has
+a reset. Frame 4 is a second observation on a VPN with no reported process.
+Fireshark keeps that observation separate. Byte counts include each observed
+frame and can exceed the bytes transferred by the application.
+
+**Choosing an identity.** `--process`, `--pid`, `--app` and `--process-index`
+must match the same role. Choose `--role direct`, `effective` or `either`
+(the default). Use `--section` and `--process-index` together to revisit a
+specific process block. A PID may recur. Names are exact and case sensitive.
+An app candidate such as `Trace` comes from a recorded path containing
+`Trace.app/`. It does not establish a bundle identifier or signing identity.
+
+**Reading the evidence.** Each row groups one native stream, section,
+interface, flow ID and pair of process references. Records without streams
+stand alone. Times are Unix nanoseconds in decimal text. Direction comes
+from packet flags and can be unknown. Outcomes describe observed TCP flags.
+Use `frame_numbers` with CLI detail and `packet_indexes` with MCP get_packet.
+Page through groups with `--offset` and `--limit` (100 by default, up to 1000).
+Coverage counts refer to the whole capture, including when a filter is active.
+One direct and one effective identity can coexist on the same frame.
+
+**Interpreting names.** Earlier successful DNS answers become candidates
+when their A or AAAA address, client, interface, section and TTL match the
+first observation in a group. The response can belong to a resolver process.
+At most 32 names are shown, with `dns_candidates_truncated` indicating more.
+A shared IP can suggest several names. TLS fields come from visible hello
+messages. The QUIC decoder reads the first recognizable v1 or v2 long header
+of a UDP datagram. It does not decrypt traffic or correlate short headers.
+See [RFC 9000 §17.2](https://www.rfc-editor.org/rfc/rfc9000.html#section-17.2)
+and [RFC 9369 §3](https://www.rfc-editor.org/rfc/rfc9369.html#section-3).
+
+**Unknowns.** The [Apple pcapng metadata format](https://github.com/apple-oss-distributions/libpcap/blob/main/libpcap/pcap/pcap-ng.h#L287-L324)
+uses section-local process blocks and independent direct and effective
+references. Check the status of each role. Missing, invalid, unresolved
+and conflicting references do not yield a PID. A valid role remains usable
+if the other role is ambiguous. Process names and paths in exports may be sensitive.
+
+### Export and verify an offline case
+
+Keep the original capture unchanged and save the manifest to a new file.
+Give the recipient both files through a trusted channel.
+
+```bash
+fireshark case export capture.pcapng case.json --profile security --filter 'tcp and port 443'
+fireshark case verify capture.pcapng case.json
+```
+
+Export refuses to overwrite an existing path. The default profile runs all
+native rules. Choose `security`, `quality` or `dns` to narrow the audit.
+The independent display filter marks `matches_filter` in the frame map.
+The audit always examines the full capture. Both commands accept `--max-packets`.
+
+The JSON manifest records the SHA-256 digest of the original file, its size,
+schema, tool and rule versions, executed rules, queries, source coordinates,
+stream membership and findings. An undecodable record retains its frame
+number and error with a null packet index. The map flags truncation and
+retains decode issues. When present, pcapng capture filters retain their
+original encoding byte and data. Packet, interface and OS drop reports may
+overlap. A null `drop_reports` means loss is unknown.
+
+RC1 exports schema 2. Verification also accepts schema 1 and 2 manifests
+from builds labeled `0.10.0` with the same rule version. Unknown producer
+versions are rejected. Schema 2 records interface names, link types and Apple packet metadata.
+Fireshark verifies schema 1 Ethernet cases using the original capture-wide
+stream IDs and the UDP decoder that preceded QUIC support. Current analysis
+keeps streams separate by section and interface and checks QUIC long headers.
+It still checks the source hash, packet and stream mappings, query results
+and findings. New metadata cannot be verified against a case that omitted it.
+
+Verification reads the supplied capture, checks the digest and versions,
+and replays the queries. A successful run prints JSON with the reproduced
+findings. A mismatch exits with an error. A renamed copy can verify because
+the digest identifies the source. Keep a trusted copy of the manifest.
+Replay checks consistency and provides no signature or proof of authorship.
+
+The manifest omits packet bytes and analyst notes. Store notes separately,
+keyed by source digest and finding ID. Treat manifests as sensitive because
+they can contain addresses, filenames and filters. See the [MCP tools](../references/mcp-server.md#offline-cases)
+for session-based handoff.
 
 ### Checksum Validation
 
@@ -175,7 +377,7 @@ fireshark supports two analysis backends. The choice affects which features are 
 
 The native backend uses fireshark's built-in Rust dissectors. This is the default and provides the full feature set:
 
-- Deep protocol analysis with typed field extraction (11 protocols)
+- Deep protocol analysis with typed field extraction, including visible QUIC headers
 - Security audit heuristics (scan detection, DNS tunneling, cleartext credentials, etc.)
 - TCP/UDP stream tracking with `follow` command and `tcp.stream`/`udp.stream` filters
 - Display filter evaluation on all supported fields (`tcp.flags.syn and ip.ttl > 64`)
@@ -690,7 +892,7 @@ Server: { status: "closed" }
 ### Constraints
 
 - Stdio transport only -- no HTTP or WebSocket
-- Offline captures only -- no live packet capture
+- [Monitoring](../monitoring.md) requires an explicit grant. The macOS collector still needs live validation.
 - Default packet limit: 100,000 (configurable via `max_packets` parameter in `open_capture`, capped at 1,000,000)
 - Maximum 8 concurrent sessions
 - Sessions expire after 15 minutes of inactivity
@@ -700,11 +902,11 @@ Server: { status: "closed" }
 | Surface | Packet limit | Behavior |
 |---------|-------------|----------|
 | `summary`, `detail`, `stats`, `issues`, `follow` | None -- streaming | Processes any capture size |
-| `audit` CLI command | 100,000 (configurable via `--max-packets`) | Rejects capture if exceeded |
+| `audit`, `case` and `history` CLI commands | 100,000 (configurable via `--max-packets`) | Rejects capture if exceeded |
 | MCP `open_capture` | 100,000 (configurable via `max_packets` parameter) | Rejects capture if exceeded |
 | tshark backend | None | Loads whatever tshark outputs |
 
-The streaming CLI commands (`summary`, `detail`, `stats`, `issues`, `follow`) iterate packets one at a time and have no memory limit. The `audit` command and MCP tools load all packets into memory for indexing and cross-referencing, so they enforce a configurable packet limit (default 100,000).
+The streaming CLI commands (`summary`, `detail`, `stats`, `issues`, `follow`) iterate packets one at a time and have no memory limit. The `audit`, `case` and `history` commands and MCP tools load all packets into memory for indexing and cross-referencing, so they enforce a configurable packet limit (default 100,000).
 
 To analyze larger captures:
 
@@ -912,4 +1114,4 @@ fireshark audit --profile quality capture.pcap
 
 ---
 
-**Version:** 0.9.0 | **Last updated:** 2026-03-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Version:** 1.0.0-rc.1 | **Last updated:** 2026-12-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>

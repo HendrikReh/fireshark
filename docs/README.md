@@ -1,11 +1,14 @@
 # Fireshark Documentation
 
+The [v1.0.0-rc.1 release notes](releases/v1.0.0-rc.1.md) include Apple silicon downloads and validation limits. See the [SwiftUI viewer guide](../apps/Fireshark/README.md) for installation, the sample capture and theme controls.
+
 ## Stakeholder Guides
 
 Audience-specific guides covering the same product from different perspectives.
 
 | Document | Audience | Focus |
 |----------|----------|-------|
+| [Monitoring](monitoring.md) | Operators | Grant configuration, replay, flow metadata, encrypted packet retention and incident export |
 | [User Guide](stakeholders/user.md) | End users, analysts | Installation, CLI commands, display filters, MCP server, examples |
 | [Developer Guide](stakeholders/developer.md) | Contributors | Code conventions, project structure, adding dissectors/filters/commands, testing |
 | [Architecture](stakeholders/architect.md) | Technical leads, reviewers | Crate boundaries, data flow, design decisions, extension points |
@@ -31,4 +34,4 @@ Audience-specific guides covering the same product from different perspectives.
 
 ---
 
-**Version:** 0.10.0 | **Last updated:** 2026-03-19 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Version:** 1.0.0-rc.1 | **Last updated:** 2026-12-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>

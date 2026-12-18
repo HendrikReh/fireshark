@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use fireshark_core::{DecodedFrame, PipelineError, StreamTracker, TrackingPipeline};
-use fireshark_dissectors::{DecodeError, decode_packet};
+use fireshark_core::{DecodedFrame, PipelineError, StreamTracker};
+use fireshark_dissectors::{CaptureDecodeError, decode_frame};
 use fireshark_file::{CaptureError, CaptureReader};
 use thiserror::Error;
 
@@ -10,6 +10,9 @@ pub const DEFAULT_MAX_PACKETS: usize = 100_000;
 
 #[derive(Debug, Error)]
 pub enum AnalysisError {
+    #[error("capture source evidence is incomplete")]
+    MissingEvidence,
+
     #[error(transparent)]
     Capture(#[from] CaptureError),
 
@@ -20,10 +23,13 @@ pub enum AnalysisError {
     TooLarge { max_packets: usize },
 }
 
-type DecodePipelineError = PipelineError<CaptureError, DecodeError>;
+type DecodePipelineError = PipelineError<CaptureError, CaptureDecodeError>;
 
 #[derive(Debug, Clone)]
 pub struct AnalyzedCapture {
+    unsupported: BTreeMap<u32, usize>,
+    pub(crate) source: Option<fireshark_file::SourceEvidence>,
+    pub(crate) decode_failures: Vec<(crate::FrameReference, String)>,
     packets: Vec<DecodedFrame>,
     protocol_counts: BTreeMap<String, usize>,
     endpoint_counts: BTreeMap<String, usize>,
@@ -39,25 +45,41 @@ impl AnalyzedCapture {
         path: impl AsRef<Path>,
         max_packets: usize,
     ) -> Result<Self, AnalysisError> {
-        let reader = CaptureReader::open(path)?;
+        let mut reader = CaptureReader::open_for_analysis(path)?;
         let mut packets = Vec::new();
-        let mut frame_count: usize = 0;
-        let mut pipeline = TrackingPipeline::new(reader, decode_packet);
-        for result in &mut pipeline {
-            frame_count += 1;
-            if frame_count > max_packets {
+        let mut failures = Vec::new();
+        let mut unsupported = BTreeMap::new();
+        let mut tracker = StreamTracker::new();
+        for (index, frame) in reader.by_ref().enumerate() {
+            if index >= max_packets {
                 return Err(AnalysisError::TooLarge { max_packets });
             }
-            let frame = match result {
-                Ok(f) => f,
-                Err(PipelineError::Decode(_)) => continue,
-                Err(PipelineError::Frame(e)) => return Err(AnalysisError::Capture(e)),
-            };
-            packets.push(frame);
+            let frame = frame?;
+            match decode_frame(&frame) {
+                Ok(packet) => {
+                    let decoded = DecodedFrame::new(frame, packet);
+                    let stream_id = tracker.assign(&decoded);
+                    packets.push(decoded.with_stream_id(stream_id));
+                }
+                Err(error) => {
+                    if let CaptureDecodeError::UnsupportedLinkType(link) = &error {
+                        *unsupported.entry(*link).or_default() += 1;
+                    }
+                    let reference = crate::FrameReference::from_frame(&frame)
+                        .ok_or(AnalysisError::MissingEvidence)?;
+                    failures.push((reference, error.to_string()));
+                }
+            }
         }
-        let tracker = pipeline.into_tracker();
-
-        Ok(Self::from_packets_with_tracker(packets, tracker))
+        let mut capture = Self::from_packets_with_tracker(packets, tracker);
+        capture.source = Some(
+            reader
+                .into_evidence()
+                .ok_or(AnalysisError::MissingEvidence)?,
+        );
+        capture.decode_failures = failures;
+        capture.unsupported = unsupported;
+        Ok(capture)
     }
 
     pub fn from_packets(packets: Vec<DecodedFrame>) -> Self {
@@ -82,6 +104,9 @@ impl AnalyzedCapture {
         }
 
         Self {
+            source: None,
+            unsupported: BTreeMap::new(),
+            decode_failures: Vec::new(),
             packets,
             protocol_counts,
             endpoint_counts,
@@ -91,6 +116,22 @@ impl AnalyzedCapture {
 
     pub fn packets(&self) -> &[DecodedFrame] {
         &self.packets
+    }
+
+    /// Translate dense analysis indexes to original capture records.
+    pub fn frame_numbers(&self, indexes: &[usize]) -> Vec<u64> {
+        indexes
+            .iter()
+            .filter_map(|&i| Some(self.packets.get(i)?.frame().origin()?.frame_number))
+            .collect()
+    }
+
+    pub fn skipped_frames(&self) -> usize {
+        self.decode_failures.len()
+    }
+
+    pub fn unsupported_link_types(&self) -> &BTreeMap<u32, usize> {
+        &self.unsupported
     }
 
     pub fn packet_count(&self) -> usize {

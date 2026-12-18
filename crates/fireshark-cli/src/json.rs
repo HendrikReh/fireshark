@@ -5,6 +5,8 @@ use serde::Serialize;
 #[derive(Serialize)]
 pub struct PacketJson {
     pub index: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame: Option<fireshark_backend::FrameReference>,
     pub timestamp: Option<String>,
     pub protocol: String,
     pub source: String,
@@ -15,6 +17,7 @@ pub struct PacketJson {
 
 #[derive(Serialize)]
 pub struct StatsJson {
+    pub skipped_frames: usize,
     pub packet_count: usize,
     pub stream_count: usize,
     pub duration_seconds: Option<f64>,
@@ -40,6 +43,8 @@ pub struct EndpointJson {
 #[derive(Serialize)]
 pub struct IssueJson {
     pub packet_index: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame: Option<fireshark_backend::FrameReference>,
     pub kind: String,
     pub offset: usize,
 }
@@ -51,6 +56,7 @@ pub struct FindingJson {
     pub category: String,
     pub title: String,
     pub evidence_count: usize,
+    pub frame_numbers: Vec<u64>,
     pub escalated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,

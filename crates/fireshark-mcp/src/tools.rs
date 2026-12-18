@@ -74,7 +74,10 @@ impl ToolService {
 
     /// Acquire the lock, touch the session, and return an `Arc` to its
     /// capture. The lock is released as soon as this function returns.
-    async fn acquire_capture(&self, session_id: &str) -> Result<Arc<AnalyzedCapture>, ToolError> {
+    pub(crate) async fn acquire_capture(
+        &self,
+        session_id: &str,
+    ) -> Result<Arc<AnalyzedCapture>, ToolError> {
         let mut sessions = self.sessions.lock().await;
         sessions.expire_idle();
         let session = sessions
@@ -137,7 +140,7 @@ impl ToolService {
         })
     }
 
-    /// Acquire the session path for reassembly operations (tshark follow, certs).
+    /// Acquire the session path for certificate extraction.
     pub async fn acquire_capture_for_reassembly(
         &self,
         session_id: &str,
@@ -165,6 +168,8 @@ impl ToolService {
             session_id: session_id.to_string(),
             packet_count: capture.packet_count(),
             decode_issue_count: decode_issue_count(&capture),
+            skipped_frames: capture.skipped_frames(),
+            unsupported_link_types: capture.unsupported_link_types().clone(),
             protocol_counts: summarize_protocols(&capture),
             top_endpoints: top_endpoints(&capture, 10),
         })
@@ -286,7 +291,7 @@ impl ToolService {
         let capture = self.acquire_capture(session_id).await?;
         let findings = AuditEngine::audit_with_profile(&capture, profile)
             .into_iter()
-            .map(FindingView::from)
+            .map(|finding| FindingView::from_capture(finding, &capture))
             .collect();
         Ok(findings)
     }
@@ -444,6 +449,8 @@ fn open_capture_response(capture: &AnalyzedCapture, session_id: &str) -> OpenCap
         backend: "native".to_string(),
         packet_count: capture.packet_count(),
         decode_issue_count: decode_issue_count(capture),
+        skipped_frames: capture.skipped_frames(),
+        unsupported_link_types: capture.unsupported_link_types().clone(),
         protocol_counts: summarize_protocols(capture),
     }
 }

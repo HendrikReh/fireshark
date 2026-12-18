@@ -1,6 +1,6 @@
 # fireshark-mcp
 
-Offline MCP server for LLM-driven packet capture analysis and security audits.
+Local MCP server for offline packet analysis, security audits and optional grant-scoped monitoring.
 
 ## Overview
 
@@ -12,9 +12,13 @@ Exposes fireshark's capture analysis capabilities through the Model Context Prot
 cargo run -p fireshark-mcp
 ```
 
-The server speaks MCP over stdin/stdout. Connect with any MCP-compatible client.
+Run `fireshark-mcp --version` to check the release. The server speaks MCP over stdin/stdout. Connect with any MCP-compatible client.
 
 ## Tools
+
+### Disk-backed captures
+
+`build_index`, `verify_index`, `query_index`, `index_packet` and `audit_index` use local SQLite indexes independently of `open_capture`. See the [MCP reference](../../docs/references/mcp-server.md#disk-backed-captures).
 
 ### Session Management
 
@@ -48,6 +52,15 @@ The server speaks MCP over stdin/stdout. Connect with any MCP-compatible client.
 | Tool | Description |
 |------|-------------|
 | `summarize_capture` | Single-call capture summary: packets, streams, protocols, endpoints, timestamps, audit findings |
+
+### Offline Cases
+
+Use `process_history` to [query an open snapshot](../../docs/references/mcp-server.md#process-history) by process, role or app candidate.
+
+| Tool | Purpose |
+|------|---------|
+| `export_case` | Return the session's [JSON manifest](../../docs/references/mcp-server.md#offline-cases) without notes or payload bytes |
+| `verify_case` | Compare the digest and replay the recorded queries against a session. Open a fresh session to check the file on disk. |
 
 ### Comparison
 
@@ -96,4 +109,4 @@ For complete tool documentation including parameters and examples, see [MCP Serv
 
 ---
 
-**Version:** 0.9.0 | **Last updated:** 2026-03-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Version:** 1.0.0-rc.1 | **Last updated:** 2026-12-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>

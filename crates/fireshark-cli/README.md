@@ -6,7 +6,13 @@ Command-line interface for the fireshark packet analyzer.
 
 Thin CLI binary (`fireshark`) that exercises the library stack. Provides packet summary listing with color output, packet detail inspection with hex dump, display filter support, capture statistics, decode issue listing, security audit, stream follow, and capture comparison. Supports `--json` flag on `summary`, `stats`, `issues`, `audit` for JSONL output (one JSON object per line, no color codes).
 
+Run `fireshark --version` to identify a release. See [monitoring](../../docs/monitoring.md) for opt-in recording and the [user guide](../../docs/stakeholders/user.md) for process history and offline cases.
+
 ## Commands
+
+### `index`
+
+[Build, verify and query indexes](../../docs/stakeholders/user.md#index-large-captures) over multiple captures. `index detail` seeks directly to a frame. `index audit` pages findings.
 
 ### `summary`
 
@@ -80,6 +86,19 @@ fireshark audit --profile quality capture.pcap
 
 Available profiles: `security`, `dns`, `quality`. Omitting `--profile` runs all heuristics.
 
+### `history`
+
+Query [process and app history](../../docs/stakeholders/user.md#investigate-a-process-on-macos) with `fireshark history trace.pcapng --process TraceHelper --json`.
+
+### `case`
+
+Save metadata, queries and findings to a new manifest. Keep the original capture alongside it for [verification](../../docs/stakeholders/user.md#export-and-verify-an-offline-case).
+
+```bash
+fireshark case export capture.pcap case.json --profile security --filter tcp
+fireshark case verify capture.pcap case.json
+```
+
 ### `diff`
 
 Compare two capture files to identify new/missing hosts, protocols, and ports.
@@ -116,4 +135,4 @@ fireshark audit capture.pcap --json
 
 ---
 
-**Version:** 0.9.0 | **Last updated:** 2026-03-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Version:** 1.0.0-rc.1 | **Last updated:** 2026-12-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>

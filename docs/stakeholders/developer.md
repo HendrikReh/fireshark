@@ -24,6 +24,7 @@ This guide covers everything a contributor needs to build, test, and extend Fire
 |---|---|
 | **Rust toolchain** (edition 2024) | `rustup` will handle this; the workspace `Cargo.toml` declares `edition = "2024"` |
 | **cargo** | Comes with Rust |
+| **C compiler** | Builds bundled SQLite. Available through the Command Line Tools on macOS. |
 | **just** | Task runner -- install via `cargo install just` or your OS package manager |
 | **cargo-fuzz** (optional) | For fuzzing targets -- `cargo install cargo-fuzz` |
 
@@ -108,11 +109,13 @@ fireshark/
   CLAUDE.md               # AI agent conventions
   crates/
     fireshark-core/       # Domain types: Layer, Packet, Frame, Pipeline, StreamTracker, TrackingPipeline, PacketSummary
-    fireshark-dissectors/  # Protocol decoders: Ethernet, ARP, IPv4, IPv6, TCP, UDP, ICMP, DNS, TLS, HTTP (11 protocols)
+    fireshark-dissectors/  # Protocol decoders: Ethernet, ARP, IPv4, IPv6, TCP, UDP, ICMP, DNS, TLS, HTTP, QUIC long headers
     fireshark-file/       # pcap and pcapng file ingestion (CaptureReader)
     fireshark-filter/     # Display filter parser and evaluator (including tcp.stream/udp.stream)
-    fireshark-cli/        # CLI binary ("fireshark") with 9 commands: summary, detail, stats, issues, audit, follow, diff. Supports --json on summary, stats, issues, audit
-    fireshark-mcp/        # MCP server binary (21 tools) for LLM-driven capture analysis, stream reassembly, certificate extraction, finding escalation, and capture comparison
+    fireshark-monitor/    # Bounded collection, metadata and encrypted packet storage
+    fireshark-collector/  # macOS libpcap helper
+    fireshark-cli/        # CLI binary with 13 commands including monitor, index, history, case export and replay
+    fireshark-mcp/        # MCP server binary (34 tools) for LLM-driven capture analysis, stream reassembly, certificate extraction, finding escalation, and capture comparison
   fixtures/
     bytes/                # Handcrafted binary blobs for unit tests
     smoke/                # Small pcap/pcapng files for integration tests
@@ -860,4 +863,4 @@ Spans are searched in reverse order so the innermost (most specific) layer wins 
 
 ---
 
-**Version:** 0.9.0 | **Last updated:** 2026-03-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Version:** 1.0.0-rc.1 | **Last updated:** 2026-12-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>

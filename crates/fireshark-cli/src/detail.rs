@@ -5,7 +5,7 @@ use std::path::Path;
 
 use colored::Colorize;
 use fireshark_core::{DecodedFrame, LayerSpan, Pipeline, format_utc};
-use fireshark_dissectors::decode_packet;
+use fireshark_dissectors::CaptureDecoder;
 use fireshark_file::CaptureReader;
 
 use crate::hexdump;
@@ -19,11 +19,18 @@ pub fn run(path: &Path, packet_number: usize) -> Result<(), Box<dyn std::error::
     let reader = CaptureReader::open(path)?;
     let index = packet_number - 1;
 
-    let decoded = Pipeline::new(reader, decode_packet)
+    let decoded = Pipeline::new(reader, CaptureDecoder)
         .nth(index)
         .ok_or_else(|| format!("packet {packet_number} not found (capture has fewer packets)"))?
         .map_err(|e| format!("decode error at packet {packet_number}: {e}"))?;
 
+    render(decoded, packet_number)
+}
+
+pub(crate) fn render(
+    decoded: DecodedFrame,
+    packet_number: usize,
+) -> Result<(), Box<dyn std::error::Error>> {
     let stdout = io::stdout();
     let mut out = stdout.lock();
 
@@ -53,6 +60,26 @@ fn render_header<W: Write>(
         None => String::from("-"),
     };
     writeln!(w, "Packet {packet_number} · {len} bytes · {ts}")?;
+    if let Some(origin) = decoded.frame().origin() {
+        writeln!(
+            w,
+            "Section {} · interface {} · record offset {} · {} wire bytes",
+            origin.section_id,
+            origin.interface_id,
+            origin.record_offset,
+            decoded.frame().original_len()
+        )?;
+    }
+    if let Some(frame) = fireshark_backend::FrameReference::from_frame(decoded.frame()) {
+        for (role, identity) in [
+            ("Process", frame.process),
+            ("Effective process", frame.effective_process),
+        ] {
+            if identity != fireshark_backend::ProcessIdentity::Missing {
+                writeln!(w, "{role} {}", serde_json::to_string(&identity)?)?;
+            }
+        }
+    }
     writeln!(w, "─────────────────────────────────────────────────")
 }
 

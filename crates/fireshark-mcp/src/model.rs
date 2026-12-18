@@ -54,6 +54,8 @@ pub struct NamedGroupView {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct PacketSummaryView {
+    pub stream_id: Option<u32>,
+    pub frame: Option<fireshark_backend::FrameReference>,
     pub index: usize,
     pub timestamp: Option<String>,
     pub protocol: String,
@@ -66,6 +68,8 @@ pub struct PacketSummaryView {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct PacketDetailView {
+    pub stream_id: Option<u32>,
+    pub frame: Option<fireshark_backend::FrameReference>,
     pub index: usize,
     pub timestamp: Option<String>,
     pub protocol: String,
@@ -86,6 +90,7 @@ pub struct DecodeIssueView {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct DecodeIssueEntryView {
+    pub frame: Option<fireshark_backend::FrameReference>,
     pub packet_index: usize,
     pub kind: String,
     pub offset: usize,
@@ -178,11 +183,15 @@ pub struct FindingView {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct FindingEvidenceView {
     pub packet_indexes: Vec<usize>,
+    pub frame_numbers: Vec<u64>,
     pub description: String,
 }
 
-impl From<fireshark_backend::Finding> for FindingView {
-    fn from(f: fireshark_backend::Finding) -> Self {
+impl FindingView {
+    pub(crate) fn from_capture(
+        f: fireshark_backend::Finding,
+        capture: &fireshark_backend::AnalyzedCapture,
+    ) -> Self {
         Self {
             id: f.id,
             severity: f.severity,
@@ -192,7 +201,11 @@ impl From<fireshark_backend::Finding> for FindingView {
             evidence: f
                 .evidence
                 .into_iter()
-                .map(FindingEvidenceView::from)
+                .map(|e| FindingEvidenceView {
+                    frame_numbers: capture.frame_numbers(&e.packet_indexes),
+                    packet_indexes: e.packet_indexes,
+                    description: e.description,
+                })
                 .collect(),
             escalated: f.escalated,
             notes: f.notes,
@@ -200,17 +213,10 @@ impl From<fireshark_backend::Finding> for FindingView {
     }
 }
 
-impl From<fireshark_backend::FindingEvidence> for FindingEvidenceView {
-    fn from(e: fireshark_backend::FindingEvidence) -> Self {
-        Self {
-            packet_indexes: e.packet_indexes,
-            description: e.description,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct OpenCaptureResponse {
+    pub skipped_frames: usize,
+    pub unsupported_link_types: std::collections::BTreeMap<u32, usize>,
     pub session_id: String,
     pub backend: String,
     pub packet_count: usize,
@@ -220,6 +226,8 @@ pub struct OpenCaptureResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct CaptureDescriptionView {
+    pub skipped_frames: usize,
+    pub unsupported_link_types: std::collections::BTreeMap<u32, usize>,
     pub session_id: String,
     pub packet_count: usize,
     pub decode_issue_count: usize,
@@ -349,6 +357,13 @@ pub enum LayerView {
         selected_version: Option<u16>,
         alpn: Option<String>,
         key_share_group: Option<NamedGroupView>,
+    },
+    #[serde(rename = "QUIC")]
+    Quic {
+        version: u32,
+        packet_type: String,
+        source_id: String,
+        destination_id: String,
     },
     #[serde(rename = "HTTP")]
     Http {
@@ -527,6 +542,12 @@ impl LayerView {
                     id,
                     name: named_group_name(id).to_string(),
                 }),
+            },
+            Layer::Quic(l) => Self::Quic {
+                version: l.version,
+                packet_type: l.packet_type.to_owned(),
+                source_id: l.source_id.clone(),
+                destination_id: l.destination_id.clone(),
             },
             Layer::Http(layer) => Self::Http {
                 is_request: layer.is_request,

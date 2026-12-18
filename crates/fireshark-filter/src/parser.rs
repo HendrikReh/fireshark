@@ -178,6 +178,10 @@ fn parse_atom(cursor: &mut Cursor<'_>) -> Result<Expr, FilterError> {
             cursor.advance();
             Ok(Expr::HasProtocol(Protocol::Tls))
         }
+        Token::Quic => {
+            cursor.advance();
+            Ok(Expr::HasProtocol(Protocol::Quic))
+        }
         Token::Http => {
             cursor.advance();
             Ok(Expr::HasProtocol(Protocol::Http))

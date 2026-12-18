@@ -4,6 +4,139 @@ use assert_cmd::Command;
 use predicates::str::contains;
 
 #[test]
+fn payload_follows_the_native_stream_after_udp() {
+    if !fireshark_tshark::is_available() {
+        return;
+    }
+    let path = support::repo_root().join("fixtures/smoke/mixed-streams.pcapng");
+    let mut cmd = Command::cargo_bin("fireshark").unwrap();
+    cmd.arg("follow").arg(&path).args(["1", "--payload"]);
+    cmd.assert()
+        .success()
+        .stdout(contains(
+            "Stream 1: 172.16.16.128:2826 <-> 212.58.226.142:80",
+        ))
+        .stdout(contains("(no payload data)"));
+}
+
+#[test]
+fn http_follow_preserves_endpoints_when_there_are_no_http_messages() {
+    if !fireshark_tshark::is_available() {
+        return;
+    }
+    let path = support::repo_root().join("fixtures/smoke/mixed-streams.pcapng");
+    Command::cargo_bin("fireshark")
+        .unwrap()
+        .arg("follow")
+        .arg(path)
+        .args(["1", "--http"])
+        .assert()
+        .success()
+        .stdout(contains(
+            "Stream 1: 172.16.16.128:2826 <-> 212.58.226.142:80",
+        ))
+        .stdout(contains("(no HTTP data)"));
+}
+
+#[test]
+fn payload_rejects_udp_and_missing_native_ids() {
+    let path = support::repo_root().join("fixtures/smoke/mixed-streams.pcapng");
+    for (id, message) in [("0", "not TCP"), ("99", "not found")] {
+        Command::cargo_bin("fireshark")
+            .unwrap()
+            .arg("follow")
+            .arg(&path)
+            .args([id, "--payload"])
+            .assert()
+            .failure()
+            .stderr(contains(message))
+            .stdout("");
+    }
+}
+
+#[test]
+fn reused_tcp_tuple_has_two_independently_followable_native_ids() {
+    let path = support::repo_root().join("fixtures/smoke/reused-tcp.pcap");
+    let rows = Command::cargo_bin("fireshark")
+        .unwrap()
+        .args(["summary", "--json"])
+        .arg(&path)
+        .assert()
+        .success();
+    let ids = serde_json::Deserializer::from_slice(&rows.get_output().stdout)
+        .into_iter::<serde_json::Value>()
+        .map(|row| row.unwrap()["stream_id"].as_u64().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(ids, [0, 0, 1]);
+    if !fireshark_tshark::is_available() {
+        return;
+    }
+    for id in ["0", "1"] {
+        Command::cargo_bin("fireshark")
+            .unwrap()
+            .arg("follow")
+            .arg(&path)
+            .args([id, "--payload"])
+            .assert()
+            .success()
+            .stdout(contains(format!("Stream {id}:")))
+            .stdout(contains("(no payload data)"));
+    }
+}
+
+#[test]
+fn refuses_a_selection_with_disagreeing_tshark_membership() {
+    let Ok((binary, _)) = fireshark_tshark::discover() else {
+        return;
+    };
+    let path = support::repo_root().join("fixtures/smoke/reused-tcp.pcap");
+    let error = fireshark_tshark::follow::follow_selection(
+        &binary,
+        std::fs::File::open(path).unwrap(),
+        3,
+        42,
+        fireshark_tshark::FollowMode::Tcp,
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("ambiguous TCP stream 42"));
+}
+
+#[test]
+fn payload_tracks_tcp_after_an_ipv6_extension() {
+    if !fireshark_tshark::is_available() {
+        return;
+    }
+    let path = support::repo_root().join("fixtures/smoke/ipv6-hop-tcp.pcap");
+    Command::cargo_bin("fireshark")
+        .unwrap()
+        .arg("follow")
+        .arg(path)
+        .args(["0", "--payload"])
+        .assert()
+        .success()
+        .stdout(contains("(no payload data)"));
+}
+
+#[test]
+fn follows_both_payload_and_http_from_the_same_frames() {
+    if !fireshark_tshark::is_available() {
+        return;
+    }
+    let file = support::write_single_packet_pcap(include_bytes!(
+        "../../../fixtures/bytes/ethernet_ipv4_tcp_http_get.bin"
+    ));
+    Command::cargo_bin("fireshark")
+        .unwrap()
+        .arg("follow")
+        .arg(file.path())
+        .args(["0", "--payload", "--http"])
+        .assert()
+        .success()
+        .stdout(contains("0000  47 45 54"))
+        .stdout(contains("GET / HTTP/1.1"));
+}
+
+#[test]
 fn follow_command_shows_stream_packets() {
     let fixture = support::repo_root().join("fixtures/smoke/minimal.pcap");
     let mut cmd = Command::cargo_bin("fireshark").unwrap();

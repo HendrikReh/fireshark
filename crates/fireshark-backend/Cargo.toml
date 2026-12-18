@@ -5,9 +5,17 @@ edition.workspace = true
 license-file.workspace = true
 
 [dependencies]
+rusqlite = { version = "0.39", features = ["bundled", "fallible_uint"] }
+serde_json = "1"
+sha2 = "0.10"
+fireshark-filter = { path = "../fireshark-filter" }
+serde = { version = "1", features = ["derive"] }
+schemars = "1"
 fireshark-core = { path = "../fireshark-core" }
 fireshark-dissectors = { path = "../fireshark-dissectors" }
 fireshark-file = { path = "../fireshark-file" }
 fireshark-tshark = { path = "../fireshark-tshark" }
+pcap-file = "3.0.0-rc1"
+tempfile = "3"
 thiserror = "2.0.17"
 

@@ -12,7 +12,7 @@
 
 ## Deployment
 
-Fireshark is a statically-linked Rust binary with no runtime dependencies. Build and ship:
+Both native binaries include SQLite. Build them with the platform C compiler and Rust toolchain.
 
 ```bash
 # Build the CLI binary
@@ -33,16 +33,16 @@ Copy the binary to the target host. No installer, no package manager, no runtime
 
 - Rust toolchain 1.85 or newer
 - `cargo` (ships with Rust)
-- No C dependencies, no system libraries beyond libc
+- A C compiler for bundled SQLite, supplied by the Command Line Tools on macOS
 
 ## Runtime Requirements
 
 | Requirement | CLI | MCP Server |
 |-------------|-----|------------|
 | Config files | None | None |
-| Database | None | None |
+| Database | Bundled SQLite | Bundled SQLite |
 | Network access | None | None |
-| Filesystem | Read access to capture files | Read access to capture files |
+| Filesystem | Read captures, write temporary audits or explicit indexes | Read captures and indexes, write new indexes on request |
 | stdin/stdout | Normal terminal I/O | MCP stdio transport |
 | Environment variables | None required | None required |
 
@@ -69,7 +69,7 @@ If tshark is not found when `--backend tshark` is requested, fireshark will exit
 
 ## CLI Operation
 
-The CLI has 7 commands:
+The [command reference](../references/feature-parity.md#command-reference) lists the full CLI. Common commands follow.
 
 ```bash
 # List all packets with color-coded protocol summary
@@ -128,7 +128,7 @@ Connect from any MCP-compatible client (e.g., Claude Desktop, an LLM agent) by w
 
 A session is created by calling `open_capture` with a file path. The server returns a `session_id` that must be passed to all subsequent queries. Sessions are closed explicitly with `close_capture` or automatically after 15 minutes of inactivity.
 
-### MCP Tool Families (21 tools)
+### MCP Tool Families (34 tools)
 
 | Family | Tools |
 |--------|-------|
@@ -137,6 +137,10 @@ A session is created by calling `open_capture` with a file path. The server retu
 | Streams | `list_streams`, `get_stream`, `get_stream_payload` |
 | Capture overview | `summarize_capture` |
 | Comparison | `compare_captures` |
+| Process history | `process_history` |
+| [Monitoring](../monitoring.md) | `start_monitor`, `monitor_status`, `stop_monitor`, `monitor_flows`, `packet_window`, `pin_incident`, `export_incident` |
+| Disk-backed captures | `build_index`, `verify_index`, `query_index`, `index_packet`, `audit_index` |
+| Cases | `export_case`, `verify_case` |
 | Audit | `audit_capture`, `list_findings`, `explain_finding`, `escalate_finding` |
 | TLS | `get_certificates` |
 
@@ -144,9 +148,10 @@ A session is created by calling `open_capture` with a file path. The server retu
 
 ### Memory
 
-Memory consumption is proportional to capture file size. The entire decoded capture is held in memory for the duration of a session (MCP) or command (CLI).
-
-Rough guideline: expect 2-4x the pcap file size in peak memory usage due to decoded layer structures and metadata.
+Ordinary MCP sessions, case export and process history retain decoded packets.
+The SQLite importer batches 8,192 records, keeps at most 4,096 active flows
+and 256 metadata contexts in its Rust caches, and requests a 16 MiB SQLite
+page cache. The indexed MCP tools open the index per call.
 
 ### CPU
 
@@ -154,35 +159,39 @@ CPU usage is bound during the decode phase. Parsing is single-threaded per captu
 
 ### Disk
 
-No temporary files. No log files. No cache. The only disk access is reading the input capture file.
+Ordinary audits use a temporary index. Explicit builds persist a private
+SQLite file beside the requested destination and publish it when complete.
+Allow space for both generations during a rebuild. SQLite may use temporary
+storage to sort large groups. Treat metadata as sensitive. See the [index
+guide](user.md#index-large-captures).
 
 ## Limitations
 
 | Limitation | Detail |
 |------------|--------|
-| Offline only | No live capture support. Fireshark reads pcap and pcapng files only. |
-| Ethernet only | Only the Ethernet link layer is supported. Wi-Fi (radiotap), PPP, raw IP, and other link types are rejected. |
+| Capture scope | File input is the default. Live monitoring requires the macOS helper, an operator grant and explicit permission. |
+| Capture links | Native decoding covers Ethernet, loopback and raw IP. Other links contribute to skipped record counts. |
 | Protocol coverage | Ethernet, ARP, IPv4, IPv6, TCP, UDP, ICMP, DNS, TLS (ClientHello/ServerHello), HTTP (first-packet parsing). |
 | No native reassembly | TCP/UDP stream tracking (conversation identity by 5-tuple) is supported natively, but native byte-level TCP stream reassembly or IP fragment reassembly is not implemented. The tshark backend provides TCP stream reassembly (`follow --payload`, `follow --http`) and TLS certificate extraction (`get_certificates`). These features require tshark to be installed. |
-| Packet limit | The MCP server rejects captures with more than 100,000 packets. The CLI has no hard limit but memory scales linearly. |
-| No GUI | CLI and MCP server only. No graphical interface. |
+| Packet limit | In-memory sessions default to 100,000 packets. The indexed workflow limits page size and working state instead. |
+| macOS viewer | The [SwiftUI app](../../apps/Fireshark/README.md) previews up to 10,000 offline packet summaries. Use the CLI for recording and verified exports. |
 
 ## Troubleshooting
 
 ### Unsupported Link Type
 
 ```
-Error: unsupported link type
+warning: packet 3: decode error: unsupported capture link type 258
 ```
 
-The capture file uses a link layer other than Ethernet (e.g., Wi-Fi, loopback, raw IP). Fireshark only supports Ethernet (link type 1). Convert the capture or use a tool that supports the link type.
+Check the numeric link type and the skipped frame count. Use a decoder that supports the missing link type to investigate those records. The case map preserves their source coordinates.
 
 ### File Too Large / Out of Memory
 
-Fireshark loads all packets into memory. For very large captures (hundreds of MB or GB), the process may exhaust available RAM. Solutions:
-
-- Use `editcap` or `tcpdump` to extract a subset of the capture before analysis
-- For MCP, the server rejects captures exceeding 100,000 packets with an explicit error
+Use the [disk-backed tools](../references/mcp-server.md#disk-backed-captures)
+to search across large captures without opening an in-memory session.
+For a one-off CLI audit, `--max-packets` adjusts the import guard.
+Check disk space for the temporary index before raising the guard.
 
 ### Invalid Filter Expression
 
@@ -222,4 +231,4 @@ The file does not have a valid pcap or pcapng magic number. Ensure the file is n
 
 ---
 
-**Version:** 0.9.0 | **Last updated:** 2026-03-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Version:** 1.0.0-rc.1 | **Last updated:** 2026-12-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>

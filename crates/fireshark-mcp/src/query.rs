@@ -66,6 +66,7 @@ pub fn list_decode_issues(
                 let issue_kind = format_issue_kind(issue.kind());
                 if matches_filter(&issue_kind, kind) {
                     Some(DecodeIssueEntryView {
+                        frame: fireshark_backend::FrameReference::from_frame(packet.frame()),
                         packet_index,
                         kind: issue_kind,
                         offset: issue.offset(),
@@ -245,6 +246,8 @@ impl PacketSummaryView {
 
         Self {
             index,
+            stream_id: packet.stream_id(),
+            frame: fireshark_backend::FrameReference::from_frame(packet.frame()),
             timestamp: packet.frame().timestamp().map(format_timestamp),
             protocol: summary.protocol,
             source: summary.source,
@@ -257,11 +260,13 @@ impl PacketSummaryView {
 }
 
 impl PacketDetailView {
-    fn from_frame(index: usize, packet: &DecodedFrame) -> Self {
+    pub(crate) fn from_frame(index: usize, packet: &DecodedFrame) -> Self {
         let summary = PacketSummaryView::from_frame(index, packet);
 
         Self {
             index: summary.index,
+            stream_id: summary.stream_id,
+            frame: summary.frame,
             timestamp: summary.timestamp,
             protocol: summary.protocol,
             source: summary.source,

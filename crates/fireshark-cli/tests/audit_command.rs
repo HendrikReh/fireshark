@@ -4,6 +4,37 @@ use assert_cmd::Command;
 use predicates::str::contains;
 
 #[test]
+fn handshake_alone_is_not_evidence_of_cleartext_http() {
+    let fixture = support::repo_root().join("fixtures/smoke/ppa-tcp-handshake.pcapng");
+    Command::cargo_bin("fireshark")
+        .unwrap()
+        .arg("audit")
+        .arg(fixture)
+        .args(["--json", "--profile", "security"])
+        .assert()
+        .success()
+        .stdout("");
+}
+
+#[test]
+fn http_without_auth_is_a_protocol_observation_only() {
+    let file = support::write_single_packet_pcap(include_bytes!(
+        "../../../fixtures/bytes/ethernet_ipv4_tcp_http_get.bin"
+    ));
+    let output = Command::cargo_bin("fireshark")
+        .unwrap()
+        .arg("audit")
+        .arg(file.path())
+        .args(["--json", "--profile", "security"])
+        .assert()
+        .success();
+    let finding: serde_json::Value = serde_json::from_slice(&output.get_output().stdout).unwrap();
+    assert_eq!(finding["category"], "cleartext_protocol");
+    assert_eq!(finding["severity"], "low");
+    assert_eq!(finding["evidence_count"], 1);
+}
+
+#[test]
 fn audit_command_shows_findings() {
     let fixture = support::repo_root().join("fixtures/smoke/fuzz-2006-06-26-2594.pcap");
 

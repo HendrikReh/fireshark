@@ -1,6 +1,6 @@
 # Fireshark MCP Server Reference
 
-Complete reference for the fireshark MCP server — installation, configuration, and all 21 tools.
+Complete reference for the fireshark MCP server — installation, configuration, and all 34 tools.
 
 ## Table of Contents
 
@@ -10,12 +10,16 @@ Complete reference for the fireshark MCP server — installation, configuration,
   - [Codex](#codex)
   - [Generic MCP Clients](#generic-mcp-clients)
 - [Server Constraints](#server-constraints)
-- [Tools Reference (21 tools)](#tools-reference-21-tools)
+- [Tools Reference (34 tools)](#tools-reference-34-tools)
+  - [Monitoring](#monitoring) — recording controls, flow history and incident windows
   - [Session Management](#session-management) — `open_capture`, `describe_capture`, `close_capture`
   - [Packet Queries](#packet-queries) — `list_packets`, `get_packet`, `search_packets`, `list_decode_issues`, `summarize_protocols`, `top_endpoints`
   - [Streams](#streams) — `list_streams`, `get_stream`
   - [Capture Overview](#capture-overview) — `summarize_capture`
   - [Security Audit](#security-audit) — `audit_capture`, `list_findings`, `explain_finding`, `escalate_finding`
+  - [Disk-backed captures](#disk-backed-captures) — `build_index`, `verify_index`, `query_index`, `index_packet`, `audit_index`
+  - [Process History](#process-history) — `process_history`
+  - [Offline Cases](#offline-cases) — `export_case`, `verify_case`
   - [Capture Comparison](#capture-comparison) — `compare_captures`
   - [tshark-Backed Tools](#tshark-backed-tools) — `get_stream_payload`, `get_certificates`
 - [Example Workflow](#example-workflow)
@@ -80,13 +84,29 @@ echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | ./target/release/firesha
 | Constraint | Value |
 |-----------|-------|
 | Transport | stdio only (no HTTP/WebSocket) |
-| Captures | Offline pcap/pcapng only |
+| Captures | File sessions and optional operator-authorized monitoring |
 | Packet limit | 100,000 per session (configurable, max 1,000,000) |
 | Sessions | 8 concurrent maximum |
 | Idle timeout | 15 minutes per session |
 | Page size | 1,000 results maximum per paginated response |
 
-## Tools Reference (21 tools)
+## Tools Reference (34 tools)
+
+### Monitoring
+
+Monitoring is disabled by default. Launch the server with `--monitor-grant FILE` and an [operator policy](../monitoring.md). Allow live input, encrypted packet retention and plaintext export individually with `--allow-live`, `--allow-packets` and `--allow-export`. The client cannot specify source, directory, retention limits, keys or output paths. Treat a packet grant as permission to pin data against the ring's budget.
+
+| Tool | Arguments | Result |
+|---|---|---|
+| `start_monitor` | None | One start per server launch, worker ID and initial counters |
+| `monitor_status` | None | State, loss by stage and final worker usage |
+| `stop_monitor` | None | Stop the selected worker and wait for its final checkpoint |
+| `monitor_flows` | Optional `limit` from 1–100 and `before` cursor | Newest flow samples and `next_before` |
+| `packet_window` | Optional `after` cursor | Up to 100 segment summaries, recent gaps and `next_after` |
+| `pin_incident` | Inclusive `start_ms` and `end_ms` | Preserve overlapping segments, including future arrivals |
+| `export_incident` | Inclusive `start_ms` and `end_ms` | Write new pcapng at operator path and return counts and SHA-256 |
+
+Intervals use Unix milliseconds on the monitor clock. The worker has its own lifecycle outside MCP sessions. Use a dedicated private directory for each operator grant.
 
 ### Session Management
 
@@ -137,7 +157,11 @@ List packet summaries with optional filtering.
 | `has_issues` | boolean | no | Filter to packets with/without decode issues |
 | `filter` | string | no | Display filter expression (e.g., `"tcp and port 443"`) |
 
-Returns: list of `PacketSummaryView` (index, timestamp, protocol, source, destination, length)
+Each `PacketSummaryView` includes the zero-based decoded `index`, original
+`frame` reference, native `stream_id` where available, timestamp, protocol,
+endpoints and lengths. Use `frame.frame_number` for one-based CLI lookups and
+`index` for `get_packet`. Audit evidence carries both `frame_numbers` and
+`packet_indexes`.
 
 #### `get_packet`
 
@@ -253,7 +277,7 @@ Run heuristic security audit.
 
 Returns: list of `FindingView`
 
-**Audit heuristics (8):**
+**Audit findings by profile**
 
 | Heuristic | Category | Profile | Severity |
 |-----------|----------|---------|----------|
@@ -261,10 +285,17 @@ Returns: list of `FindingView`
 | Unknown traffic dominance | `unknown_traffic` | quality | medium |
 | Endpoint fan-out (scan detection) | `scan_activity` | security | high |
 | Suspicious destination ports | `suspicious_ports` | security | medium |
-| Cleartext credential exposure | `cleartext_credentials` | security | high |
+| HTTP request or Telnet negotiation | `cleartext_protocol` | security | low |
+| Visible authentication field or command | `cleartext_credentials` | security | high |
 | Connection anomalies (SYN without SYN-ACK, RST storm, half-open) | `connection_anomaly` | security | medium/low |
 | DNS tunneling indicators | `dns_tunneling` | dns | high |
 | NXDOMAIN storm (DGA/malware) | `dns_anomaly` | dns | high |
+
+The cleartext check considers complete lines in individual TCP segments.
+HTTP Basic and Bearer authorization headers, FTP or POP3 PASS commands and
+IMAP LOGIN commands produce high-severity findings. Values are omitted from
+findings. A split message may go undetected. A credential finding describes
+visible authentication material and makes no claim about a successful login.
 
 #### `list_findings`
 
@@ -301,6 +332,46 @@ Mark a finding as escalated with analyst notes.
 
 Returns: updated `FindingView` with `escalated: true`
 
+### Process History
+
+#### `process_history`
+
+Pass `session_id` and optional `process`, `pid`, `app`, `role`, `section`,
+`process_index`, `offset` and `limit` at the top level. Selectors match
+one role. See the [history guide](../stakeholders/user.md#investigate-a-process-on-macos)
+for evidence limits and an offline example.
+
+```json
+{"session_id":"abc123","app":"Trace","role":"effective","limit":20}
+```
+
+The result includes the source digest, capture-wide coverage, matching row
+count and a page of connection observations. Use `get_packet` with a value
+from `packet_indexes`. Each frame reference includes its section, interface,
+link type, direction, both process roles and optional Apple identifiers.
+`open_capture` and `describe_capture` report `skipped_frames` and
+`unsupported_link_types` for partial captures.
+
+### Offline Cases
+
+#### `export_case`
+
+Pass `session_id` and optionally `profile` and `filter`. The result is a
+[case manifest](../stakeholders/user.md#export-and-verify-an-offline-case)
+for the open snapshot. Save the structured result as JSON on the client to
+use it with `fireshark case verify`. The server writes no files. Escalations
+and notes remain in the session. The response includes one row per source
+frame and can exceed a client's message limit for large captures.
+
+#### `verify_case`
+
+Pass `session_id` and the complete `manifest` object from CLI or MCP.
+Open the original capture in a **fresh session** first to verify the current
+file on disk. Existing sessions keep the bytes and digest observed at open.
+Success returns `verified`, `source_sha256`, `frame_count` and reproduced
+`findings`. A changed digest, incompatible version or inconsistent replay
+returns a tool error.
+
 ### Capture Comparison
 
 #### `compare_captures`
@@ -320,7 +391,9 @@ These tools require tshark to be installed.
 
 #### `get_stream_payload`
 
-Get reassembled TCP stream payload.
+Reassemble the native TCP stream returned by `list_streams`. The server
+uses the session's original frames even if the capture path changes. UDP,
+missing streams and ambiguous mappings fail without returning payload bytes.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
@@ -328,7 +401,9 @@ Get reassembled TCP stream payload.
 | `stream_id` | integer | yes | Stream ID |
 | `mode` | string | no | `"tcp"` (default) or `"http"` |
 
-Returns: `StreamPayloadView` with directional segments (hex-encoded for TCP, ASCII for HTTP)
+The result is a `StreamPayloadView` with the native stream ID, endpoints and
+directional segments. Both modes return `data_hex`. HTTP mode encodes the
+TShark ASCII rendering. An empty stream has no segments.
 
 #### `get_certificates`
 
@@ -375,4 +450,22 @@ A typical LLM analysis session:
 
 ---
 
-**Version:** 0.9.0 | **Last updated:** 2026-03-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Version:** 1.0.0-rc.1 | **Last updated:** 2026-12-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+
+## Disk-backed captures
+
+Use `build_index` with a new `index` path and ordered `sources` array to
+opt into private local metadata storage. `verify_index` checks the same
+`index` against its sources. `index_packet` takes `index`, `segment`, original
+`source` path and one-based `frame`. `audit_index` takes `index`, `segment`,
+optional `profile`, `offset` and `limit` (1–1000). Each request opens the
+database independently and retains no packet session. Segment IDs start
+at zero. Use the CLI to replace an index. See the [storage and evidence
+guide](../stakeholders/user.md#index-large-captures).
+
+`query_index` takes `index` and optional `start_ns`, `end_ns` (decimal strings),
+`app`, `process`, `pid`, `name`, `segment`, `stream`, `limit` and `after`. The time
+range includes its lower bound and excludes its upper bound. Pass the
+response’s `next_cursor` as `after` with the same selectors. Inspect `gaps`
+and `unavailable` before drawing conclusions. A hit’s `segment` and
+`frame.frame_number` identify the record for `index_packet`.

@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use fireshark_core::{TrackingPipeline, format_utc};
-use fireshark_dissectors::decode_packet;
+use fireshark_dissectors::CaptureDecoder;
 use fireshark_file::CaptureReader;
 
 use crate::color;
@@ -28,9 +28,10 @@ pub fn run(
     let filter_expr = criteria.filter.map(fireshark_filter::compile).transpose()?;
 
     let reader = CaptureReader::open(path)?;
-    for (index, decoded) in TrackingPipeline::new(reader, decode_packet).enumerate() {
+    for (index, decoded) in TrackingPipeline::new(reader, CaptureDecoder).enumerate() {
         let decoded = match decoded {
             Ok(d) => d,
+            Err(fireshark_core::PipelineError::Frame(error)) => return Err(error.into()),
             Err(e) => {
                 eprintln!("warning: packet {}: {e}", index + 1);
                 continue;
@@ -103,6 +104,7 @@ pub fn run(
             let ts = pkt_summary.timestamp.map(format_utc);
             let pkt = PacketJson {
                 index: index + 1,
+                frame: fireshark_backend::FrameReference::from_frame(decoded.frame()),
                 timestamp: ts,
                 protocol: pkt_summary.protocol,
                 source: pkt_summary.source,

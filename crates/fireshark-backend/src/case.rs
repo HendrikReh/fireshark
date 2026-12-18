@@ -1,0 +1,336 @@
+//! Deterministic, offline case handoff. No paths or commands are read from a case.
+use std::borrow::Cow;
+
+use fireshark_core::{DecodedFrame, Layer, StreamTracker};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+use crate::{AnalyzedCapture, AuditEngine, FrameReference, VALID_PROFILES};
+
+const SCHEMA_VERSION: u32 = 2;
+const ETHERNET_SCHEMA: u32 = 1;
+// Bump whenever rule semantics or thresholds change, including between releases.
+const RULES_VERSION: &str = "native-audit-1";
+// Both the original Ethernet exporter and the first schema 2 builds
+// carried this workspace version.
+const PRE_RC_TOOL: &str = "0.10.0";
+const TOOL_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[derive(Debug, Error)]
+pub enum CaseError {
+    #[error("case requires an original capture read to EOF")]
+    MissingSource,
+    #[error("invalid audit profile {0}")]
+    Profile(String),
+    #[error(transparent)]
+    Filter(#[from] fireshark_filter::FilterError),
+    #[error("unsupported case schema, tool or rule version")]
+    Version,
+    #[error("source SHA-256 mismatch")]
+    SourceChanged,
+    #[error("case replay differs from saved frame map, coverage, rules or findings")]
+    Replay,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CaseQuery {
+    /// Audit profile over the entire capture, or all profiles when omitted.
+    pub profile: Option<String>,
+    /// Independent packet display filter, applied after analysis.
+    pub filter: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CaseManifest {
+    pub schema_version: u32,
+    pub tool_version: String,
+    pub rules_version: String,
+    pub rules: Vec<String>,
+    pub source_sha256: String,
+    pub source_bytes: u64,
+    pub query: CaseQuery,
+    pub frames: Vec<CaseFrame>,
+    pub capture_filters: Vec<CaptureFilter>,
+    /// Null means no loss counters were reported. Counts may overlap.
+    pub drop_reports: Option<Vec<DropReport>>,
+    pub findings: Vec<CaseFinding>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CaptureFilter {
+    pub section_id: u32,
+    pub interface_id: u32,
+    pub record_offset: u64,
+    /// Original if_filter bytes, including the encoding discriminator.
+    pub bytes: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DropReport {
+    pub section_id: u32,
+    pub interface_id: u32,
+    pub record_offset: u64,
+    pub kind: String,
+    pub count: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CaseFrame {
+    pub frame: FrameReference,
+    pub packet_index: Option<usize>,
+    pub stream_id: Option<u32>,
+    pub matches_filter: bool,
+    pub truncated: bool,
+    pub decode_error: Option<String>,
+    pub issues: Vec<CaseIssue>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CaseIssue {
+    pub kind: String,
+    pub offset: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CaseFinding {
+    pub id: String,
+    pub severity: String,
+    pub category: String,
+    pub title: String,
+    pub summary: String,
+    pub evidence: Vec<CaseEvidence>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CaseEvidence {
+    pub description: String,
+    pub frame_numbers: Vec<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CaseVerification {
+    pub verified: bool,
+    pub source_sha256: String,
+    pub frame_count: usize,
+    pub findings: Vec<CaseFinding>,
+}
+
+/// Rebuild the old analysis from retained bytes only if interface scoping or
+/// QUIC dissection could have changed the results. Always leave the active
+/// analysis intact, including for a long-lived MCP session.
+fn legacy_input(capture: &AnalyzedCapture) -> Result<Cow<'_, AnalyzedCapture>, CaseError> {
+    let needs_replay = capture.packets().iter().any(|decoded| {
+        let packet = decoded.packet();
+        decoded
+            .frame()
+            .origin()
+            .is_some_and(|o| o.section_id != 0 || o.interface_id != 0)
+            || match packet.layers().last() {
+                Some(Layer::Quic(_)) => true,
+                // A failed QUIC decode leaves the UDP layer and a decode issue.
+                Some(Layer::Udp(_)) => !packet.issues().is_empty(),
+                _ => false,
+            }
+    });
+    if !needs_replay {
+        return Ok(Cow::Borrowed(capture));
+    }
+    let mut tracker = StreamTracker::new();
+    let mut packets = Vec::with_capacity(capture.packet_count());
+    for decoded in capture.packets() {
+        let frame = decoded.frame();
+        if frame.origin().is_none_or(|o| o.interface.link_type != 1) {
+            return Err(CaseError::Replay);
+        }
+        let packet = fireshark_dissectors::decode_legacy_ethernet(frame.data())
+            .map_err(|_| CaseError::Replay)?;
+        let legacy = DecodedFrame::new(frame.clone(), packet);
+        let id = tracker.assign_legacy(&legacy);
+        packets.push(legacy.with_stream_id(id));
+    }
+    let mut result = AnalyzedCapture::from_packets_with_tracker(packets, tracker);
+    result.source.clone_from(&capture.source);
+    result.decode_failures.clone_from(&capture.decode_failures);
+    Ok(Cow::Owned(result))
+}
+
+impl CaseManifest {
+    pub fn export(capture: &AnalyzedCapture, query: CaseQuery) -> Result<Self, CaseError> {
+        let source = capture.source.as_ref().ok_or(CaseError::MissingSource)?;
+        if let Some(profile) = &query.profile
+            && !VALID_PROFILES.contains(&profile.as_str())
+        {
+            return Err(CaseError::Profile(profile.clone()));
+        }
+        let filter = query
+            .filter
+            .as_deref()
+            .map(fireshark_filter::compile)
+            .transpose()?;
+        let mut frames = Vec::with_capacity(capture.packet_count() + capture.decode_failures.len());
+        for (index, packet) in capture.packets().iter().enumerate() {
+            let frame =
+                FrameReference::from_frame(packet.frame()).ok_or(CaseError::MissingSource)?;
+            frames.push(CaseFrame {
+                truncated: frame.captured_len < frame.original_len,
+                frame,
+                packet_index: Some(index),
+                stream_id: packet.stream_id(),
+                matches_filter: filter
+                    .as_ref()
+                    .is_none_or(|expr| fireshark_filter::matches(expr, packet)),
+                decode_error: None,
+                issues: packet
+                    .packet()
+                    .issues()
+                    .iter()
+                    .map(|issue| CaseIssue {
+                        kind: issue.kind().to_string(),
+                        offset: issue.offset(),
+                    })
+                    .collect(),
+            });
+        }
+        for (frame, error) in &capture.decode_failures {
+            frames.push(CaseFrame {
+                truncated: frame.captured_len < frame.original_len,
+                frame: frame.clone(),
+                packet_index: None,
+                stream_id: None,
+                matches_filter: false,
+                decode_error: Some(error.clone()),
+                issues: Vec::new(),
+            });
+        }
+        if !capture.decode_failures.is_empty() {
+            frames.sort_unstable_by_key(|row| row.frame.frame_number);
+        }
+        let (findings, rules) = AuditEngine::run_with_rules(capture, query.profile.as_deref());
+        let findings = findings
+            .into_iter()
+            .map(|finding| CaseFinding {
+                id: finding.id,
+                severity: finding.severity,
+                category: finding.category,
+                title: finding.title,
+                summary: finding.summary,
+                evidence: finding
+                    .evidence
+                    .into_iter()
+                    .map(|e| CaseEvidence {
+                        description: e.description,
+                        frame_numbers: capture.frame_numbers(&e.packet_indexes),
+                    })
+                    .collect(),
+            })
+            .collect();
+        let capture_filters = source
+            .reports
+            .filters
+            .iter()
+            .map(|r| CaptureFilter {
+                section_id: r.section_id,
+                interface_id: r.interface_id,
+                record_offset: r.record_offset,
+                bytes: r.value.clone(),
+            })
+            .collect();
+        let drop_reports = source
+            .reports
+            .drops
+            .iter()
+            .map(|r| DropReport {
+                section_id: r.section_id,
+                interface_id: r.interface_id,
+                record_offset: r.record_offset,
+                kind: r.value.0.into(),
+                count: r.value.1.to_string(),
+            })
+            .collect::<Vec<_>>();
+        Ok(Self {
+            schema_version: SCHEMA_VERSION,
+            tool_version: TOOL_VERSION.into(),
+            rules_version: RULES_VERSION.into(),
+            rules: rules.into_iter().map(String::from).collect(),
+            source_sha256: source.sha256.clone(),
+            source_bytes: source.bytes,
+            query,
+            frames,
+            findings,
+            capture_filters,
+            drop_reports: (!drop_reports.is_empty()).then_some(drop_reports),
+        })
+    }
+
+    pub fn verify(&self, capture: &AnalyzedCapture) -> Result<CaseVerification, CaseError> {
+        let supported = matches!(
+            (self.schema_version, self.tool_version.as_str()),
+            (ETHERNET_SCHEMA, PRE_RC_TOOL) | (SCHEMA_VERSION, PRE_RC_TOOL | TOOL_VERSION)
+        );
+        if !supported || self.rules_version != RULES_VERSION {
+            return Err(CaseError::Version);
+        }
+        let source = capture.source.as_ref().ok_or(CaseError::MissingSource)?;
+        if source.sha256 != self.source_sha256 || source.bytes != self.source_bytes {
+            return Err(CaseError::SourceChanged);
+        }
+        let input = if self.schema_version == ETHERNET_SCHEMA {
+            legacy_input(capture)?
+        } else {
+            Cow::Borrowed(capture)
+        };
+        let mut replay = Self::export(&input, self.query.clone())?;
+        // Compare with the validated producer label while recomputing
+        // all evidence, including the original rule set and source digest.
+        replay.tool_version.clone_from(&self.tool_version);
+        // Project the fresh result onto the evidence actually saved by v0.11.
+        // Leave the supplied manifest untouched. A changed coordinate, query
+        // result, stream assignment, rule or finding must still fail comparison.
+        if self.schema_version == ETHERNET_SCHEMA {
+            replay.schema_version = ETHERNET_SCHEMA;
+            for row in &mut replay.frames {
+                let frame = &mut row.frame;
+                if frame.link_type != 1 {
+                    return Err(CaseError::Replay);
+                }
+                frame.interface_name = None;
+                frame.process = Default::default();
+                frame.effective_process = Default::default();
+                frame.direction = Default::default();
+                frame.flow_id = None;
+                frame.service_class = None;
+                frame.metadata_flags = None;
+                frame.trace_tag = None;
+            }
+        }
+        // The digest identifies a source even if the recipient renamed the file.
+        // Keep the original display label consistent across every exported record.
+        if let Some(first) = self.frames.first() {
+            if first.frame.source.len() > 1024 {
+                return Err(CaseError::Replay);
+            }
+            for row in &mut replay.frames {
+                row.frame.source.clone_from(&first.frame.source);
+            }
+        }
+        if &replay != self {
+            return Err(CaseError::Replay);
+        }
+        Ok(CaseVerification {
+            verified: true,
+            source_sha256: replay.source_sha256,
+            frame_count: replay.frames.len(),
+            findings: replay.findings,
+        })
+    }
+}

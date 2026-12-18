@@ -152,7 +152,16 @@ pub struct HttpLayer {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuicLayer {
+    pub version: u32,
+    pub packet_type: &'static str,
+    pub source_id: String,
+    pub destination_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Layer {
+    Quic(QuicLayer),
     Unknown,
     Ethernet(EthernetLayer),
     Arp(ArpLayer),
@@ -187,6 +196,7 @@ impl Layer {
             Self::Udp(_) => "UDP",
             Self::Icmp(_) => "ICMP",
             Self::Dns(_) => "DNS",
+            Self::Quic(_) => "QUIC",
             Self::TlsClientHello(_) => "TLS",
             Self::TlsServerHello(_) => "TLS",
             Self::Http(_) => "HTTP",

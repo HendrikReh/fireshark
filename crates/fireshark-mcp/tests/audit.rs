@@ -296,35 +296,20 @@ fn destination_for_packet(capture: &AnalyzedCapture, index: usize) -> String {
 }
 
 #[test]
-fn audit_flags_cleartext_ftp() {
-    let capture =
-        AnalyzedCapture::from_packets(vec![tcp_packet("10.0.0.1", "10.0.0.2", 21, Vec::new())]);
-
-    let findings = AuditEngine::audit(&capture);
-
-    let finding = findings
-        .iter()
-        .find(|f| f.category == "cleartext_credentials")
-        .expect("cleartext_credentials finding");
-    assert_eq!(finding.id, "cleartext-ftp");
-    assert_eq!(finding.severity, "high");
-    assert!(finding.title.contains("FTP"));
-}
-
-#[test]
-fn audit_flags_cleartext_telnet() {
-    let capture =
-        AnalyzedCapture::from_packets(vec![tcp_packet("10.0.0.1", "10.0.0.2", 23, Vec::new())]);
-
-    let findings = AuditEngine::audit(&capture);
-
-    let finding = findings
-        .iter()
-        .find(|f| f.category == "cleartext_credentials")
-        .expect("cleartext_credentials finding");
-    assert_eq!(finding.id, "cleartext-telnet");
-    assert_eq!(finding.severity, "high");
-    assert!(finding.title.contains("Telnet"));
+fn service_ports_alone_do_not_establish_cleartext_traffic() {
+    for port in [21, 23, 80, 110, 143] {
+        let capture = AnalyzedCapture::from_packets(vec![tcp_packet(
+            "10.0.0.1",
+            "10.0.0.2",
+            port,
+            Vec::new(),
+        )]);
+        assert!(
+            AuditEngine::audit(&capture)
+                .iter()
+                .all(|f| !f.category.starts_with("cleartext"))
+        );
+    }
 }
 
 #[test]
@@ -684,6 +669,7 @@ fn audit_security_profile_returns_only_security_categories() {
         "scan_activity",
         "suspicious_ports",
         "cleartext_credentials",
+        "cleartext_protocol",
         "connection_anomaly",
     ];
 

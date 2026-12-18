@@ -6,11 +6,16 @@
 //! CLI and MCP can share analysis logic without the CLI depending on
 //! MCP internals.
 
+mod reference;
+pub use reference::{DirectionView, FrameReference, ProcessIdentity};
 pub mod analysis;
 pub mod audit;
 mod backend;
 mod capture;
+pub mod case;
 pub mod compare;
+pub mod history;
+pub mod index;
 mod native;
 pub mod reassembly;
 mod tshark;

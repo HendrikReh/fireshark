@@ -4,6 +4,409 @@ use assert_cmd::cargo::cargo_bin;
 use rmcp::{ServiceExt, model::CallToolRequestParams, transport::TokioChildProcess};
 use tokio::process::Command;
 
+fn request(name: &'static str, args: serde_json::Value) -> CallToolRequestParams {
+    CallToolRequestParams {
+        name: name.into(),
+        arguments: args.as_object().cloned(),
+        meta: None,
+        task: None,
+    }
+}
+
+#[tokio::test]
+async fn packet_controls_obey_server_export_permission_and_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let policy = dir.path().join("policy");
+    let key = dir.path().join("key");
+    let path = dir.path().join("export.pcapng");
+    fireshark_monitor::keygen(&key).unwrap();
+    let source = support::repo_root().join("fixtures/smoke/apple-history.pcapng");
+    std::fs::write(
+        &policy,
+        serde_json::to_vec(&serde_json::json!({
+            "directory":dir.path().join("data"),"duration_secs":30,"snaplen":512,
+            "source":{"kind":"replay","path":source,"delay_ms":100},
+            "packets":{"max_bytes":131072,"max_age_secs":120,"segment_bytes":4096,
+                "rotate_secs":10,"key_file":key,"export_path":path}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    for allow in [false, true] {
+        let mut cmd = Command::new(cargo_bin("fireshark-mcp"));
+        cmd.arg("--monitor-grant")
+            .arg(&policy)
+            .arg("--allow-packets");
+        if allow {
+            cmd.arg("--allow-export");
+        }
+        let client = ().serve(TokioChildProcess::new(cmd).unwrap()).await.unwrap();
+        let range = serde_json::json!({"start_ms":0,"end_ms":4102444800000u64});
+        if !allow {
+            client
+                .call_tool(request("start_monitor", serde_json::json!({})))
+                .await
+                .unwrap();
+            client
+                .call_tool(request("stop_monitor", serde_json::json!({})))
+                .await
+                .unwrap();
+            client
+                .call_tool(request("pin_incident", range.clone()))
+                .await
+                .unwrap();
+            let window = client
+                .call_tool(request("packet_window", serde_json::json!({})))
+                .await
+                .unwrap()
+                .structured_content
+                .unwrap();
+            assert_eq!(window["segments"][0]["pinned"], true);
+        }
+        let result = client.call_tool(request("export_incident", range)).await;
+        assert_eq!(result.is_ok(), allow);
+        assert_eq!(path.exists(), allow);
+        client.cancel().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn monitoring_uses_only_an_operator_grant_and_start_is_one_shot() {
+    let dir = tempfile::tempdir().unwrap();
+    let policy = dir.path().join("policy");
+    let source = support::repo_root().join("fixtures/smoke/apple-history.pcapng");
+    std::fs::write(
+        &policy,
+        serde_json::to_vec(&serde_json::json!({
+            "flows":{"max_bytes":65536,"max_age_secs":3600},
+            "directory":dir.path().join("monitor"),"duration_secs":10,"snaplen":128,
+            "source":{"kind":"replay","path":source,"delay_ms":400}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
+    let client = ().serve(transport).await.unwrap();
+    let start = || request("start_monitor", serde_json::json!({}));
+    assert!(client.call_tool(start()).await.is_err());
+    client.cancel().await.unwrap();
+
+    let mut cmd = Command::new(cargo_bin("fireshark-mcp"));
+    cmd.arg("--monitor-grant").arg(&policy);
+    let client = ().serve(TokioChildProcess::new(cmd).unwrap()).await.unwrap();
+    std::fs::write(&policy, b"{}").unwrap();
+    let s = client
+        .call_tool(start())
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(s["live"], false);
+    let state = client
+        .call_tool(request("monitor_status", serde_json::json!({})))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(state["id"], s["id"]);
+    let stop = client
+        .call_tool(request("stop_monitor", serde_json::json!({})))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(stop["state"], "stopped");
+    let page = client
+        .call_tool(request("monitor_flows", serde_json::json!({"limit":1})))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(page["rows"][0]["process"]["pid"], 7);
+    assert!(client.call_tool(start()).await.is_err());
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn index_operations_work_without_opening_a_packet_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("index");
+    let source = support::repo_root().join("fixtures/smoke/apple-processes.pcapng");
+    let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
+    let client = ().serve(transport).await.unwrap();
+    let build = client
+        .call_tool(request(
+            "build_index",
+            serde_json::json!({"index":db,"sources":[source]}),
+        ))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    let verify = client
+        .call_tool(request("verify_index", serde_json::json!({"index":db})))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(build, verify);
+    let page = client
+        .call_tool(request(
+            "query_index",
+            serde_json::json!({"index":db,"app":"Trace","pid":41,"limit":1}),
+        ))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(page["hits"][0]["frame"]["frame_number"], 1);
+    let next = client
+        .call_tool(request(
+            "query_index",
+            serde_json::json!({"index":db,"app":"Trace","pid":41,"after":page["next_cursor"]}),
+        ))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(next["hits"][0]["frame"]["frame_number"], 2);
+    assert!(next["next_cursor"].is_null());
+    assert_eq!(build["segments"][0]["frames"], 4);
+    let audit = client
+        .call_tool(request(
+            "audit_index",
+            serde_json::json!({"index":db,"segment":0,"limit":1}),
+        ))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(audit["next_offset"], 1);
+    assert_eq!(
+        audit["findings"][0]["frame_numbers"],
+        serde_json::json!([1, 2, 3])
+    );
+    let detail = client
+        .call_tool(request(
+            "index_packet",
+            serde_json::json!({"index":db,"source":source,"segment":0,"frame":4}),
+        ))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(detail["stream_id"], 1);
+    assert_eq!(detail["frame"]["process"]["name"], "NewProcess");
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn process_history_links_an_app_to_its_original_frames() {
+    let path = support::repo_root().join("fixtures/smoke/apple-history.pcapng");
+    let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
+    let client = ().serve(transport).await.unwrap();
+    let opened = client
+        .call_tool(request("open_capture", serde_json::json!({"path":path})))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    let session = &opened["session_id"];
+    let result = client
+        .call_tool(request(
+            "process_history",
+            serde_json::json!({"session_id":session,"app":"Trace","role":"effective"}),
+        ))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(result["total_connections"], 1);
+    let row = &result["connections"][0];
+    assert_eq!(row["frame_numbers"], serde_json::json!([3, 5, 6]));
+    assert_eq!(row["dns_candidates"].as_array().unwrap().len(), 2);
+    assert_eq!(row["outcome"], "reset_observed");
+    let detail = client
+        .call_tool(request(
+            "get_packet",
+            serde_json::json!({"session_id":session,"packet_index":row["packet_indexes"][1]}),
+        ))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(
+        detail["frame"]["frame_number"],
+        row["tls"][0]["frame_number"]
+    );
+    assert_eq!(
+        detail["frame"]["effective_process"],
+        row["effective_process"]
+    );
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn case_replays_the_open_snapshot_and_detects_a_changed_source_on_reopen() {
+    let path = support::repo_root().join("fixtures/smoke/cleartext-observations.pcap");
+    let input = tempfile::NamedTempFile::new().unwrap();
+    let mut bytes = std::fs::read(path).unwrap();
+    std::fs::write(input.path(), &bytes).unwrap();
+    let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
+    let client = ().serve(transport).await.unwrap();
+    let open = || request("open_capture", serde_json::json!({"path": input.path()}));
+    let opened = client
+        .call_tool(open())
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    let session = &opened["session_id"];
+    let export = || {
+        request(
+            "export_case",
+            serde_json::json!({"session_id":session,"profile":"security","filter":"tcp"}),
+        )
+    };
+    let manifest = client
+        .call_tool(export())
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(manifest["findings"].as_array().unwrap().len(), 7);
+    assert_eq!(
+        manifest["source_sha256"],
+        "2d9514f65d53eab3b1c84abdee1ce03ce3ba230c49daa8ba60c1837350bbecbd"
+    );
+    let escalation = client.call_tool(request("escalate_finding",serde_json::json!({
+        "session_id":session, "finding_id":manifest["findings"][0]["id"], "notes":"private note"
+    }))).await.unwrap().structured_content.unwrap();
+    assert_eq!(escalation["escalated"], true);
+    bytes[24] ^= 1;
+    std::fs::write(input.path(), bytes).unwrap();
+    let after = client
+        .call_tool(export())
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(manifest, after);
+    let verify = |session: &serde_json::Value| {
+        request(
+            "verify_case",
+            serde_json::json!({"session_id":session,"manifest":manifest}),
+        )
+    };
+    let replay = client
+        .call_tool(verify(session))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(replay["findings"], manifest["findings"]);
+    let reopened = client
+        .call_tool(open())
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    let error = client
+        .call_tool(verify(&reopened["session_id"]))
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("SHA-256"), "{error}");
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn reused_tuple_is_separate_in_mcp_streams_and_payloads() {
+    let path = support::repo_root().join("fixtures/smoke/reused-tcp.pcap");
+    let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
+    let client = ().serve(transport).await.unwrap();
+    let opened = client
+        .call_tool(request("open_capture", serde_json::json!({"path":path})))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    for (id, expected) in [(0, vec![1, 2]), (1, vec![3])] {
+        let args = serde_json::json!({"session_id":opened["session_id"],"stream_id":id});
+        let stream = client
+            .call_tool(request("get_stream", args.clone()))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        let numbers = stream["packets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["frame"]["frame_number"].as_u64().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(numbers, expected);
+        if fireshark_tshark::is_available() {
+            let payload = client
+                .call_tool(request("get_stream_payload", args))
+                .await
+                .unwrap()
+                .structured_content
+                .unwrap();
+            assert_eq!(payload["stream_id"], id);
+            assert_eq!(payload["segments"], serde_json::json!([]));
+        }
+    }
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn payload_uses_the_open_session_stream_even_if_the_file_changes() {
+    if !fireshark_tshark::is_available() {
+        return;
+    }
+    let fixture = support::repo_root().join("fixtures/smoke/mixed-streams.pcapng");
+    let input = tempfile::NamedTempFile::new().unwrap();
+    std::fs::copy(fixture, input.path()).unwrap();
+    let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
+    let client = ().serve(transport).await.unwrap();
+    let opened = client
+        .call_tool(request(
+            "open_capture",
+            serde_json::json!({"path": input.path()}),
+        ))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    let session = opened["session_id"].as_str().unwrap();
+    let payload = |id: u32| {
+        request(
+            "get_stream_payload",
+            serde_json::json!({"session_id": session, "stream_id": id}),
+        )
+    };
+    let handshake = client
+        .call_tool(payload(1))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(handshake["server"], "212.58.226.142:80");
+    assert_eq!(handshake["segments"], serde_json::json!([]));
+
+    std::fs::write(input.path(), b"replaced").unwrap();
+    let data = client
+        .call_tool(payload(2))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(data["stream_id"], 2);
+    assert_eq!(data["server"], "10.3.71.7:1043");
+    assert_eq!(data["segments"][0]["data_len"], 648);
+    client.cancel().await.unwrap();
+}
+
 #[tokio::test]
 async fn stdio_server_handles_open_capture_tool() {
     let fixture = support::repo_root().join("fixtures/smoke/minimal.pcap");

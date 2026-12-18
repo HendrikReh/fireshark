@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use colored::Colorize;
-use fireshark_backend::{AnalyzedCapture, AuditEngine, VALID_PROFILES};
+use fireshark_backend::{VALID_PROFILES, index::Index};
 
 use crate::json::FindingJson;
 
@@ -23,11 +23,29 @@ pub fn run(
         .into());
     }
 
-    let capture = AnalyzedCapture::open_with_limit(path, max_packets)?;
-    let findings = AuditEngine::audit_with_profile(&capture, profile);
-
-    if json {
-        for finding in &findings {
+    let dir = tempfile::tempdir()?;
+    let db = Index::build_with(
+        &dir.path().join("audit.sqlite"),
+        &[path.to_owned()],
+        false,
+        Some(max_packets),
+        |_, _| {},
+    )?;
+    let mut high_count = 0usize;
+    let mut medium_count = 0usize;
+    let mut low_count = 0usize;
+    let mut total = 0usize;
+    if !json {
+        println!("Security Audit");
+        println!("{}", "\u{2500}".repeat(38));
+    }
+    db.visit_findings(0, profile, |finding| {
+        total += 1;
+        if json {
+            let mut frames = Vec::new();
+            for e in &finding.evidence {
+                frames.extend(db.frame_numbers(0, &e.packet_indexes)?);
+            }
             let evidence_count: usize = finding
                 .evidence
                 .iter()
@@ -39,28 +57,13 @@ pub fn run(
                 category: finding.category.clone(),
                 title: finding.title.clone(),
                 evidence_count,
+                frame_numbers: frames,
                 escalated: finding.escalated,
                 notes: finding.notes.clone(),
             };
-            println!("{}", serde_json::to_string(&f).unwrap());
+            println!("{}", serde_json::to_string(&f)?);
+            return Ok(true);
         }
-        return Ok(());
-    }
-
-    println!("Security Audit");
-    println!("{}", "\u{2500}".repeat(38));
-
-    if findings.is_empty() {
-        println!();
-        println!("No findings.");
-        return Ok(());
-    }
-
-    let mut high_count = 0usize;
-    let mut medium_count = 0usize;
-    let mut low_count = 0usize;
-
-    for finding in &findings {
         println!();
 
         let severity_upper = finding.severity.to_uppercase();
@@ -95,10 +98,16 @@ pub fn run(
         for evidence in &finding.evidence {
             println!("  Evidence: {} packets", evidence.packet_indexes.len());
         }
+        Ok(true)
+    })?;
+    if json {
+        return Ok(());
     }
-
     println!();
-
+    if total == 0 {
+        println!("No findings.");
+        return Ok(());
+    }
     let mut parts = Vec::new();
     if high_count > 0 {
         parts.push(format!("{high_count} high"));
@@ -110,7 +119,7 @@ pub fn run(
         parts.push(format!("{low_count} low"));
     }
 
-    println!("{} findings ({})", findings.len(), parts.join(", "));
+    println!("{} findings ({})", total, parts.join(", "));
 
     Ok(())
 }

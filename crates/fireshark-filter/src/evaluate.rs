@@ -36,6 +36,7 @@ fn has_protocol(protocol: &Protocol, decoded: &DecodedFrame) -> bool {
             Protocol::Tls => {
                 matches!(layer, Layer::TlsClientHello(_) | Layer::TlsServerHello(_))
             }
+            Protocol::Quic => matches!(layer, Layer::Quic(_)),
             Protocol::Http => matches!(layer, Layer::Http(_)),
         })
 }

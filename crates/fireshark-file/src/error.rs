@@ -1,10 +1,11 @@
 use thiserror::Error;
 
-use pcap_file::DataLink;
-
 /// Errors that can occur when opening or reading a capture file.
 #[derive(Debug, Error)]
 pub enum CaptureError {
+    #[error("capture exceeds the metadata limit for drop reports or capture filters")]
+    TooManyReports,
+
     #[error("failed to read capture file")]
     Io(#[from] std::io::Error),
 
@@ -16,7 +17,4 @@ pub enum CaptureError {
 
     #[error("unsupported capture file format")]
     UnsupportedFormat,
-
-    #[error("unsupported capture link type: {datalink:?}")]
-    UnsupportedLinkType { datalink: DataLink },
 }

@@ -2,60 +2,57 @@ name: Release
 
 on:
   push:
-    tags:
-      - "v*"
+    tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag to release (e.g. v0.5.1)"
+        description: "Expected version tag (e.g. v1.0.0-rc.1)"
+        type: string
         required: true
+      publish:
+        description: "Publish from the existing tag instead of verifying the selected commit"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 jobs:
   release:
-    name: Build and release (macOS ARM64)
+    name: Package and verify (macOS ARM64)
     runs-on: macos-latest
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      PUBLISH: ${{ github.event_name == 'push' || inputs.publish }}
     steps:
-      - name: Determine tag
-        id: tag
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          INPUT_TAG: ${{ github.event.inputs.tag }}
-          GIT_REF: ${{ github.ref }}
+      - name: Validate release tag
         run: |
-          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            echo "tag=$INPUT_TAG" >> "$GITHUB_OUTPUT"
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.PUBLISH == 'true' && format('refs/tags/{0}', env.TAG) || github.sha }}
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build and verify the app and command-line tools
+        run: |
+          echo "Packaging $(git rev-parse HEAD) for $TAG"
+          bash scripts/package_macos.sh "$TAG"
+
+      - name: Publish the verified archives
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=(--verify-tag --title "Fireshark $TAG")
+          if [[ "$TAG" == *-* ]]; then flags+=(--prerelease --latest=false); fi
+          if [[ -f "docs/releases/$TAG.md" ]]; then
+            flags+=(--notes-file "docs/releases/$TAG.md")
           else
-            echo "tag=${GIT_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+            flags+=(--generate-notes)
           fi
-
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ steps.tag.outputs.tag }}
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Build release binaries
-        run: cargo build --release -p fireshark-cli -p fireshark-mcp
-
-      - name: Package artifact
-        env:
-          VERSION: ${{ steps.tag.outputs.tag }}
-        run: |
-          ARCHIVE="fireshark-${VERSION}-aarch64-apple-darwin.zip"
-          zip -j "${ARCHIVE}" \
-            target/release/fireshark \
-            target/release/fireshark-mcp \
-            LICENSE
-          echo "ARCHIVE=${ARCHIVE}" >> "$GITHUB_ENV"
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.tag.outputs.tag }}
-          generate_release_notes: true
-          files: ${{ env.ARCHIVE }}
+          gh release create "$TAG" "${flags[@]}" \
+            "target/dist/Fireshark-$TAG-macOS-arm64.zip" \
+            "target/dist/fireshark-$TAG-aarch64-apple-darwin.zip" target/dist/SHA256SUMS

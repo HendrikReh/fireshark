@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use fireshark_backend::{BackendCapture, BackendKind};
 use fireshark_core::{TrackingPipeline, format_utc};
-use fireshark_dissectors::decode_packet;
+use fireshark_dissectors::CaptureDecoder;
 use fireshark_file::CaptureReader;
 
 use crate::color;
@@ -54,9 +54,10 @@ fn run_native(
     let filter_expr = filter.map(fireshark_filter::compile).transpose()?;
 
     let reader = CaptureReader::open(path)?;
-    for (index, decoded) in TrackingPipeline::new(reader, decode_packet).enumerate() {
+    for (index, decoded) in TrackingPipeline::new(reader, CaptureDecoder).enumerate() {
         let decoded = match decoded {
             Ok(d) => d,
+            Err(fireshark_core::PipelineError::Frame(error)) => return Err(error.into()),
             Err(e) => {
                 eprintln!("warning: packet {}: {e}", index + 1);
                 continue;
@@ -75,6 +76,7 @@ fn run_native(
             let ts = summary.timestamp.map(format_utc);
             let pkt = PacketJson {
                 index: index + 1,
+                frame: fireshark_backend::FrameReference::from_frame(decoded.frame()),
                 timestamp: ts,
                 protocol: summary.protocol,
                 source: summary.source,
@@ -115,6 +117,7 @@ fn run_tshark(
             let ts = packet.summary.timestamp.map(format_utc);
             let pkt = PacketJson {
                 index: packet.index + 1,
+                frame: None,
                 timestamp: ts,
                 protocol: packet.summary.protocol.clone(),
                 source: packet.summary.source.clone(),

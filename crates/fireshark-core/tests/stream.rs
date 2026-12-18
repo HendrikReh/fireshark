@@ -13,6 +13,71 @@ fn decoded_from_bytes(bytes: &[u8]) -> DecodedFrame {
     DecodedFrame::new(frame, packet)
 }
 
+fn track_segments(segments: &[(bool, u8, u32, u32)]) -> Vec<u32> {
+    let template = std::fs::read(fixture("bytes/ethernet_ipv4_tcp.bin")).unwrap();
+    let mut tracker = StreamTracker::new();
+    let mut ids = Vec::new();
+    for &(reverse, flags, seq, ack) in segments {
+        let mut bytes = template.clone();
+        if reverse {
+            bytes[26..34].rotate_left(4);
+            bytes[34..38].rotate_left(2);
+        }
+        bytes[38..42].copy_from_slice(&seq.to_be_bytes());
+        bytes[42..46].copy_from_slice(&ack.to_be_bytes());
+        bytes[47] = flags;
+        ids.push(tracker.assign(&decoded_from_bytes(&bytes)).unwrap());
+    }
+    assert_eq!(
+        tracker
+            .streams()
+            .iter()
+            .map(|s| s.packet_count)
+            .sum::<usize>(),
+        segments.len()
+    );
+    ids
+}
+
+#[test]
+fn separates_new_openers_and_preserves_syn_retransmissions() {
+    assert_eq!(
+        track_segments(&[
+            (false, 2, 7, 0),
+            (false, 2, 7, 0),
+            (true, 18, 53, 8),
+            (true, 18, 53, 8),
+            (false, 16, 8, 54),
+            (false, 2, 7, 0),
+            (false, 2, 9, 0),
+            (true, 4, 0, 0),
+            (false, 2, 9, 0),
+            (false, 17, 10, 0),
+            (true, 16, 0, 11),
+            (true, 2, 44, 0)
+        ]),
+        [0, 0, 0, 0, 0, 0, 1, 1, 2, 2, 2, 3]
+    );
+}
+
+#[test]
+fn partial_connections_and_syn_ack_first_keep_directional_sequence_evidence() {
+    assert_eq!(
+        track_segments(&[
+            (false, 16, 90, 90),
+            (true, 16, 90, 90),
+            (true, 18, 100, 0),
+            (false, 2, u32::MAX, 0),
+            (true, 18, 100, 0),
+            (false, 2, 50, 0),
+            (true, 2, 90, 0),
+            (false, 18, 50, 91),
+            (true, 18, 1000, 51)
+        ]),
+        [0, 0, 1, 1, 1, 2, 2, 2, 3]
+    );
+}
+
 /// Helper: build a DecodedFrame from raw bytes with a timestamp.
 fn decoded_from_bytes_ts(bytes: &[u8], ts: Duration) -> DecodedFrame {
     let packet = decode_packet(bytes).unwrap();

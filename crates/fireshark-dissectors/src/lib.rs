@@ -1,11 +1,15 @@
-//! Protocol dissectors for Ethernet-framed packet decoding.
+//! Protocol dissectors for Ethernet, loopback and raw IP frames.
 //!
-//! The main entry point is [`decode_packet`], which chains dissectors from
+//! Use [`decode_frame`] for captures or [`decode_packet`] for bytes starting at
 //! Ethernet through network (IPv4/IPv6/ARP) to transport (TCP/UDP/ICMP) layers.
 //! Each dissector validates its header, extracts typed fields, and reports
 //! decode issues (truncation, malformation) rather than panicking.
 
+mod link;
+pub use link::{CaptureDecodeError, CaptureDecoder, decode_frame, decode_frame_into};
+
 mod arp;
+mod cleartext;
 mod dns;
 mod error;
 mod ethernet;
@@ -13,6 +17,7 @@ mod http;
 mod icmp;
 mod ipv4;
 mod ipv6;
+mod quic;
 mod tcp;
 mod tls;
 mod udp;
@@ -21,7 +26,7 @@ pub use error::DecodeError;
 
 use std::net::{Ipv4Addr, Ipv6Addr};
 
-use fireshark_core::{DecodeIssue, Layer, LayerSpan, Packet};
+use fireshark_core::{CleartextObservation, DecodeIssue, Layer, LayerSpan, Packet};
 
 /// Internal result from network-layer dissectors (IPv4, IPv6).
 ///
@@ -52,23 +57,72 @@ pub(crate) struct NetworkPayload<'a> {
     pub(crate) is_fragmented: bool,
 }
 
+#[derive(Clone, Copy)]
+enum DecodeProfile {
+    Current,
+    LegacyEthernet,
+}
+
 pub fn decode_packet(bytes: &[u8]) -> Result<Packet, DecodeError> {
+    decode_ethernet(bytes, DecodeProfile::Current, Vec::new(), Vec::new())
+}
+
+/// Reproduce Ethernet dissection before QUIC was introduced, including all
+/// transport checksums and DNS issues. Used only when verifying schema 1 cases.
+pub fn decode_legacy_ethernet(bytes: &[u8]) -> Result<Packet, DecodeError> {
+    decode_ethernet(bytes, DecodeProfile::LegacyEthernet, Vec::new(), Vec::new())
+}
+
+fn decode_ethernet(
+    bytes: &[u8],
+    profile: DecodeProfile,
+    mut layers: Vec<Layer>,
+    mut spans: Vec<LayerSpan>,
+) -> Result<Packet, DecodeError> {
     let (ethernet, payload) = ethernet::parse(bytes)?;
     let ether_type = ethernet.ether_type;
-    let mut layers = vec![Layer::Ethernet(ethernet)];
-    let mut spans = vec![LayerSpan {
+    // The common Ethernet/IP path grows to a transport and often an
+    // application layer. Allocate both parallel arrays once on this path.
+    let capacity = match ether_type {
+        ipv4::ETHER_TYPE | ipv6::ETHER_TYPE => 4,
+        arp::ETHER_TYPE => 2,
+        _ => 1,
+    };
+    layers.reserve_exact(capacity);
+    layers.push(Layer::Ethernet(ethernet));
+    spans.reserve_exact(capacity);
+    spans.push(LayerSpan {
         offset: 0,
         len: ethernet::HEADER_LEN,
-    }];
+    });
+    Ok(network_packet(
+        payload,
+        ether_type,
+        ethernet::HEADER_LEN,
+        layers,
+        spans,
+        profile,
+    ))
+}
+
+fn network_packet(
+    payload: &[u8],
+    ether_type: u16,
+    offset: usize,
+    mut layers: Vec<Layer>,
+    mut spans: Vec<LayerSpan>,
+    profile: DecodeProfile,
+) -> Packet {
     let mut issues = Vec::new();
+    let mut observation = None;
 
     match ether_type {
         arp::ETHER_TYPE => {
             append_layer_with_span(
-                arp::parse(payload, ethernet::HEADER_LEN),
-                ethernet::HEADER_LEN,
+                arp::parse(payload, offset),
+                offset,
                 LayerSpan {
-                    offset: ethernet::HEADER_LEN,
+                    offset,
                     len: arp::HEADER_LEN,
                 },
                 &mut layers,
@@ -77,27 +131,29 @@ pub fn decode_packet(bytes: &[u8]) -> Result<Packet, DecodeError> {
             );
         }
         ipv4::ETHER_TYPE => {
-            append_network_layer(
-                ipv4::parse(payload, ethernet::HEADER_LEN),
-                ethernet::HEADER_LEN,
+            observation = append_network_layer(
+                ipv4::parse(payload, offset),
+                offset,
                 &mut layers,
                 &mut spans,
                 &mut issues,
+                profile,
             );
         }
         ipv6::ETHER_TYPE => {
-            append_network_layer(
-                ipv6::parse(payload, ethernet::HEADER_LEN),
-                ethernet::HEADER_LEN,
+            observation = append_network_layer(
+                ipv6::parse(payload, offset),
+                offset,
                 &mut layers,
                 &mut spans,
                 &mut issues,
+                profile,
             );
         }
         _ => {}
     }
 
-    Ok(Packet::with_spans(layers, issues, spans))
+    Packet::with_spans(layers, issues, spans).with_cleartext(observation)
 }
 
 fn append_layer_with_span(
@@ -270,7 +326,8 @@ fn append_network_layer(
     layers: &mut Vec<Layer>,
     spans: &mut Vec<LayerSpan>,
     issues: &mut Vec<DecodeIssue>,
-) {
+    profile: DecodeProfile,
+) -> Option<CleartextObservation> {
     match layer {
         Ok(NetworkPayload {
             layer,
@@ -301,7 +358,7 @@ fn append_network_layer(
             spans.push(network_span);
             issues.extend(network_issues);
             if payload.is_empty() || is_non_initial_fragment {
-                return;
+                return None;
             }
             let parse_transport =
                 |result: Result<Layer, DecodeError>,
@@ -422,6 +479,18 @@ fn append_network_layer(
                                 issues.push(DecodeIssue::malformed(transport_end));
                             }
                         }
+                    } else if !is_tcp
+                        && matches!(profile, DecodeProfile::Current)
+                        && quic::candidate(app_payload)
+                    {
+                        append_layer_with_span(
+                            quic::parse(app_payload, transport_end),
+                            transport_end,
+                            app_span,
+                            layers,
+                            spans,
+                            issues,
+                        );
                     } else if is_tcp
                         && app_payload.len() >= 9
                         && app_payload[0] == 0x16
@@ -452,6 +521,9 @@ fn append_network_layer(
                             issues,
                         );
                     }
+                    if is_tcp && !is_fragmented {
+                        return cleartext::observe(layers.last()?, dst_port, app_payload);
+                    }
                 }
             }
         }
@@ -469,4 +541,5 @@ fn append_network_layer(
             );
         }
     }
+    None
 }

@@ -1,10 +1,12 @@
 [workspace.package]
-version = "0.10.0"
+version = "1.0.0-rc.1"
 edition = "2024"
 license-file = "LICENSE"
 
 [workspace]
 members = [
+    "crates/fireshark-collector",
+    "crates/fireshark-monitor",
     "crates/fireshark-core",
     "crates/fireshark-dissectors",
     "crates/fireshark-file",

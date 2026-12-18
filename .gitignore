@@ -3,6 +3,8 @@
 
 # Rust build outputs
 /target/
+/apps/Fireshark/.build/
+/apps/Fireshark/.swiftpm/
 /fuzz/target/
 /fuzz/corpus/
 
@@ -20,6 +22,12 @@
 
 # PPA captures (110MB, not committed)
 ppa3ecaptures/*.pcapng
+
+# Local capture indexes may contain private paths and process metadata.
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
 
 # Dolt database files (added by bd init)
 .dolt/

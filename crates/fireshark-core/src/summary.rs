@@ -54,7 +54,7 @@ impl PacketSummary {
 }
 
 /// Extract formatted source/destination strings from the last (innermost)
-/// network layer, consistent with `extract_transport_tuple` in `stream.rs`
+/// network layer, consistent with `Packet::transport_endpoints()`
 /// and `Packet::transport_ports()`.
 fn format_endpoints(packet: &Packet) -> (String, String) {
     let ports = packet.transport_ports();
