@@ -293,7 +293,10 @@ macro_rules! forward {
                 }
                 #[cfg(feature = "replay-profile")]
                 if stringify!($method) == "xSync" {
-                    return writer_span!(|p| if (*j).database { &mut p.database_sync } else { &mut p.journal_sync }, call(file, $($arg),*));
+                    let start = crate::profile::Start::now();
+                    let rc = call(file, $($arg),*);
+                    start.sync((*j).database);
+                    return rc;
                 }
                 call(file, $($arg),*)
             }

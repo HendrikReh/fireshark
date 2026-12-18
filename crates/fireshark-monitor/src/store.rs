@@ -96,7 +96,7 @@ impl Store {
         if packets {
             db.busy_handler(Some(|attempt| {
                 if let Some(delay) = packet_retry(attempt) {
-                    std::thread::sleep(delay);
+                    writer_span!(lock_wait, std::thread::sleep(delay));
                     true
                 } else {
                     false

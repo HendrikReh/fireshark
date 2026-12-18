@@ -69,6 +69,9 @@ pub struct Segment {
 }
 #[derive(Serialize, JsonSchema)]
 pub struct Window {
+    /// Time sleeping in the packet SQLite busy handler for this query.
+    #[cfg(feature = "replay-profile")]
+    pub lock_wait_ns: u64,
     pub first_ms: Option<u64>,
     pub last_ms: Option<u64>,
     pub segments: Vec<Segment>,
@@ -543,6 +546,8 @@ impl Grant {
     }
 
     pub fn window(&self, after: u64) -> Result<Window> {
+        #[cfg(feature = "replay-profile")]
+        let previous = crate::profile::lock_wait_ns();
         let (mut store, _) = self.recordings()?;
         let tx = store.db.transaction()?;
         let (first_ms, last_ms) =
@@ -586,6 +591,8 @@ impl Grant {
             });
         }
         Ok(Window {
+            #[cfg(feature = "replay-profile")]
+            lock_wait_ns: crate::profile::lock_wait_ns() - previous,
             first_ms,
             last_ms,
             segments,

@@ -47,8 +47,32 @@ def call(cli, *args):
     return json.loads(raw) if raw else None
 
 
+def read_window(cli, grant, directory, origin, index, fixed):
+    """Measure an independent CLI query, including any packet lock retries."""
+    due = origin + index * 100_000_000
+    time.sleep(max(0, due - time.monotonic_ns()) / 1e9)
+    status = directory / "status.json"
+    if json.loads(status.read_text())["state"] != "running":
+        if fixed:
+            raise RuntimeError("replay ended before scheduled window query")
+        return None
+    begin = time.monotonic_ns()
+    page = call(cli, "window", grant)
+    elapsed = time.monotonic_ns() - begin
+    ids = [row["id"] for row in page["segments"]]
+    if (ids != sorted(set(ids)) or len(ids) > 100 or len(page["recent_gaps"]) > 32
+            or any(len(row["sha256"]) != 64 for row in page["segments"])):
+        raise RuntimeError("invalid packet window during replay")
+    result = dict(elapsed_ns=elapsed, segments=len(ids), start_ns=begin - origin)
+    if "lock_wait_ns" in page:
+        result["lock_wait_ns"] = page["lock_wait_ns"]
+    if fixed:
+        result["finished_running"] = json.loads(status.read_text())["state"] == "running"
+    return result
+
+
 def trial(cli, root, source, mode, frames, rate=0, idle=0, labels=None, flow_age_secs=3600,
-          hold_flow_ms=0, hold_packet_ms=0, window_reads=0):
+          hold_flow_ms=0, hold_packet_ms=0, window_reads=0, scheduled_reads=0, group_start=None):
     with tempfile.TemporaryDirectory(dir=root) as work:
         base = Path(work)
         directory = base / "state"
@@ -72,23 +96,19 @@ def trial(cli, root, source, mode, frames, rate=0, idle=0, labels=None, flow_age
         lock_ns = 0
         reads = []
         try:
-            # Exercise the real read transaction on the private replay store.
-            # Schedule from a common origin so a slow query does not add a
-            # second fixed delay to all subsequent queries.
             origin = time.monotonic_ns()
-            for index in range(1, window_reads + 1):
-                due = origin + index * 100_000_000
-                time.sleep(max(0, due - time.monotonic_ns()) / 1e9)
-                if json.loads((directory / "status.json").read_text())["state"] != "running":
+            if scheduled_reads:
+                # A slow query cannot prevent the next one from starting.
+                from concurrent.futures import ThreadPoolExecutor
+                with ThreadPoolExecutor(scheduled_reads) as pool:
+                    jobs = [pool.submit(read_window, cli, grant, directory, origin, i, True)
+                            for i in range(1, scheduled_reads + 1)]
+                    reads = [job.result() for job in jobs]
+            for i in range(1, window_reads + 1):
+                page = read_window(cli, grant, directory, origin, i, False)
+                if page is None:
                     break
-                begin = time.monotonic_ns()
-                page = call(cli, "window", grant)
-                elapsed = time.monotonic_ns() - begin
-                ids = [row["id"] for row in page["segments"]]
-                if (ids != sorted(set(ids)) or len(ids) > 100 or len(page["recent_gaps"]) > 32
-                        or any(len(row["sha256"]) != 64 for row in page["segments"])):
-                    raise RuntimeError("invalid packet window during replay")
-                reads.append(dict(elapsed_ns=elapsed, segments=len(ids), start_ns=begin - origin))
+                reads.append(page)
             if hold_flow_ms or hold_packet_ms:
                 # The worker owns a fresh private fixture. A flow writer
                 # delays BEGIN IMMEDIATE. A packet reader delays COMMIT.
@@ -164,7 +184,8 @@ def trial(cli, root, source, mode, frames, rate=0, idle=0, labels=None, flow_age
             raise RuntimeError("invalid replay timing counters")
         usage = state["usage"]
         cpu = usage["cpu_us"]
-        return dict(**({"window_reads": reads} if window_reads else {}),
+        return dict(**({"window_reads": reads} if window_reads or scheduled_reads else {}),
+                    **({"ready_ns": origin - group_start} if group_start is not None else {}),
                     **({"flow_lock_ns": lock_ns} if hold_flow_ms else {}),
                     **({"packet_lock_ns": lock_ns} if hold_packet_ms else {}),
                     mode=mode, elapsed_ms=ms, frames=frames, rate_mbps=rate or None, ring_bytes=ring_bytes,

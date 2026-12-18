@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare paced replay stages on synthetic files in private worker directories."""
 import argparse
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager
 import hashlib
 import json
@@ -84,12 +84,18 @@ def write_pressure(root, count):
                 job.result()
 
 
-def observe(pool, cli, root, source, mode, size, frames, args):
+def observe(pool, cli, root, source, mode, size, frames, args, start, progress, writes, before):
     rate = args.rate_mbps
     jobs = [pool.submit(trial, cli, root, source, mode, frames, rate,
                         flow_age_secs=args.flow_age_secs, hold_flow_ms=args.hold_flow_ms,
-                        hold_packet_ms=args.hold_packet_ms, window_reads=args.window_reads)
+                        hold_packet_ms=args.hold_packet_ms, window_reads=args.window_reads,
+                        scheduled_reads=args.scheduled_reads, group_start=start if args.progress else None)
             for _ in range(args.workers)]
+    # Use the coordinator while it waits for the workers. The samples
+    # are group totals, independent of the number of readers or workers.
+    if args.progress:
+        while len(progress) < 128 and wait(jobs, timeout=0.1).not_done:
+            progress.append([time.monotonic_ns() - start, sum(writes) - before])
     for worker, job in enumerate(jobs, 1):
         result = job.result()
         timing = result["pacing"]
@@ -107,7 +113,8 @@ def observe(pool, cli, root, source, mode, size, frames, args):
         usage = result["counters"]
         flows = result["flows"] or {}
         profile = packets.get("writer_profile")
-        yield dict(**({"window_reads": result["window_reads"]} if args.window_reads else {}),
+        yield dict(**({"window_reads": result["window_reads"]} if "window_reads" in result else {}),
+                   **({"ready_ns": result["ready_ns"]} if args.progress else {}),
                    **({"writer_profile": profile} if profile else {}),
                    **({"flow_lock_ns": result["flow_lock_ns"]} if args.hold_flow_ms else {}),
                    **({"packet_lock_ns": result["packet_lock_ns"]} if args.hold_packet_ms else {}),
@@ -146,10 +153,16 @@ def main():
                        help="hold a read lock on each fixture packet database for up to 1500 ms")
     locks.add_argument("--window-reads", type=int, default=0,
                        help="query the packet window every 100 ms during replay, up to 100 times")
+    locks.add_argument("--scheduled-reads", type=int, default=0, choices=range(9),
+                       help="schedule up to 8 independent window queries 100 ms apart during replay")
+    parser.add_argument("--progress", action="store_true",
+                        help="sample competing write progress approximately every 100 ms")
     duration = parser.add_mutually_exclusive_group()
     duration.add_argument("--short", action="store_true", help="use the original intermittent-loss workloads")
     duration.add_argument("--long", action="store_true", help="replay four times the default frame count")
     args = parser.parse_args()
+    if args.scheduled_reads and args.mode != "packets":
+        parser.error("--scheduled-reads requires --mode packets")
     if not 0 <= args.window_reads <= 100 or (args.window_reads and args.mode != "packets"):
         parser.error("--window-reads requires --mode packets and a count in 0..100")
     if not 0 <= args.hold_flow_ms <= 1500:
@@ -179,6 +192,7 @@ def main():
     print(json.dumps(dict(kind="offline_fixture", platform=platform.platform(), binary_sha256=digests,
                           flow_age_secs=args.flow_age_secs,
                           **({"hold_flow_ms": args.hold_flow_ms} if args.hold_flow_ms else {}),
+                          **({"scheduled_reads": args.scheduled_reads} if args.scheduled_reads else {}),
                           **({"window_reads": args.window_reads} if args.window_reads else {}),
                           **({"hold_packet_ms": args.hold_packet_ms} if args.hold_packet_ms else {}),
                           workers=args.workers, repeats=args.repeats, rate_mbps=args.rate_mbps,
@@ -195,10 +209,15 @@ def main():
                             start = time.monotonic_ns()
                             hashed = sum(hashes)
                             before = sum(writes)
-                            rows = list(observe(pool, cli, root, source, mode, size, frames, args))
+                            progress = []
+                            rows = list(observe(pool, cli, root, source, mode, size, frames, args,
+                                                start, progress, writes, before))
                             pressure = dict(competing_bytes=sum(writes) - before,
                                             hashed_bytes=sum(hashes) - hashed,
                                             group_ns=time.monotonic_ns() - start)
+                            if args.progress:
+                                progress.append([pressure["group_ns"], pressure["competing_bytes"]])
+                                pressure["write_progress"] = progress
                             for row in rows:
                                 print(json.dumps(dict(build=build, run=i + 1, **pressure, **row)), flush=True)
 

@@ -118,6 +118,26 @@ fn thread_cpu_ns() -> Option<u64> {
     None
 }
 
+/// Per-call latency distribution. Each bin counts durations at or below
+/// its upper bound, excluding all smaller bins. The final bin is overflow.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct SyncLatency {
+    pub counts: [u64; 15],
+}
+
+impl SyncLatency {
+    pub const UPPER_US: [u64; 14] = [
+        125, 250, 500, 1_000, 2_000, 4_000, 8_000, 12_000, 16_000, 24_000, 32_000, 64_000, 128_000,
+        256_000,
+    ];
+
+    fn record(&mut self, elapsed: Duration) {
+        let ns = elapsed.as_nanos();
+        let bucket = Self::UPPER_US.partition_point(|&us| u128::from(us) * 1_000 < ns);
+        self.counts[bucket] += 1;
+    }
+}
+
 /// Aggregate per thread. Commit, eviction and native
 /// I/O are nested in store time. No frame data or per-job logs escape.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
@@ -154,6 +174,12 @@ pub struct WriterProfile {
     pub database_write: Stage,
     pub journal_sync: Stage,
     pub database_sync: Stage,
+    #[serde(default)]
+    pub journal_latency: SyncLatency,
+    #[serde(default)]
+    pub database_latency: SyncLatency,
+    #[serde(default)]
+    pub lock_wait: Stage,
     pub peak_queued: usize,
     pub full: u64,
     pub drain_ns: u64,
@@ -193,7 +219,25 @@ impl WriterProfile {
     }
 }
 
+pub(super) fn lock_wait_ns() -> u64 {
+    WRITER.with_borrow(|p| p.lock_wait.wall_ns)
+}
+
 impl Start {
+    #[cfg(unix)]
+    pub(super) fn sync(self, database: bool) {
+        let elapsed = self.wall.elapsed();
+        WRITER.with_borrow_mut(|p| {
+            if database {
+                p.database_latency.record(elapsed);
+                p.database_sync.record(self, elapsed);
+            } else {
+                p.journal_latency.record(elapsed);
+                p.journal_sync.record(self, elapsed);
+            }
+        });
+    }
+
     pub(super) fn finish(self, field: impl FnOnce(&mut WriterProfile) -> &mut Stage) {
         let elapsed = self.wall.elapsed();
         WRITER.with_borrow_mut(|stats| field(stats).record(self, elapsed));
@@ -214,6 +258,8 @@ pub struct WriterSample {
     pub commit_ns: u64,
     pub journal_sync_ns: u64,
     pub database_sync_ns: u64,
+    #[serde(default)]
+    pub lock_wait_ns: u64,
     pub footprint_bytes: Option<u64>,
     pub resident_bytes: Option<u64>,
 }
@@ -264,6 +310,7 @@ impl WriterProfile {
                 commit_ns: writer.commit.wall_ns,
                 journal_sync_ns: writer.journal_sync.wall_ns,
                 database_sync_ns: writer.database_sync.wall_ns,
+                lock_wait_ns: writer.lock_wait.wall_ns,
                 footprint_bytes: usage.footprint_bytes,
                 resident_bytes: usage.resident_bytes,
             });
@@ -294,6 +341,19 @@ impl Queue {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sync_latency_counts_exact_boundaries_and_overflow_once() {
+        let mut latency = SyncLatency::default();
+        for us in SyncLatency::UPPER_US {
+            let at = Duration::from_micros(us);
+            latency.record(at);
+            latency.record(at + Duration::from_nanos(1));
+        }
+        latency.record(Duration::ZERO);
+        latency.record(Duration::MAX);
+        assert_eq!(latency.counts, [2; 15]);
+    }
 
     #[test]
     fn bounded_samples_leave_room_for_drain_and_keep_cumulative_counts() {
