@@ -1,6 +1,6 @@
 # Fireshark for macOS
 
-The RC2 SwiftUI viewer opens offline pcap and pcapng files on Apple silicon with macOS 26 or newer. It includes a synthetic capture. The packaged Rust helper runs `fireshark summary --backend native --json` on the selected file. The viewer has no recording controls and needs no capture privileges.
+The v1.1 development viewer opens offline pcap and pcapng files on Apple silicon with macOS 26 or newer. It includes a synthetic capture. The viewer starts its own bundled `fireshark-mcp` over local pipes. It checks the helper name, version and tool contract before sending the selected file path. It passes no monitoring grant, starts no collector and needs no capture privileges.
 
 ## Install the published RC1 prerelease
 
@@ -10,14 +10,14 @@ The existing RC1 download supports macOS 14 or newer.
 
 ## Build and open
 
-For RC2 install Swift 6.2.3 or later, Rust 1.89 or later and `just`. From this checkout run
+For the development viewer install Swift 6.2.3 or later, Rust 1.89 or later and `just`. From this checkout run
 
 ```sh
 just viewer
 open target/Fireshark.app
 ```
 
-The build produces a locally signed app with its decoder and sample inside. Rebuild the app after changing the Rust or Swift code. Use `just viewer-test` to rebuild and run the offline Swift tests. The separate `just mcp-swift-test` exercises the official Swift SDK against the Rust server. The viewer still uses the bundled CLI for packet previews.
+The build produces a locally signed app with its MCP server, CLI preview helper and sample inside. SwiftPM uses the pinned Swift MCP SDK 1.0.0. The first build may download dependencies. Rebuild the app after changing the Rust or Swift code. Use `just viewer-test` to rebuild and run the offline Swift tests. The separate `just mcp-swift-test` exercises the official Swift SDK against the Rust server. The CLI provides a bounded preview for files above the analysis session limit.
 
 ## Appearance
 

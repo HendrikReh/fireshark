@@ -16,7 +16,8 @@ minimum=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Conte
 [[ "$minimum" == "26.0" ]]
 [[ "$(otool -l "$app/Contents/MacOS/FiresharkViewer" | awk '$1 == "minos" {print $2}')" == "$minimum" ]]
 codesign --verify --deep --strict "$app"
-for binary in "$app/Contents/MacOS/FiresharkViewer" "$app/Contents/Helpers/fireshark" \
+[[ "$("$app/Contents/Helpers/fireshark-mcp" --version)" == "fireshark-mcp ${tag#v}" ]]
+for binary in "$app/Contents/MacOS/FiresharkViewer" "$app/Contents/Helpers/fireshark" "$app/Contents/Helpers/fireshark-mcp" \
     target/release/fireshark{,-mcp,-collector}; do
     lipo "$binary" -verify_arch arm64
     echo "Verified arm64 for $binary"

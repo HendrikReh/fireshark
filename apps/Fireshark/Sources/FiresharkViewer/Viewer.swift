@@ -42,38 +42,6 @@ struct FiresharkViewer: App {
     }
 }
 
-@MainActor
-final class ViewerModel: ObservableObject {
-    @Published var capture: Capture?
-    @Published var filename = ""
-    @Published var loading = false
-    @Published var choosing = false
-    @Published var error: String?
-    @Published var search = ""
-    @Published var selection: Packet.ID?
-
-    func open(_ url: URL) {
-        guard !loading else { return }
-        loading = true
-        Task {
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer {
-                if scoped { url.stopAccessingSecurityScopedResource() }
-                loading = false
-            }
-            let cli = Bundle.main.bundleURL.appending(path: "Contents/Helpers/fireshark")
-            do {
-                capture = try await Capture.read(url, using: cli)
-                filename = url.lastPathComponent
-                selection = nil
-                search = ""
-            } catch {
-                self.error = error.localizedDescription
-            }
-        }
-    }
-}
-
 struct AppearanceButton: View {
     @Binding var appearance: Appearance
     @Environment(\.colorScheme) private var scheme
@@ -128,7 +96,10 @@ struct Viewer: View {
             .background(.bar)
             Divider()
             if model.loading {
-                ProgressView("Reading capture…").frame(maxWidth: .infinity, maxHeight: .infinity)
+                VStack(spacing: 16) {
+                    ProgressView(model.activity ?? "Reading capture…")
+                    Button("Cancel") { model.cancel() }.keyboardShortcut(.cancelAction)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let capture = model.capture {
                 packetList(capture)
             } else {
@@ -152,6 +123,7 @@ struct Viewer: View {
             do { model.open(try result.get()) } catch { model.error = error.localizedDescription }
         }
         .onOpenURL { model.open($0) }
+        .onDisappear { model.close() }
         .alert("Unable to open capture", isPresented: Binding(
             get: { model.error != nil }, set: { if !$0 { model.error = nil } }
         )) {
@@ -172,7 +144,7 @@ struct Viewer: View {
         }
         .padding(.horizontal, 20).padding(.vertical, 12)
         Table(rows, selection: $model.selection) {
-            TableColumn("No.") { Text("\($0.index)").monospacedDigit() }.width(55)
+            TableColumn("Frame") { Text("\($0.number)").monospacedDigit() }.width(55)
             TableColumn("Time (UTC)") { packet in
                 Text(packet.timestamp?.split(separator: "T").last.map(String.init) ?? "—")
                     .monospacedDigit().help(packet.timestamp ?? "Time unavailable")
@@ -192,7 +164,7 @@ struct Viewer: View {
         Divider()
         HStack {
             if let packet = rows.first(where: { $0.id == model.selection }) {
-                Text("#\(packet.index)   \(packet.source) → \(packet.destination)")
+                Text("#\(packet.number)   \(packet.source) → \(packet.destination)")
                     .font(.system(.callout, design: .monospaced)).textSelection(.enabled)
             } else {
                 Label("Offline", systemImage: "internaldrive")

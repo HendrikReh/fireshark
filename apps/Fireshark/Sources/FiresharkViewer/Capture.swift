@@ -6,6 +6,7 @@ struct Packet: Identifiable, Decodable, Sendable {
             let name: String?
             let status: String
         }
+        let frameNumber: Int
         let process: Role?
         let interfaceName: String?
     }
@@ -18,6 +19,7 @@ struct Packet: Identifiable, Decodable, Sendable {
     let frame: Frame?
 
     var id: Int { index }
+    var number: Int { frame?.frameNumber ?? index }
     var process: String? {
         guard let role = frame?.process, role.status == "observed" else { return nil }
         return role.name
@@ -86,6 +88,7 @@ struct Capture: Sendable {
         // Close stdout before waiting so a blocked write cannot deadlock.
         do {
             chunks: while let chunk = try stream.read(upToCount: 64 * 1024), !chunk.isEmpty {
+                try Task.checkCancellation()
                 pending.append(chunk)
                 while let newline = pending.firstIndex(of: 10) {
                     if packets.count == limit {
