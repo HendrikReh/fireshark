@@ -16,9 +16,11 @@ codesign --verify --deep --strict "$app"
 for binary in "$app/Contents/MacOS/FiresharkViewer" "$app/Contents/Helpers/fireshark" \
     target/release/fireshark{,-mcp,-collector}; do
     lipo "$binary" -verify_arch arm64
+    echo "Verified arm64 for $binary"
 done
 "$app/Contents/Helpers/fireshark" summary --json "$app/Contents/Resources/apple-history.pcapng" \
     | python3 -c 'import json,sys; packets=list(map(json.loads,sys.stdin)); assert len(packets)==9 and packets[0]["protocol"]=="DNS"'
+echo "Verified nine packets from the bundled offline sample"
 
 out="target/dist"
 mkdir -p "$out"

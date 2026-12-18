@@ -2,16 +2,16 @@
 
 ![A great white shark leaping through waves and flames beside the Fireshark wordmark](docs/assets/fireshark-banner.png)
 
-[![Version](https://img.shields.io/badge/version-1.0.0--rc.1-blue)](https://github.com/HendrikReh/fireshark/releases/tag/v1.0.0-rc.1)
+[![Prerelease](https://img.shields.io/badge/prerelease-1.0.0--rc.1-orange)](https://github.com/HendrikReh/fireshark/releases/tag/v1.0.0-rc.1)
+[![Stable](https://img.shields.io/badge/stable-0.9.0-blue)](https://github.com/HendrikReh/fireshark/releases/latest)
 [![Rust](https://img.shields.io/badge/rust-1.85%2B-orange?logo=rust)](https://www.rust-lang.org/)
 [![Tests](https://img.shields.io/badge/tests-629%20passing-brightgreen)]()
-[![Status](https://img.shields.io/badge/status-prerelease-orange)](docs/ROADMAP.md)
 
 Fireshark helps you inspect packet captures on your Mac, trace a connection to an observed process, and share evidence another analyst can verify. The SwiftUI viewer, Rust CLI and local MCP server use the same packet decoder.
 
 **[Download the Mac app](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.1/Fireshark-v1.0.0-rc.1-macOS-arm64.zip)** · [Command-line tools](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.1/fireshark-v1.0.0-rc.1-aarch64-apple-darwin.zip) · [Release notes](https://github.com/HendrikReh/fireshark/releases/tag/v1.0.0-rc.1) · [Website](https://hendrikreh.github.io/fireshark/)
 
-**v1.0.0-rc.1 is a prerelease for Apple silicon.** The app requires macOS 14 or newer. Unzip it, drag **Fireshark.app** to Applications and choose **Try Sample**. Use **⌘O** to open a pcap or pcapng file. Click the moon or sun, or press **⇧⌘L**, to change the theme. The viewer remembers your choice.
+**v1.0.0-rc.1 is a prerelease for Apple silicon.** The app requires macOS 14 or newer. Unzip it, drag **Fireshark.app** to Applications and choose **Try Sample**. Filter for `Resolver` to see two DNS replies. Use **⌘O** to open a pcap or pcapng file. Click the moon or sun, or press **⇧⌘L**, to change the theme. The viewer remembers your choice.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/fireshark-viewer-dark.png">

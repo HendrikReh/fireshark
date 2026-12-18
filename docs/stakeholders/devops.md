@@ -105,11 +105,7 @@ release commit. The `fuzz/` workspace has its own version. Set the numeric Mac s
 
 ### 2. Update Badges
 
-Update the version badge in `README.md`:
-
-```markdown
-[![Version](https://img.shields.io/badge/version-X.Y.Z-blue)]()
-```
+Update the matching badge in `README.md`. Point the prerelease badge at its exact tag and keep the stable badge on the latest stable version.
 
 Update the test count badge if the test count has changed:
 
@@ -136,6 +132,14 @@ just viewer-test
 bash scripts/package_macos.sh vX.Y.Z
 (cd target/dist && shasum -a 256 -c SHA256SUMS)
 ```
+
+To exercise the same packaging checks on a GitHub macOS runner, select the branch and pass the expected version. For example, run
+
+```bash
+gh workflow run release.yml --ref master -f tag=v1.0.0-rc.1 -f publish=false
+```
+
+Manual runs verify the selected commit by default. The tag input checks the expected version, so you can test a packaging fix that landed after a release. The smoke test reads only the bundled synthetic capture. The publication step is skipped. Enabling `publish` instead checks out the existing tag and attempts to create its release.
 
 ### 5. Tag
 
