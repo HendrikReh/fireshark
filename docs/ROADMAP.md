@@ -6,16 +6,18 @@
 
 Give people and assistants the same way to answer that question. An analyst should be able to select a time window, compare an app's behavior with a previous version, examine individual connections and hand a second analyst a reproducible case. A trace from another machine may support only host-level conclusions. Show what was recorded, what was inferred and where coverage ends.
 
-[Fireshark v1.0.0-rc.1](releases/v1.0.0-rc.1.md) is a prerelease with a [native offline viewer](../apps/Fireshark/README.md), indexed history, case verification and opt-in recording. Testing used offline fixtures. Live capture, long-duration energy measurements, sleep and wake, and the base 16 GiB Mac comparison remain open. The following releases describe intended outcomes. Beads holds live status, priorities and blocking dependencies. Use `bd show fireshark-uni --json` for the current epic and `bd ready --json` for available work.
+[Fireshark v1.0.0-rc.1](releases/v1.0.0-rc.1.md) is a prerelease with a [native offline viewer](../apps/Fireshark/README.md), indexed history, case verification and opt-in recording. Testing used offline fixtures. Live capture, long-duration energy measurements, sleep and wake, and the base 16 GiB Mac comparison remain open. The following releases describe intended outcomes. Beads holds live status, priorities and blocking dependencies. Use `bd show fireshark-loy --json` for RC2 and `bd ready --json` for available work.
 
 | Release | Outcome | Beads epic | Priority |
 |---|---|---|---|
 | v0.11 | Reproducible forensic evidence | `fireshark-tau` | P1 |
 | v0.12 | Apple capture import and process attribution | `fireshark-09o` | P1 |
 | v0.13 | Indexed local history and large captures | `fireshark-ipo` | P1 |
+| v1.0 RC2 | Local MCP compatibility across Rust and Swift | `fireshark-loy` | P0 |
 | v1.0 | Low-energy monitoring and bounded recording | `fireshark-uni` | P1 |
-| v1.1 | Native macOS investigation interface | `fireshark-0z9` | P2 |
-| v1.2 | Application changes and behavioral baselines | `fireshark-erm` | P2 |
+| v1.1 | Persistent investigations in SwiftUI | `fireshark-0z9` | P1 |
+| v1.2 | Application baselines and optional on-device assistance | `fireshark-erm` | P1 |
+| v1.3 | Cancellable MCP tasks and interactive evidence views | `fireshark-sra` | P2 |
 | v2.0 | Private, optional AI assistance and case review | `fireshark-9pg` | P3 |
 
 ## Design commitments
@@ -51,6 +53,20 @@ Use the [offline investigation guide](stakeholders/user.md#investigate-a-process
 
 The [10 GiB M4 Pro benchmark](benchmarks/index.md) measured a 35.196 s fresh import, 21.835 ms to the first provisional observation, 19.259 ms warm-query p95 and 42.55 MiB peak import RSS. The same workload still needs a base 16 GiB Mac run.
 
+## v1.0 RC2 — One local MCP server for Rust and Swift
+
+Keep the analysis engine, session state and permission checks in Rust. The Mac app targets macOS 26 on Apple silicon from RC2 onward. The published RC1 viewer retains its macOS 14 minimum. The CLI and MCP server work independently of Apple Foundation Models.
+
+| RC2 acceptance criteria | Beads | Requires |
+|---|---|---|
+| Upgrade the [Rust SDK](https://github.com/modelcontextprotocol/rust-sdk) to 3.x. Report Fireshark's name and version on 2026-07-28 discovery and older handshakes. | `fireshark-loy.1` | Existing stdio server |
+| Advertise typed output schemas and conservative side-effect hints for all 34 tools. Enforce grants independently of hints. | `fireshark-loy.2` | .1 |
+| Align SwiftPM, the bundle and the executable on macOS 26. | `fireshark-loy.3` | RC1 viewer |
+| Run the [Swift MCP SDK 1.0](https://github.com/modelcontextprotocol/swift-sdk/releases/tag/1.0.0) over local pipes. Check discovery, pagination, process evidence, denied access and session cleanup against a synthetic capture. | `fireshark-loy.4` | .2 and .3 |
+| Check earlier case exports and both Apple silicon archives using offline fixtures. | `fireshark-loy.5` | .4 |
+
+These checks cover interoperability and evidence preservation. The separate v1.0 recording and hardware gates below remain open.
+
 ## v1.0 — Live monitoring
 
 The [monitoring branch](monitoring.md) isolates macOS libpcap in a helper and exposes grant-scoped CLI and MCP operations. Offline replay exercises the bounded queue, flow attribution comparison, rotation, pinning and authenticated export. [Offline trials](benchmarks/monitor.md) measure worker overhead and loss. [Repeated replay](benchmarks/monitor-ring.md) showed fewer drops and lower disk writes during rotation. The [recording profile](benchmarks/monitor-writer.md) shows lower burst loss and peak memory at all three sizes. The [paced replay update](benchmarks/monitor-pacing.md) reduced 64-byte input loss. The [stall study](benchmarks/monitor-stalls.md) found fewer input drops after buffering status writes and reusing returned queue slots. The [concurrent recording study](benchmarks/monitor-storage.md) found zero drops across 30.3 million paced frames after grouping SQLite journal writes. The [large-frame burst study](benchmarks/monitor-bursts.md) measured 8.7% more recorded frames and lower median peak memory at both large sizes. The [loaded replay study](benchmarks/monitor-load.md) found 40.1% fewer 64-byte recording losses under CPU pressure and no losses across 60 million 64-byte frames without added load. A [follow-up on recording latency](benchmarks/monitor-latency.md) reduced median peak memory from 22.56 to 17.14 MiB and stored 3.10 million more of 200 million frames. Delivery p95 improved on the external volume and worsened on the internal volume.
@@ -76,11 +92,13 @@ Separate kernel capture drops, queue loss, decode failures and expiry. Preserve 
 
 ## v1.1 through v2.0 — Investigation and review
 
-**v1.1** starts with a [native offline viewer](../apps/Fireshark/README.md) for packet summaries, search and a saved appearance. The SwiftUI timeline and menu bar indicator remain planned. Display recording state, retained time and gaps. Navigate from an application to an interval, conversation, frames and verified export. Test keyboard navigation and accessibility.
+**v1.1** builds on the [offline viewer](../apps/Fireshark/README.md). After the Swift interoperability test, bundle a local MCP helper and manage its lifetime (`fireshark-0z9.2`). Keep a session open for the selected file. Page through results, report progress, support cancellation and recover from expiry or a helper restart (`fireshark-0z9.3`). The timeline and menu bar work (`fireshark-0z9.1`) shows coverage, loss and retention. Keep evidence links accessible by keyboard.
 
-**v1.2** compares matched windows around app updates. Explain first-seen destinations, directional volume shifts, failed connections and observable DNS, connection and TLS timings. Show contributing frames, baseline coverage and alternate explanations. Suppress unsupported conclusions when history is sparse.
+**v1.2** compares matched windows around app updates (`fireshark-erm.1`). Show first-seen destinations, directional volume changes, failures and observable DNS, connection and TLS timings. Cite frames, coverage and competing explanations. Require scoped reads, redaction and denial tests (`fireshark-9pg.1`) before offering **Ask Fireshark** (`fireshark-erm.2`). With persistent sessions and explicit opt-in, use Apple Foundation Models on supported Macs. Treat packet strings as untrusted. Limit the assistant to approved case queries, cite evidence for every claim and separate observations from inferences. Keep ordinary queries available with the model disabled or unavailable.
 
-**v2.0** adds optional local explanations and replayable cases. Scope assistant access to a case, treat packet strings as untrusted data and redact sensitive fields before model access. Enforce grants independently of the model. Every conclusion must remain verifiable with inference disabled. The access controls are a P1 prerequisite for assistance.
+**v1.3** builds on the same session and permission boundaries. Negotiate long-running tasks for indexing and audits with bounded progress, cancellation and cleanup (`fireshark-sra.1`). Offer MCP Apps packet and timeline views with local assets, escaped text and strict content policy (`fireshark-sra.2`). Preserve text and structured results for other clients.
+
+**v2.0** extends local explanations into collaborative, replayable case review (`fireshark-9pg.2`). Preserve versioned notes and source references so a second analyst can reproduce each conclusion with inference disabled. Compare accuracy and time to answer on blinded cases.
 
 ## Release measurements
 
