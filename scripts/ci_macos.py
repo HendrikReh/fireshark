@@ -34,6 +34,17 @@ def private_command(*args):
         raise SystemExit(f"Signing credential setup failed ({args[0]} {args[1]})")
 
 
+def install_intermediate(chain):
+    # A fresh keychain may pair the .p12 with its key but find no valid identities.
+    developer = os.environ.get("DEVELOPER_DIR") or subprocess.check_output(
+        ["xcode-select", "--print-path"], text=True).strip()
+    intermediate = (Path(developer).parent / "SharedFrameworks" / "DVTFoundation.framework"
+                    / "Resources" / "DeveloperIDCA-G2.cer")
+    if intermediate.is_file():
+        mac.run("security", "verify-cert", "-c", intermediate, "-L", "-p", "basic")
+        mac.run("security", "add-certificates", "-k", chain, intermediate)
+
+
 @contextmanager
 def hosted_keychain(team, credentials):
     if not credentials:
@@ -47,6 +58,7 @@ def hosted_keychain(team, credentials):
         try:
             private_command("security", "set-keychain-settings", "-lut", "7200", chain)
             private_command("security", "unlock-keychain", "-p", password, chain)
+            install_intermediate(chain)
             p12.write_bytes(base64.b64decode(credentials["MACOS_P12_BASE64"], validate=True))
             private_command("security", "import", p12, "-k", chain, "-P",
                             credentials["MACOS_P12_PASSWORD"], "-T", "/usr/bin/codesign")
