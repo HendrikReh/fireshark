@@ -370,11 +370,25 @@ fn lease(dir: &Path, create: bool) -> Result<File> {
 }
 
 fn write_json(dir: &Path, name: &str, v: &impl Serialize) -> Result<()> {
-    let mut file = tempfile::NamedTempFile::new_in(dir)?;
-    // A JSON serializer emits many small writes. Keep them off the
-    // filesystem until the entire checkpoint is ready to publish.
-    file.write_all(&serde_json::to_vec(v)?)?;
-    file.persist(dir.join(name)).map_err(|e| e.error)?;
+    // Only the packet writer collects gap timings. The status and stop
+    // files use the same atomic replacement without those measurements.
+    macro_rules! step {
+        ($field:ident, $work:expr) => {{
+            #[cfg(feature = "replay-profile")]
+            let start = (name == packets::gaps::FILE_NAME).then(profile::Start::now);
+            let result = $work;
+            #[cfg(feature = "replay-profile")]
+            if let Some(start) = start {
+                start.finish(|p| &mut p.$field);
+            }
+            result
+        }};
+    }
+    let mut file = step!(gap_create, tempfile::NamedTempFile::new_in(dir))?;
+    let data = step!(gap_encode, serde_json::to_vec(v))?;
+    step!(gap_write, file.write_all(&data))?;
+    let published = step!(gap_replace, file.persist(dir.join(name))).map_err(|e| e.error)?;
+    step!(gap_close, drop(published));
     Ok(())
 }
 

@@ -178,9 +178,7 @@ impl Writer {
                 #[cfg(feature = "replay-profile")]
                 dequeued.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 if let Some((first, last, n)) = job.lost {
-                    stats.writer_queue_loss += n;
-                    stats.storage_loss += n;
-                    recorder.gap(&mut stats, first, last, "writer_queue_loss", Some(n))?;
+                    recorder.writer_loss(&mut stats, first, last, n)?;
                 }
                 if !job.batch.frames.is_empty() {
                     stats.writer_batches += 1;

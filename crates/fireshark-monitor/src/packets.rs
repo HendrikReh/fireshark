@@ -1,4 +1,5 @@
 //! Rotate encrypted, independently readable pcapng sections on the monitor clock.
+pub(crate) mod gaps;
 mod seal;
 use super::*;
 use crate::{
@@ -278,7 +279,7 @@ impl Batch {
 
 pub(crate) struct Recorder {
     policy: PacketPolicy,
-    dir: PathBuf,
+    gaps: gaps::Log,
     run: String,
     snap: u32,
     store: Store,
@@ -291,22 +292,6 @@ pub(crate) struct Recorder {
     last_expiry: u64,
     queue: u64,
     kernel: Option<u64>,
-    recent: Vec<Gap>,
-}
-
-fn recent(dir: &Path) -> Result<Vec<Gap>> {
-    let path = dir.join("packet-gaps.json");
-    if !path.try_exists()? {
-        return Ok(vec![]);
-    }
-    Ok(serde_json::from_reader(File::open(path)?.take(65536))?)
-}
-
-fn remember(list: &mut Vec<Gap>, gap: Gap) {
-    list.push(gap);
-    if list.len() > 32 {
-        list.remove(0);
-    }
 }
 
 impl Recorder {
@@ -322,7 +307,7 @@ impl Recorder {
         stats.expired_segments += store.expire(now)?;
         Ok(Self {
             policy: policy.clone(),
-            dir: dir.into(),
+            gaps: gaps::Log::open(dir)?,
             run: run.into(),
             snap,
             store,
@@ -334,11 +319,34 @@ impl Recorder {
             last_expiry: now,
             queue: 0,
             kernel: None,
-            recent: recent(dir)?,
         })
     }
 
-    pub(crate) fn gap(
+    pub(crate) fn writer_loss(
+        &mut self,
+        stats: &mut PacketStats,
+        first: u64,
+        last: u64,
+        n: u64,
+    ) -> Result<()> {
+        // Keep a single loss synchronous. Subsequent writer gaps can
+        // overlap preparation even before the first database eviction.
+        let overlap = stats.writer_queue_loss != 0;
+        stats.writer_queue_loss += n;
+        stats.storage_loss += n;
+        self.gaps.record(
+            stats,
+            Gap {
+                start_ms: first,
+                end_ms: last,
+                reason: "writer_queue_loss".into(),
+                count: Some(n),
+            },
+            overlap,
+        )
+    }
+
+    fn gap(
         &mut self,
         stats: &mut PacketStats,
         start_ms: u64,
@@ -352,12 +360,7 @@ impl Recorder {
             reason: reason.into(),
             count,
         };
-        remember(&mut stats.gaps, gap.clone());
-        remember(&mut self.recent, gap);
-        writer_span!(
-            gap_publish,
-            write_json(&self.dir, "packet-gaps.json", &self.recent)
-        )
+        self.gaps.record(stats, gap, false)
     }
 
     #[cfg(test)]
@@ -413,6 +416,7 @@ impl Recorder {
         {
             self.flush(stats)?;
         }
+        self.gaps.wait()?;
         if now.saturating_sub(self.last_expiry) >= 1000 {
             stats.expired_segments += self.store.expire(now)?;
             self.last_expiry = now;
@@ -455,11 +459,11 @@ impl Recorder {
 
     pub fn flush(&mut self, stats: &mut PacketStats) -> Result<()> {
         let Some(batch) = self.batch.take() else {
-            return Ok(());
+            return self.gaps.wait();
         };
         self.buffer = batch.writer.into_inner();
         if batch.frames == 0 {
-            return Ok(());
+            return self.gaps.wait();
         }
         let mut row = Record {
             run: &self.run,
@@ -480,11 +484,13 @@ impl Recorder {
                 row,
                 &mut self.buffer,
                 &mut stats.expired_segments,
+                &mut self.gaps,
             )
         } else {
             writer_span!(seal, self.key.seal(&row, &mut self.buffer))?;
             #[cfg(test)]
             profile::sealed();
+            self.gaps.wait()?;
             row.data = &self.buffer;
             writer_span!(
                 store,
@@ -559,7 +565,7 @@ impl Grant {
             last_ms,
             segments,
             next_after,
-            recent_gaps: recent(&self.directory)?,
+            recent_gaps: gaps::recent(&self.directory)?,
         })
     }
 

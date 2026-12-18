@@ -64,6 +64,7 @@ impl Sealer {
         row: Record<'_>,
         buffer: &mut Vec<u8>,
         expired: &mut u64,
+        gaps: &mut gaps::Log,
     ) -> Result<()> {
         let len = buffer.len() + crypto::OVERHEAD - crypto::PREFIX;
         let (reply, result) = mpsc::sync_channel(1);
@@ -85,12 +86,14 @@ impl Sealer {
                 let sealed = writer_span!(seal_wait, result.recv()).map_err(|_| stopped())??;
                 *buffer = sealed.data;
                 #[cfg(feature = "replay-profile")]
-                sealed.times.merge_seal();
+                sealed.times.merge_helper();
                 #[cfg(test)]
                 {
                     super::profile::ENCRYPTED.set(sealed.timing.0);
                     super::profile::STORED.set(Some(sealed.timing.1));
                 }
+                // A failed gap publication rolls back the reservation and eviction.
+                gaps.wait()?;
                 Ok(buffer.as_slice())
             })
         )

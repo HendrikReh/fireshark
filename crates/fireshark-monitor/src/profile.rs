@@ -124,6 +124,20 @@ pub struct WriterProfile {
     #[serde(default)]
     pub gap_publish: Stage,
     #[serde(default)]
+    pub gap_report: Stage,
+    #[serde(default)]
+    pub gap_wait: Stage,
+    #[serde(default)]
+    pub gap_create: Stage,
+    #[serde(default)]
+    pub gap_encode: Stage,
+    #[serde(default)]
+    pub gap_write: Stage,
+    #[serde(default)]
+    pub gap_replace: Stage,
+    #[serde(default)]
+    pub gap_close: Stage,
+    #[serde(default)]
     pub seal_wait: Stage,
     #[serde(default)]
     pub reserve: Stage,
@@ -153,12 +167,20 @@ impl WriterProfile {
         WRITER.take()
     }
 
-    pub(crate) fn merge_seal(&self) {
+    // Each helper returns a fresh profile for a single submission. Transfer
+    // individual samples only after timing both ends on that helper thread.
+    pub(crate) fn merge_helper(&self) {
         WRITER.with_borrow_mut(|writer| {
             for (dst, src) in [
                 (&mut writer.seal, &self.seal),
                 (&mut writer.encrypt, &self.encrypt),
                 (&mut writer.digest, &self.digest),
+                (&mut writer.gap_publish, &self.gap_publish),
+                (&mut writer.gap_encode, &self.gap_encode),
+                (&mut writer.gap_create, &self.gap_create),
+                (&mut writer.gap_write, &self.gap_write),
+                (&mut writer.gap_replace, &self.gap_replace),
+                (&mut writer.gap_close, &self.gap_close),
             ] {
                 if src.samples == 1 {
                     dst.add(src.wall_ns, src.cpu_ns);

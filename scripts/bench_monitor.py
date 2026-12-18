@@ -115,10 +115,17 @@ def trial(cli, root, source, mode, frames, rate=0, idle=0, labels=None, flow_age
                     or stats.get("largest_batch_bytes", 0) > 128 * 1024
                     or stats["writer_queue_loss"] > stats["storage_loss"]):
                 raise RuntimeError("recording budget or loss accounting violation")
+            recent = stats["gaps"]
+            reported = sum(g["count"] for g in recent if g["reason"] == "writer_queue_loss")
+            if (reported > stats["writer_queue_loss"]
+                    or (len(recent) < 32 and reported != stats["writer_queue_loss"])):
+                raise RuntimeError("gap counts disagree with writer drops")
             after = 0
             segments = 0
             while True:
                 window = call(cli, "window", grant, "--after", str(after))
+                if window["recent_gaps"] != recent or len(recent) > 32:
+                    raise RuntimeError("published loss history differs from the final packet status")
                 segments += len(window["segments"])
                 next_after = window["next_after"]
                 if next_after is None:

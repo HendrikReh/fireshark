@@ -113,6 +113,7 @@ def observe(pool, cli, root, source, mode, size, frames, args):
                    flow_rows=flows.get("rows"), flow_expired=flows.get("expired_rows"),
                    worker=worker, size=size, frames=frames, mode=mode,
                    input_loss=result["queue_loss"], writer_loss=packets.get("writer_queue_loss", 0),
+                   recent_gaps=len(packets.get("gaps", [])),
                    storage_loss=packets.get("storage_loss", 0), stored=packets.get("stored_frames"),
                    ring_bytes=result["ring_bytes"], peak_bytes=usage["peak_footprint_bytes"],
                    disk_write_bytes=usage["disk_write_bytes"], logical_write_bytes=usage["logical_write_bytes"],
