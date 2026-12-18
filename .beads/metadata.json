@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "fireshark",
+  "project_id": "66575a93-1806-4f0a-a14d-1d4f1ff26b64"
+}
