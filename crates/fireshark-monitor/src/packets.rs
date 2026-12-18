@@ -590,6 +590,12 @@ impl Grant {
                 sha256: digest_hex(&digest),
             });
         }
+        // Gap publication is independent of SQLite. Release the snapshot
+        // before opening or parsing that file.
+        drop(rows);
+        drop(blob);
+        drop(stmt);
+        tx.commit()?;
         Ok(Window {
             #[cfg(feature = "replay-profile")]
             lock_wait_ns: crate::profile::lock_wait_ns() - previous,
@@ -971,6 +977,36 @@ mod tests {
         for why in ["clock_or_worker_gap", "storage_pressure", "queue_loss"] {
             assert!(page.recent_gaps.iter().any(|g| g.reason == why));
         }
+    }
+
+    #[test]
+    fn window_needs_no_write_reservation_or_commit_on_an_unexpired_store() {
+        let (_tmp, grant) = setup();
+        let policy = grant.packets.as_ref().unwrap();
+        let (mut store, _) = policy.open(&grant.directory, true).unwrap();
+        let now = now_ms();
+        store
+            .db
+            .execute(
+                "INSERT INTO records VALUES (1,'old',?1,?1,1,zeroblob(32))",
+                [now],
+            )
+            .unwrap();
+        let version = |db: &rusqlite::Connection| {
+            db.query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0))
+                .unwrap()
+        };
+        let before = version(&store.db);
+        assert_eq!(grant.window(0).unwrap().segments.len(), 1);
+        assert_eq!(version(&store.db), before);
+        let tx = store
+            .db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .unwrap();
+        tx.execute("DELETE FROM records", []).unwrap();
+        assert_eq!(grant.window(0).unwrap().segments[0].run, "old");
+        tx.commit().unwrap();
+        assert!(grant.window(0).unwrap().segments.is_empty());
     }
 
     #[test]

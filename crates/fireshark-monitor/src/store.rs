@@ -41,6 +41,26 @@ fn packet_retry(attempt: i32) -> Option<Duration> {
     }
 }
 
+// Window clients have to catch several brief openings between rotations
+// (connection setup, policy, key, expiry and snapshot). A 10 ms retry
+// can miss many of them. Keep short sleeps for the first 100 ms.
+fn client_retry(attempt: i32) -> Option<Duration> {
+    match attempt {
+        0..400 => Some(Duration::from_micros(250)),
+        400..780 => Some(Duration::from_millis(5)),
+        _ => None,
+    }
+}
+
+fn wait_for_packet_lock(delay: Option<Duration>) -> bool {
+    if let Some(delay) = delay {
+        writer_span!(lock_wait, std::thread::sleep(delay));
+        true
+    } else {
+        false
+    }
+}
+
 impl Store {
     pub fn open(dir: &Path, file: &str, bytes: u64, seconds: u64, create: bool) -> Result<Self> {
         validate(bytes, seconds)?;
@@ -94,22 +114,28 @@ impl Store {
             None => Connection::open_with_flags(path, flags)?,
         };
         if packets {
-            db.busy_handler(Some(|attempt| {
-                if let Some(delay) = packet_retry(attempt) {
-                    writer_span!(lock_wait, std::thread::sleep(delay));
-                    true
-                } else {
-                    false
-                }
+            db.busy_handler(Some(if create {
+                |n| wait_for_packet_lock(packet_retry(n))
+            } else {
+                |n| wait_for_packet_lock(client_retry(n))
             }))?;
         } else {
             db.busy_timeout(Duration::from_secs(2))?;
         }
         db.execute_batch(
             "PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY;
-            PRAGMA page_size=4096; PRAGMA auto_vacuum=FULL; PRAGMA secure_delete=ON;
+            PRAGMA page_size=4096; PRAGMA secure_delete=ON;
             PRAGMA cache_size=-2048; PRAGMA journal_mode=DELETE;",
         )?;
+        // FULL auto-vacuum is persistent. Reassigning it writes the
+        // database header even if unchanged. During recording that makes
+        // every window compete for the writer lock and sync its own commit.
+        if create
+            || !packets
+            || db.query_row("PRAGMA auto_vacuum", [], |r| r.get::<_, i32>(0))? != 1
+        {
+            db.execute_batch("PRAGMA auto_vacuum=FULL;")?;
+        }
         let pages = bytes / 4096;
         let actual: u64 =
             db.query_row(&format!("PRAGMA max_page_count={pages}"), [], |r| r.get(0))?;
@@ -310,15 +336,17 @@ mod tests {
     use super::*;
     #[test]
     fn packet_retries_are_bounded_and_keep_the_original_sleep_budget() {
-        let waits: Vec<_> = (0..1000).map_while(packet_retry).collect();
-        assert_eq!(waits.iter().sum::<Duration>(), Duration::from_secs(2));
-        assert!(
-            waits
-                .iter()
-                .all(|d| !d.is_zero() && *d <= Duration::from_millis(10))
-        );
-        assert_eq!(packet_retry(-1), None);
-        assert_eq!(packet_retry(i32::MAX), None);
+        for retry in [packet_retry, client_retry] {
+            let waits: Vec<_> = (0..1000).map_while(retry).collect();
+            assert_eq!(waits.iter().sum::<Duration>(), Duration::from_secs(2));
+            assert!(
+                waits
+                    .iter()
+                    .all(|d| !d.is_zero() && *d <= Duration::from_millis(10))
+            );
+            assert_eq!(retry(-1), None);
+            assert_eq!(retry(i32::MAX), None);
+        }
     }
 
     #[test]
