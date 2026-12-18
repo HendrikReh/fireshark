@@ -143,7 +143,9 @@ def main():
                         help="reserve the fixture flow write lock after startup for up to 1500 ms")
     locks.add_argument("--hold-packet-ms", type=int, default=0,
                        help="hold a read lock on each fixture packet database for up to 1500 ms")
-    parser.add_argument("--short", action="store_true", help="use the original intermittent-loss workloads")
+    duration = parser.add_mutually_exclusive_group()
+    duration.add_argument("--short", action="store_true", help="use the original intermittent-loss workloads")
+    duration.add_argument("--long", action="store_true", help="replay four times the default frame count")
     args = parser.parse_args()
     if not 0 <= args.hold_flow_ms <= 1500:
         parser.error("--hold-flow-ms must be 0..1500")
@@ -166,6 +168,8 @@ def main():
     workloads = [(64, 262144), (512, 65536)] if args.short else [(64, 1000000), (512, 262144)]
     if args.size:
         workloads = [(size, count) for size, count in workloads if size == args.size]
+    if args.long:
+        workloads = [(size, count * 4) for size, count in workloads]
     digests = {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in builds}
     print(json.dumps(dict(kind="offline_fixture", platform=platform.platform(), binary_sha256=digests,
                           flow_age_secs=args.flow_age_secs,

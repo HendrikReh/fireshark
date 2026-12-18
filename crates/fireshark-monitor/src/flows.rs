@@ -36,13 +36,13 @@ enum Match {
 }
 
 #[derive(Hash, PartialEq, Eq)]
-struct Key {
+struct Key<P> {
     section: u32,
     interface: u32,
     stream: StreamKey,
     flow_id: Option<u32>,
-    process: ProcessReference,
-    effective: ProcessReference,
+    process: P,
+    effective: P,
     matched: Match,
 }
 
@@ -50,7 +50,7 @@ struct Key {
 // frames. Pack unattributed IPv4 tuples without changing their identity.
 #[derive(Hash, PartialEq, Eq)]
 enum PendingKey {
-    Full(Key),
+    Full(Key<ProcessReference>),
     Ipv4 {
         capture: u64,
         addresses: u64,
@@ -58,7 +58,7 @@ enum PendingKey {
     },
 }
 
-impl Key {
+impl Key<&ProcessReference> {
     fn pending(self, compact: bool) -> PendingKey {
         use std::net::IpAddr;
         let s = &self.stream;
@@ -77,7 +77,15 @@ impl Key {
                     | u64::from(s.protocol),
             };
         }
-        PendingKey::Full(self)
+        PendingKey::Full(Key {
+            section: self.section,
+            interface: self.interface,
+            stream: self.stream,
+            flow_id: self.flow_id,
+            process: self.process.clone(),
+            effective: self.effective.clone(),
+            matched: self.matched,
+        })
     }
 }
 
@@ -249,7 +257,7 @@ impl Flows {
         })
     }
 
-    fn compare(&self, key: &Key, time: Option<u64>) -> Match {
+    fn compare(&self, key: &Key<&ProcessReference>, time: Option<u64>) -> Match {
         let Some(t) = time else { return Match::None };
         let mut matched = Match::None;
         for (i, r) in self.reports.iter().enumerate() {
@@ -313,8 +321,8 @@ impl Flows {
             interface: o.interface_id,
             stream: stream(src, dst, proto),
             flow_id: m.flow_id,
-            process: m.process.clone(),
-            effective: m.effective_process.clone(),
+            process: &m.process,
+            effective: &m.effective_process,
             matched: Match::None,
         };
         key.matched = self.compare(&key, t);
@@ -483,8 +491,8 @@ mod tests {
             interface: 2,
             stream: stream(src, dst, 17),
             flow_id: None,
-            process: ProcessReference::Missing,
-            effective: ProcessReference::Missing,
+            process: &ProcessReference::Missing,
+            effective: &ProcessReference::Missing,
             matched: Match::None,
         };
         assert!(matches!(key(a, b).pending(false), PendingKey::Full(_)));
@@ -494,11 +502,11 @@ mod tests {
         assert!(matches!(key(a6, b6).pending(true), PendingKey::Full(_)));
         let extra = [
             Key {
-                process: ProcessReference::Unresolved(7),
+                process: &ProcessReference::Unresolved(7),
                 ..key(a, b)
             },
             Key {
-                effective: ProcessReference::Unresolved(7),
+                effective: &ProcessReference::Unresolved(7),
                 ..key(a, b)
             },
             Key {
@@ -511,7 +519,13 @@ mod tests {
             },
         ];
         for k in extra {
-            assert!(matches!(k.pending(true), PendingKey::Full(_)));
+            let (process, effective, matched, flow_id) =
+                (k.process, k.effective, k.matched, k.flow_id);
+            let PendingKey::Full(owned) = k.pending(true) else {
+                panic!("attributed flow lost its context");
+            };
+            assert_eq!((&owned.process, &owned.effective), (process, effective));
+            assert_eq!((owned.matched, owned.flow_id), (matched, flow_id));
         }
         let keys = [
             key(a, b),
