@@ -44,7 +44,7 @@ Writer drops fell in 39 of 72 pairs and stored frames rose in 41. In the longer 
 | All three rates | 211 → 228 | 18.96 → 19.46 | 371.5 → 378 | 576 → 590 | 275.4 → 279.7 | 33.27 → 33.59 | 36.14 → 37.80 |
 | 3,800 longer | 116 → 128 | 21.71 → 22.25 | 1,362.5 → 1,327 | 1,617 → 1,610 | 768.7 → 776.2 | 37.13 → 38.77 | 42.19 → 42.61 |
 
-As in the previous study, we also counted pairs where the slower competing rate reached at least 90% of the faster one for **both** writing and hashing. In 26 of 72 pairs meeting that condition, writer drops fell from 13,050,874 to 12,751,239 and stored frames rose from 14,153,766 to 14,491,259. In just five comparable longer pairs, writer drops fell from 16,913,031 to 16,894,049 but input drops rose from 44,617 to 87,404. These five stored **23,805 fewer** frames. Group averages cannot resolve short storage stalls. `fireshark-35y` tracks sustained overload, including the higher peak footprint.
+As in the previous study, we also counted pairs where the slower competing rate reached at least 90% of the faster one for **both** writing and hashing. In 26 of 72 pairs meeting that condition, writer drops fell from 13,050,874 to 12,751,239 and stored frames rose from 14,153,766 to 14,491,259. In just five comparable longer pairs, writer drops fell from 16,913,031 to 16,894,049 but input drops rose from 44,617 to 87,404. These five stored **23,805 fewer** frames. Group averages cannot resolve short storage stalls. The [sustained overload follow-up](monitor-overload.md) measures buffer reuse and stalls during concurrent window queries.
 
 ## Replay and burst controls
 

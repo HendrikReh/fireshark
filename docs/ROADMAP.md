@@ -59,6 +59,8 @@ The [storage pressure study](benchmarks/monitor-pressure.md) measured 31.7% fewe
 
 [Overlapping repeated loss reports with packet preparation](benchmarks/monitor-gaps.md) reduced writer time per report from 300 to 16 µs in a sustained overload probe. Across 72 paired release trials at three rates, the update stored 608,366 more frames. Single-recorder paced replay stayed lossless and all three burst sizes stored more frames overall. Peak memory rose under sustained overload and nearly every writer still saturated.
 
+[Reusing recording buffers and shortening packet window locks](benchmarks/monitor-overload.md) reduced median peak memory from 39.41 to 30.19 MiB and stored 799,233 more frames in 12 sustained pairs. With a 75 ms reader lock the median worst commit per worker fell from 90.38 to 82.76 ms. The longest storage syncs still stalled writers. Unpaced 64-byte recording stored 9.4% more frames, with small declines at the two larger sizes.
+
 Live collector behavior, eight-hour energy and sleep/wake measurements, sustained line rate and a hardware comparison remain release gates. Network Extension metadata is evaluated through optional local reports.
 
 Offer two independent retention choices.
