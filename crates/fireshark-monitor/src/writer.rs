@@ -8,10 +8,14 @@ use std::sync::{
 };
 use std::thread::JoinHandle;
 
-// The forward and return channels share the 16 MiB budget. Keep two
-// cleared batches for reuse, releasing excess capacity after bursts.
+// At most 126 jobs wait for the writer. With one batch on each
+// thread this uses at most 128 slots. Returned batches are drawn from
+// those same slots, not allocated in addition to the queue.
 const QUEUE_SLOTS: usize = 128;
-const SPARES: usize = 2;
+const WAITING: usize = QUEUE_SLOTS - 2;
+// A 1 MiB rotation consumes about nine 512-byte or sixteen short-frame
+// batches in quick succession before the writer waits on storage again.
+const RECYCLE: usize = 16;
 const BATCH_BYTES: usize = 16 * 1024 * 1024 / QUEUE_SLOTS;
 const DEFAULT_FRAMES: usize = 512;
 // A 16 KiB block of frame metadata and 48 KiB of payload pages on
@@ -66,11 +70,9 @@ impl Batch {
             {
                 self.frames = Vec::with_capacity(capacity);
                 self.origins = Vec::with_capacity(1);
-                let bytes = if capacity >= DEFAULT_FRAMES {
-                    (capacity * (header.len as usize).max(64)).min(self.payload_limit())
-                } else {
-                    self.payload_limit()
-                };
+                // Size the first allocation to a uniform batch. For 224
+                // 512-byte frames this avoids crossing a page boundary.
+                let bytes = (capacity * (header.len as usize).max(64)).min(self.payload_limit());
                 self.data = Vec::with_capacity(bytes);
             }
         } else if !self.fits(header.len as usize) {
@@ -165,8 +167,8 @@ pub(crate) struct Writer {
 
 impl Writer {
     pub fn spawn(mut recorder: Recorder, mut stats: PacketStats) -> Self {
-        let (sender, rx) = sync_channel::<Job>(QUEUE_SLOTS - SPARES);
-        let (recycle, spares) = sync_channel(SPARES);
+        let (sender, rx) = sync_channel::<Job>(WAITING);
+        let (recycle, spares) = sync_channel(RECYCLE);
         let snapshot = Arc::new(Mutex::new(stats.clone()));
         let report = snapshot.clone();
         #[cfg(feature = "replay-profile")]
@@ -205,12 +207,7 @@ impl Writer {
                 }
                 #[cfg(feature = "replay-profile")]
                 profile::WriterProfile::observe(
-                    &stats,
-                    &progress,
-                    QUEUE_SLOTS - SPARES,
-                    start,
-                    discarded,
-                    false,
+                    &stats, &progress, WAITING, start, discarded, false,
                 );
                 if let Some(c) = job.checkpoint {
                     recorder.tick(c.time, c.queue, c.kernel.as_ref(), &mut stats)?;
@@ -222,14 +219,7 @@ impl Writer {
             recorder.flush(&mut stats)?;
             #[cfg(feature = "replay-profile")]
             {
-                profile::WriterProfile::observe(
-                    &stats,
-                    &progress,
-                    QUEUE_SLOTS - SPARES,
-                    start,
-                    discarded,
-                    true,
-                );
+                profile::WriterProfile::observe(&stats, &progress, WAITING, start, discarded, true);
                 stats.writer_profile = Some(Box::new(profile::WriterProfile::take()));
             }
             Ok(stats)
@@ -250,6 +240,9 @@ impl Writer {
         if !self.batch.frames.is_empty() && !self.batch.fits(frame.data().len()) {
             self.dispatch(None)?;
         }
+        // Only allocate a fresh batch after observing an empty return
+        // channel. At that point at most WAITING jobs and one in-flight
+        // batch exist. A failed send reuses its own batch.
         if self.batch.frames.capacity() == 0
             && let Ok(spare) = self.spares.try_recv()
         {
@@ -275,7 +268,7 @@ impl Writer {
         match self.sender.try_send(job) {
             Ok(()) => {
                 #[cfg(feature = "replay-profile")]
-                self.probe.sent(QUEUE_SLOTS - SPARES);
+                self.probe.sent(WAITING);
                 Ok(())
             }
             Err(TrySendError::Disconnected(_)) => Err(Error::Invalid("packet writer stopped")),
@@ -283,7 +276,7 @@ impl Writer {
                 #[cfg(feature = "replay-profile")]
                 {
                     self.probe.full += 1;
-                    self.probe.peak = QUEUE_SLOTS - SPARES;
+                    self.probe.peak = WAITING;
                 }
                 self.lost = job.lost;
                 if let (Some(first), Some(last)) =
@@ -398,7 +391,7 @@ mod tests {
     #[cfg(feature = "replay-profile")]
     #[test]
     fn queue_peak_excludes_a_job_taken_before_the_receiver_counts_it() {
-        let slots = QUEUE_SLOTS - SPARES;
+        let slots = WAITING;
         let (mut writer, rx) = writer(slots);
         for _ in 0..slots {
             writer.dispatch(None).unwrap();
@@ -411,7 +404,7 @@ mod tests {
 
     #[test]
     fn stalled_writer_loses_only_batches_beyond_the_existing_budget() {
-        let slots = QUEUE_SLOTS - SPARES;
+        let slots = WAITING;
         for (len, per_batch) in [(64, SHORT_FRAMES), (512, 224), (1500, 83)] {
             let (mut writer, rx) = writer(slots);
             let f = frame(len);
@@ -444,6 +437,37 @@ mod tests {
             );
             assert_eq!(last.batch.frames[0].received, end as u64);
         }
+    }
+
+    #[test]
+    fn a_rotation_reuses_returned_buffers_without_growing_the_backlog() {
+        let (mut writer, rx) = writer(WAITING);
+        let (recycle, spares) = sync_channel(RECYCLE);
+        writer.spares = spares;
+        let f = frame(512);
+        for n in 0..WAITING {
+            writer.push(&f, n as u64).unwrap();
+            writer.dispatch(None).unwrap();
+        }
+
+        // Simulate the consumer racing through a section before COMMIT.
+        let mut returned = Vec::new();
+        for _ in 0..RECYCLE {
+            let mut batch = rx.try_recv().unwrap().batch;
+            assert_eq!(batch.data.capacity(), 224 * 512);
+            batch.reset();
+            returned.push(batch.data.as_ptr());
+            recycle.try_send(batch).unwrap();
+        }
+        for (i, address) in returned.into_iter().enumerate() {
+            writer.push(&f, (WAITING + i) as u64).unwrap();
+            assert_eq!(writer.batch.data.as_ptr(), address);
+            writer.dispatch(None).unwrap();
+        }
+        writer.push(&f, 999).unwrap();
+        writer.dispatch(None).unwrap();
+        assert_eq!(writer.lost, Some((999, 999, 1)));
+        assert_eq!(rx.try_iter().count(), WAITING);
     }
 
     #[test]
