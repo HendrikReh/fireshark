@@ -2,18 +2,43 @@
 
 ![A great white shark leaping through waves and flames beside the Fireshark wordmark](docs/assets/fireshark-banner.png)
 
-[![Version](https://img.shields.io/badge/version-0.10.0-blue)]()
+[![Prerelease](https://img.shields.io/badge/prerelease-1.0.0--rc.1-orange)](https://github.com/HendrikReh/fireshark/releases/tag/v1.0.0-rc.1)
+[![Stable](https://img.shields.io/badge/stable-0.9.0-blue)](https://github.com/HendrikReh/fireshark/releases/latest)
 [![Rust](https://img.shields.io/badge/rust-1.85%2B-orange?logo=rust)](https://www.rust-lang.org/)
-[![Tests](https://img.shields.io/badge/tests-508%20passing-brightgreen)]()
-[![Status](https://img.shields.io/badge/phase-walk-blue)]()
 
-Packet analyzer built for LLMs and humans. Rust-native protocol dissection with an MCP server for AI-driven security audits and a color-coded CLI for direct analysis.
+Fireshark helps you inspect packet captures on your Mac, trace a connection to an observed process, and share evidence another analyst can verify. The SwiftUI viewer, Rust CLI and local MCP server use the same packet decoder.
 
-Visit the [Fireshark website](https://hendrikreh.github.io/fireshark/) for CLI examples and setup instructions.
+**[Download the Mac app](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.1/Fireshark-v1.0.0-rc.1-macOS-arm64.zip)** · [Command-line tools](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.1/fireshark-v1.0.0-rc.1-aarch64-apple-darwin.zip) · [Release notes](https://github.com/HendrikReh/fireshark/releases/tag/v1.0.0-rc.1) · [Website](https://hendrikreh.github.io/fireshark/)
+
+**v1.0.0-rc.1 is a prerelease for Apple silicon.** The app requires macOS 14 or newer. Unzip it, drag **Fireshark.app** to Applications and choose **Try Sample**. Use **⌘O** to open a pcap or pcapng file. Click the moon or sun, or press **⇧⌘L**, to change the theme. The viewer remembers your choice.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/HendrikReh/fireshark/v1.0.0-rc.1/docs/assets/fireshark-viewer-dark.png">
+  <img src="https://raw.githubusercontent.com/HendrikReh/fireshark/v1.0.0-rc.1/docs/assets/fireshark-viewer-light.png" alt="Fireshark showing nine packets in the bundled process attribution sample">
+</picture>
+
+The app is ad hoc signed and has no Apple notarization. macOS may block a downloaded copy. See the [viewer guide](https://github.com/HendrikReh/fireshark/blob/v1.0.0-rc.1/apps/Fireshark/README.md) for a local build and the [checksums](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.1/SHA256SUMS) for both downloads. The viewer previews up to 10,000 decoded packets. Tests used offline fixtures. Live capture and extended power measurements remain unverified.
+
+## Try the release candidate
+
+Choose **Try Sample** and filter for `Resolver` to see two DNS replies. For deeper investigation, use the [CLI](https://github.com/HendrikReh/fireshark/blob/v1.0.0-rc.1/docs/stakeholders/user.md) to search indexed captures or verify a case against its original source. Connect the [MCP server](https://github.com/HendrikReh/fireshark/blob/v1.0.0-rc.1/docs/references/mcp-server.md) to a compatible client for structured packet queries. [Monitoring](https://github.com/HendrikReh/fireshark/blob/v1.0.0-rc.1/docs/monitoring.md) is opt-in and requires a grant.
+
+The app and these features are available from the [RC1 tag](https://github.com/HendrikReh/fireshark/blob/v1.0.0-rc.1/README.md). To build the app locally, install the macOS Command Line Tools, Swift 6, Rust and `just`, then run
+
+```sh
+git clone --branch v1.0.0-rc.1 --depth 1 https://github.com/HendrikReh/fireshark.git
+cd fireshark
+just viewer
+open target/Fireshark.app
+```
+
+## Default branch guide
+
+The reference below covers the `0.10.0` source on `master`. GitHub’s [latest stable release](https://github.com/HendrikReh/fireshark/releases/latest) remains v0.9.0.
 
 ## Table of Contents
 
-- [Elevator Pitch](#elevator-pitch)
+- [Try the release candidate](#try-the-release-candidate)
 - [Why native dissectors when tshark exists?](#why-native-dissectors-when-tshark-exists)
 - [System Requirements](#system-requirements)
 - [Features](#features)
@@ -25,10 +50,6 @@ Visit the [Fireshark website](https://hendrikreh.github.io/fireshark/) for CLI e
 - [Design Rules](#design-rules)
 - [Documentation](#documentation)
 - [License](#license)
-
-## Elevator Pitch
-
-Fireshark gives an LLM the same analytical toolkit a human analyst gets from Wireshark — packet queries, protocol decoding, display filters, stream tracking, stream reassembly, certificate extraction, finding escalation, and security audit heuristics — through structured MCP tool calls. For humans, it's a fast, color-coded CLI with 9 commands that decodes 11 protocols, follows TCP/UDP conversations with payload reassembly, runs 8 automated security checks, validates checksums (IPv4 and IPv6), and exports results as JSON. Everything is library-first: one Rust workspace, 8 crates, 508 tests, zero unsafe code.
 
 ## Why native dissectors when tshark exists?
 
@@ -485,4 +506,4 @@ Copyright 2026 Hendrik Reh <hendrik.reh@blacksmith-consulting.ai>. See [`COPYRIG
 
 ---
 
-**Version:** 0.10.0 | **Last updated:** 2026-03-19 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Default branch version:** 0.10.0 | **Last updated:** 2026-12-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
