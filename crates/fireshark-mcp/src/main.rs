@@ -11,6 +11,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut export = false;
     while let Some(arg) = args.next() {
         match arg.to_str() {
+            Some("--version" | "-V") => {
+                println!("fireshark-mcp {}", env!("CARGO_PKG_VERSION"));
+                return Ok(());
+            }
             Some("--help" | "-h") => {
                 println!(
                     "fireshark-mcp\n\nUsage: fireshark-mcp [--monitor-grant FILE [--allow-live] [--allow-packets] [--allow-export]]"

@@ -6,7 +6,7 @@
 
 Give people and assistants the same way to answer that question. An analyst should be able to select a time window, compare an app's behavior with a previous version, examine individual connections and hand a second analyst a reproducible case. A trace from another machine may support only host-level conclusions. Show what was recorded, what was inferred and where coverage ends.
 
-Fireshark v0.10.0 is the offline baseline. **v1.0 is in development on the v0.13 index branch.** The v0.13 hardware comparison remains open. The following releases describe intended outcomes. Beads holds live status, priorities and blocking dependencies. Use `bd show fireshark-uni --json` for the current epic and `bd ready --json` for available work.
+[Fireshark v1.0.0-rc.1](releases/v1.0.0-rc.1.md) is a prerelease with a [native offline viewer](../apps/Fireshark/README.md), indexed history, case verification and opt-in recording. Testing used offline fixtures. Live capture, long-duration energy measurements, sleep and wake, and the base 16 GiB Mac comparison remain open. The following releases describe intended outcomes. Beads holds live status, priorities and blocking dependencies. Use `bd show fireshark-uni --json` for the current epic and `bd ready --json` for available work.
 
 | Release | Outcome | Beads epic | Priority |
 |---|---|---|---|

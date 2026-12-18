@@ -1,6 +1,6 @@
 # Fireshark Crates
 
-Fireshark is organized as a Cargo workspace with 8 crates. Each crate has its own README with usage details.
+Fireshark is organized as a Cargo workspace with 10 crates. The [SwiftUI viewer](../apps/Fireshark/README.md) bundles the CLI as its offline decoder.
 
 ## Dependency Layers
 
@@ -27,8 +27,10 @@ Fireshark is organized as a Cargo workspace with 8 crates. Each crate has its ow
 | [fireshark-filter](fireshark-filter/) | Display filter language | `compile`, `matches`, `unknown_field_names` |
 | [fireshark-tshark](fireshark-tshark/) | tshark subprocess adapter | `discover`, `open`, `follow_stream`, `extract_certificates` |
 | [fireshark-backend](fireshark-backend/) | Backend abstraction + domain logic | `BackendCapture`, `AnalyzedCapture`, `AuditEngine`, `compare` |
-| [fireshark-cli](fireshark-cli/) | CLI binary (9 commands) | `fireshark` binary |
-| [fireshark-mcp](fireshark-mcp/) | MCP server (21 tools) | `fireshark-mcp` binary |
+| [fireshark-monitor](fireshark-monitor/) | Replay, flow history and encrypted recording | Monitor worker and grant types |
+| [fireshark-collector](fireshark-collector/) | Separate macOS capture helper | `fireshark-collector` binary |
+| [fireshark-cli](fireshark-cli/) | CLI binary (13 commands) | `fireshark` binary |
+| [fireshark-mcp](fireshark-mcp/) | MCP server (34 tools) | `fireshark-mcp` binary |
 
 ## Key Rules
 
@@ -39,4 +41,4 @@ Fireshark is organized as a Cargo workspace with 8 crates. Each crate has its ow
 
 ---
 
-**Version:** 0.10.0 | **Last updated:** 2026-03-19
+**Version:** 1.0.0-rc.1 | **Last updated:** 2026-12-18

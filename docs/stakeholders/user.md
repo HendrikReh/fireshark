@@ -12,7 +12,11 @@
 
 ## Installation
 
-Fireshark is built from source using the Rust toolchain.
+### Apple silicon downloads
+
+[Download the Mac app](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.1/Fireshark-v1.0.0-rc.1-macOS-arm64.zip) for macOS 14 or newer. Unzip it and move **Fireshark.app** to Applications. Use **Try Sample** to inspect a synthetic capture, **⌘O** to open a file, and the moon or sun icon to change appearance. This prerelease is ad hoc signed without Apple notarization. See the [viewer guide](../../apps/Fireshark/README.md) for a local build if macOS blocks the downloaded copy.
+
+The [tools archive](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.1/fireshark-v1.0.0-rc.1-aarch64-apple-darwin.zip) includes `fireshark`, `fireshark-mcp` and `fireshark-collector`. Keep them together on your PATH. Run `fireshark --version` to check for `1.0.0-rc.1`. See [release notes and checksums](../releases/v1.0.0-rc.1.md) and [monitoring limits](../monitoring.md).
 
 ### Prerequisites
 
@@ -21,15 +25,15 @@ Fireshark is built from source using the Rust toolchain.
 ### Build
 
 ```bash
-git clone <repository-url>
+git clone --branch v1.0.0-rc.1 --depth 1 https://github.com/HendrikReh/fireshark.git
 cd fireshark
-cargo build --release
+cargo build --locked --workspace --release
 ```
 
-The CLI binary is at `target/release/fireshark`. Copy it anywhere on your `PATH`:
+Add the release directory to your current shell’s search path.
 
 ```bash
-cp target/release/fireshark /usr/local/bin/
+export PATH="$PWD/target/release:$PATH"
 ```
 
 ## Quick Start
@@ -339,7 +343,9 @@ retains decode issues. When present, pcapng capture filters retain their
 original encoding byte and data. Packet, interface and OS drop reports may
 overlap. A null `drop_reports` means loss is unknown.
 
-Schema 2 records interface names, link types and Apple packet metadata.
+RC1 exports schema 2. Verification also accepts schema 1 and 2 manifests
+from builds labeled `0.10.0` with the same rule version. Unknown producer
+versions are rejected. Schema 2 records interface names, link types and Apple packet metadata.
 Fireshark verifies schema 1 Ethernet cases using the original capture-wide
 stream IDs and the UDP decoder that preceded QUIC support. Current analysis
 keeps streams separate by section and interface and checks QUIC long headers.
@@ -1108,4 +1114,4 @@ fireshark audit --profile quality capture.pcap
 
 ---
 
-**Version:** 0.9.0 | **Last updated:** 2026-03-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Version:** 1.0.0-rc.1 | **Last updated:** 2026-12-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>

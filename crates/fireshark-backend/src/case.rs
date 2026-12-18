@@ -12,6 +12,9 @@ const SCHEMA_VERSION: u32 = 2;
 const ETHERNET_SCHEMA: u32 = 1;
 // Bump whenever rule semantics or thresholds change, including between releases.
 const RULES_VERSION: &str = "native-audit-1";
+// Both the original Ethernet exporter and the first schema 2 builds
+// carried this workspace version.
+const PRE_RC_TOOL: &str = "0.10.0";
 const TOOL_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Debug, Error)]
@@ -270,10 +273,11 @@ impl CaseManifest {
     }
 
     pub fn verify(&self, capture: &AnalyzedCapture) -> Result<CaseVerification, CaseError> {
-        if !matches!(self.schema_version, ETHERNET_SCHEMA | SCHEMA_VERSION)
-            || self.tool_version != TOOL_VERSION
-            || self.rules_version != RULES_VERSION
-        {
+        let supported = matches!(
+            (self.schema_version, self.tool_version.as_str()),
+            (ETHERNET_SCHEMA, PRE_RC_TOOL) | (SCHEMA_VERSION, PRE_RC_TOOL | TOOL_VERSION)
+        );
+        if !supported || self.rules_version != RULES_VERSION {
             return Err(CaseError::Version);
         }
         let source = capture.source.as_ref().ok_or(CaseError::MissingSource)?;
@@ -286,6 +290,9 @@ impl CaseManifest {
             Cow::Borrowed(capture)
         };
         let mut replay = Self::export(&input, self.query.clone())?;
+        // Compare with the validated producer label while recomputing
+        // all evidence, including the original rule set and source digest.
+        replay.tool_version.clone_from(&self.tool_version);
         // Project the fresh result onto the evidence actually saved by v0.11.
         // Leave the supplied manifest untouched. A changed coordinate, query
         // result, stream assignment, rule or finding must still fail comparison.

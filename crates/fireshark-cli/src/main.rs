@@ -24,6 +24,7 @@ use fireshark_backend::BackendKind;
 #[derive(Debug, Parser)]
 #[command(
     name = "fireshark",
+    version,
     about = "Packet analyzer built for LLMs and humans",
     long_about = "Rust-native protocol dissection with MCP server for LLM-driven security audits,\n\
                   Wireshark-style display filters, stream tracking, and an optional tshark backend."

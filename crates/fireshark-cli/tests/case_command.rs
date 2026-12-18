@@ -38,6 +38,7 @@ fn legacy_ethernet_replay_uses_original_fields_while_new_cases_check_apple_ident
     json["frames"][0]["frame"]["process"]["pid"] = 999.into();
     verify(&json, false);
     json["schema_version"] = 1.into();
+    json["tool_version"] = "0.10.0".into();
     verify(&json, false);
 
     // This export predates interface-scoped streams. The two sections
@@ -104,6 +105,41 @@ fn legacy_udp_replay_retains_checksum_evidence_before_quic_dissection() {
         .arg(&current)
         .assert()
         .success();
+}
+
+#[test]
+fn replay_accepts_only_known_producer_versions_and_checks_their_evidence() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = support::repo_root().join("fixtures/smoke/apple-processes.pcapng");
+    let file = dir.path().join("manifest.json");
+    case()
+        .arg("export")
+        .arg(&source)
+        .arg(&file)
+        .assert()
+        .success();
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(manifest["tool_version"], env!("CARGO_PKG_VERSION"));
+    let verify = |m: &Value| {
+        fs::write(&file, serde_json::to_vec(m).unwrap()).unwrap();
+        case().arg("verify").arg(&source).arg(&file).assert()
+    };
+    for (key, value) in [
+        ("tool_version", serde_json::json!("0.10.1")),
+        ("schema_version", serde_json::json!(1)),
+        ("schema_version", serde_json::json!(3)),
+        ("rules_version", serde_json::json!("native-audit-2")),
+    ] {
+        let mut unknown = manifest.clone();
+        unknown[key] = value;
+        verify(&unknown)
+            .failure()
+            .stderr(contains("unsupported case"));
+    }
+    manifest["tool_version"] = "0.10.0".into();
+    verify(&manifest).success();
+    manifest["frames"][0]["frame"]["process"]["pid"] = 999.into();
+    verify(&manifest).failure().stderr(contains("replay"));
 }
 
 #[test]

@@ -2,16 +2,27 @@
 
 ![A great white shark leaping through waves and flames beside the Fireshark wordmark](docs/assets/fireshark-banner.png)
 
-[![Version](https://img.shields.io/badge/version-0.10.0-blue)]()
+[![Version](https://img.shields.io/badge/version-1.0.0--rc.1-blue)](https://github.com/HendrikReh/fireshark/releases/tag/v1.0.0-rc.1)
 [![Rust](https://img.shields.io/badge/rust-1.85%2B-orange?logo=rust)](https://www.rust-lang.org/)
-[![Tests](https://img.shields.io/badge/tests-628%20passing-brightgreen)]()
-[![Status](https://img.shields.io/badge/development-v1.0-blue)](docs/ROADMAP.md)
+[![Tests](https://img.shields.io/badge/tests-629%20passing-brightgreen)]()
+[![Status](https://img.shields.io/badge/status-prerelease-orange)](docs/ROADMAP.md)
 
-Packet analyzer built for LLMs and humans. Rust-native protocol dissection with an MCP server for AI-driven security audits and a color-coded CLI for direct analysis.
+Fireshark helps you inspect packet captures on your Mac, trace a connection to an observed process, and share evidence another analyst can verify. The SwiftUI viewer, Rust CLI and local MCP server use the same packet decoder.
+
+**[Download the Mac app](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.1/Fireshark-v1.0.0-rc.1-macOS-arm64.zip)** · [Command-line tools](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.1/fireshark-v1.0.0-rc.1-aarch64-apple-darwin.zip) · [Release notes](https://github.com/HendrikReh/fireshark/releases/tag/v1.0.0-rc.1) · [Website](https://hendrikreh.github.io/fireshark/)
+
+**v1.0.0-rc.1 is a prerelease for Apple silicon.** The app requires macOS 14 or newer. Unzip it, drag **Fireshark.app** to Applications and choose **Try Sample**. Use **⌘O** to open a pcap or pcapng file. Click the moon or sun, or press **⇧⌘L**, to change the theme. The viewer remembers your choice.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/fireshark-viewer-dark.png">
+  <img src="docs/assets/fireshark-viewer-light.png" alt="Fireshark showing nine packets in the bundled process attribution sample">
+</picture>
+
+The app is ad hoc signed and has no Apple notarization. macOS may block a downloaded copy. See the [viewer guide](apps/Fireshark/README.md) for a local build and the [checksums](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.1/SHA256SUMS) for both downloads. The viewer previews up to 10,000 decoded packets. Tests used offline fixtures. Live capture and extended power measurements remain unverified.
 
 ## Table of Contents
 
-- [Elevator Pitch](#elevator-pitch)
+- [Choose an interface](#choose-an-interface)
 - [Why native dissectors when tshark exists?](#why-native-dissectors-when-tshark-exists)
 - [System Requirements](#system-requirements)
 - [Features](#features)
@@ -24,11 +35,11 @@ Packet analyzer built for LLMs and humans. Rust-native protocol dissection with 
 - [Documentation](#documentation)
 - [License](#license)
 
-## Elevator Pitch
+## Choose an interface
 
-Fireshark helps analysts and assistants investigate offline packet captures through a color-coded CLI and a structured MCP server. Search packets, filter conversations, inspect findings and compare captures. Optional TShark integration adds TCP and HTTP reassembly and TLS certificate extraction.
-
-The [roadmap](docs/ROADMAP.md) starts with reliable evidence in v0.11 and builds toward application-aware monitoring on Apple silicon. On macOS 14 or newer, run `just viewer` and `open target/Fireshark.app` to try the [SwiftUI viewer](apps/Fireshark/README.md). Open a local capture or use the bundled sample. The moon and sun button switches between dark and light mode.
+- **Mac app** — Browse a capture, filter the packet table by protocol, endpoint or process, and copy addresses from a selected row.
+- **[CLI](#quick-start)** — Inspect frame details, search indexed captures, follow conversations and verify cases. Optional TShark integration adds TCP and HTTP reassembly and TLS certificate extraction.
+- **[MCP server](#mcp-server)** — Give a compatible client structured access to local packet evidence. [Monitoring](docs/monitoring.md) requires an explicit grant.
 
 ## Why native dissectors when tshark exists?
 
@@ -80,7 +91,7 @@ Both backends matter. `tshark` gives Fireshark reach. The native dissectors give
 
 Native offline analysis requires no Wireshark or libpcap installation. The optional macOS collector links system libpcap. Build the workspace together so the helper resides beside the CLI and MCP server.
 
-**Pre-built binaries** for macOS (Apple Silicon) are available on the [GitHub Releases](https://github.com/HendrikReh/fireshark/releases) page.
+The [release candidate](https://github.com/HendrikReh/fireshark/releases/tag/v1.0.0-rc.1) has separate downloads for the Mac app and command-line tools. Keep the three command-line executables in the same directory. Check the build with `fireshark --version` and `fireshark-mcp --version`.
 
 | Dependency | Version | Required | Purpose |
 |-----------|---------|----------|---------|
@@ -140,6 +151,17 @@ tshark --version   # must be >= 3.0.0
 - **Fuzz testing** — cargo-fuzz infrastructure with two fuzz targets
 
 ## Quick Start
+
+Build the candidate from its tag with Rust, a C compiler and `just`. The app also needs Swift 6.
+
+```bash
+git clone --branch v1.0.0-rc.1 --depth 1 https://github.com/HendrikReh/fireshark.git
+cd fireshark
+just viewer
+open target/Fireshark.app
+```
+
+For the CLI and MCP server, start at the repository root.
 
 ```bash
 # Build and verify
@@ -315,6 +337,7 @@ Shows a decoded layer tree with field values and a color-coded hex dump where ea
 
 Other directories:
 
+- `apps/Fireshark/` — native SwiftUI viewer for macOS
 - `fixtures/` — handcrafted binary fixtures and smoke captures for testing
 - `fuzz/` — cargo-fuzz targets for dissector and capture reader fuzzing
 - `docs/` — design specs and implementation plans
@@ -466,10 +489,10 @@ cargo fuzz run fuzz_capture_reader -- -max_total_time=60
 | **Crawl** | Offline capture parsing, dissection, CLI, MCP server, display filters, stream tracking | Complete |
 | **Walk** | tshark backend, capture comparison, JSON export, checksum validation (IPv4+IPv6), tshark stream reassembly, TLS certificate extraction | Complete |
 | **Run** | String filters, audit profiles, HTTP dissector, finding escalation, IPv6 extension headers, DNS compression pointers, RFC compliance hardening, CLI/MCP feature parity | Complete |
-| **v0.11** | Forensic correctness, reliable reassembly, evidence-based audit and case verification | Implemented on branch |
-| **v0.12** | Apple trace import and offline process history | Implemented on branch |
-| **v0.13** | Indexed local history and large captures | In development |
-| **v1.0** | Monitoring, BPF capture filters and bounded packet recording | Offline validation in progress |
+| **v0.11** | Forensic correctness, reliable reassembly, evidence-based audit and case verification | Included in RC1 |
+| **v0.12** | Apple trace import and offline process history | Included in RC1 |
+| **v0.13** | Indexed local history and large captures | Included in RC1, hardware comparison pending |
+| **v1.0** | Monitoring, BPF capture filters and bounded packet recording | Release candidate, live validation pending |
 | **v1.1–2.0** | Native macOS timeline, behavioral comparisons and optional local AI assistance | Planned |
 
 ## Design Rules
@@ -489,6 +512,8 @@ Detailed documentation by audience:
 |----------|----------|
 | [Architect Guide](docs/stakeholders/architect.md) | System architecture, crate boundaries, design decisions, extension points |
 | [Developer Guide](docs/stakeholders/developer.md) | Getting started, adding protocols/filters/commands, code patterns |
+| [Mac viewer](apps/Fireshark/README.md) | Install, open captures, switch appearance and filter packets |
+| [Release notes](docs/releases/v1.0.0-rc.1.md) | Downloads, checksums and RC1 limitations |
 | [User Guide](docs/stakeholders/user.md) | CLI commands, display filter reference, MCP tool guide, backend selection |
 | [Tester Guide](docs/stakeholders/tester.md) | Test architecture, fixtures, coverage by crate, fuzz workflow |
 | [DevOps Guide](docs/stakeholders/devops.md) | CI pipeline, release checklist, dependency inventory |
@@ -511,4 +536,4 @@ Copyright 2026 Hendrik Reh <hendrik.reh@blacksmith-consulting.ai>. See [`COPYRIG
 
 ---
 
-**Version:** 0.10.0 | **Last updated:** 2026-12-17 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Version:** 1.0.0-rc.1 | **Last updated:** 2026-12-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>

@@ -92,7 +92,7 @@ The fuzz crate (`fuzz/Cargo.toml`) depends on:
 
 ### 1. Version Bump
 
-Set the release version in the root `Cargo.toml`. All eight member crates inherit
+Set the release version in the root `Cargo.toml`. All ten member crates inherit
 the version and Rust edition from `[workspace.package]`.
 
 ```toml
@@ -101,7 +101,7 @@ version = "X.Y.Z"
 ```
 
 Run `cargo check --workspace` and include the updated `Cargo.lock` in the
-release commit. The `fuzz/` workspace has its own version.
+release commit. The `fuzz/` workspace has its own version. Set the numeric Mac short version, build identifier and exact `FiresharkReleaseVersion` in `apps/Fireshark/Info.plist`. Add release notes under `docs/releases/vX.Y.Z.md`, including any prerelease suffix in the filename.
 
 ### 2. Update Badges
 
@@ -128,8 +128,13 @@ Update the `Last updated` date and version in the footer of:
 
 ### 4. Verify
 
+On Apple silicon, run the Rust and Swift checks and inspect the packaged archives.
+
 ```bash
 just check
+just viewer-test
+bash scripts/package_macos.sh vX.Y.Z
+(cd target/dist && shasum -a 256 -c SHA256SUMS)
 ```
 
 ### 5. Tag
@@ -138,6 +143,8 @@ just check
 git tag -a vX.Y.Z -m "Release vX.Y.Z"
 git push origin vX.Y.Z
 ```
+
+The tag triggers the Release workflow. It checks the CLI, MCP server and app versions, verifies the application signature, reads the bundled offline sample and publishes two archives with `SHA256SUMS`. Tags with a prerelease suffix publish as GitHub prereleases and leave the latest stable release unchanged. Link prerelease downloads by tag on the `gh-pages` branch.
 
 ## Dependencies
 
@@ -232,4 +239,4 @@ fireshark/
 
 ---
 
-**Version:** 0.9.0 | **Last updated:** 2026-03-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Version:** 1.0.0-rc.1 | **Last updated:** 2026-12-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>

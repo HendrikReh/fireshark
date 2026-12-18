@@ -1,6 +1,6 @@
 # fireshark-mcp
 
-Offline MCP server for LLM-driven packet capture analysis and security audits.
+Local MCP server for offline packet analysis, security audits and optional grant-scoped monitoring.
 
 ## Overview
 
@@ -12,7 +12,7 @@ Exposes fireshark's capture analysis capabilities through the Model Context Prot
 cargo run -p fireshark-mcp
 ```
 
-The server speaks MCP over stdin/stdout. Connect with any MCP-compatible client.
+Run `fireshark-mcp --version` to check the release. The server speaks MCP over stdin/stdout. Connect with any MCP-compatible client.
 
 ## Tools
 
@@ -109,4 +109,4 @@ For complete tool documentation including parameters and examples, see [MCP Serv
 
 ---
 
-**Version:** 0.9.0 | **Last updated:** 2026-03-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Version:** 1.0.0-rc.1 | **Last updated:** 2026-12-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
