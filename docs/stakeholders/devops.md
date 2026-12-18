@@ -129,45 +129,46 @@ On Apple silicon, run the Rust and Swift checks and inspect the packaged archive
 ```bash
 just check
 just viewer-test
-bash scripts/package_macos.sh vX.Y.Z
+bash scripts/package_macos.sh vX.Y.Z --local
 (cd target/dist && shasum -a 256 -c SHA256SUMS)
 ```
 
 To exercise the same packaging checks on a GitHub macOS runner, select the branch and pass the expected version. For example, run
 
 ```bash
-gh workflow run release.yml --ref master -f tag=v1.0.0-rc.1 -f publish=false
+gh workflow run release.yml --ref master -f tag=v1.0.0-rc.1
 ```
 
-Manual runs verify the selected commit by default. The tag input checks the expected version, so you can test a packaging fix that landed after a release. The smoke test reads only the bundled synthetic capture. The publication step is skipped. To publish manually, dispatch from the same existing tag as the tag input and enable `publish`.
+Manual runs verify the selected commit using the expected version and the
+bundled synthetic capture. Both manual runs and tag pushes use `--local`.
+They cannot publish and never submit an app to Apple.
 
-#### Signing release downloads
+### 5. Tag and publish from the signing Mac
 
 Use the [shared signing setup](https://github.com/HendrikReh/Folio/blob/main/docs/DeveloperGuide.md#configure-developer-id-once)
-on the release Mac. The optional GitHub step configures Folio and Fireshark.
-Set the repository variable `MACOS_TEAM_ID` and use the `macos-signing`
-environment restricted to release tags `v*`. The environment holds
-`MACOS_P12_BASE64`, `MACOS_P12_PASSWORD`, `MACOS_APPLE_ID` and
-`MACOS_APP_PASSWORD` (an app-specific password). Restrict tag creation to
-trusted maintainers. Only the packaging step of a publishing run receives
-these secrets. It uses a temporary keychain and deletes it on exit.
-
-Without setup the app stays ad hoc signed. After setup the release command
-signs the bundled decoder before the viewer, submits the app to Apple, staples
-the ticket and checks the extracted app with Gatekeeper. It signs separate
-copies of all three command-line programs and submits the tools ZIP. Standalone
-binaries use online ticket lookup. Both submissions must be accepted before
-the checksums are generated. For local development without submission, use
-`just viewer-test` or `bash scripts/package_macos.sh vX.Y.Z --prepare`.
-
-### 5. Tag
+once. It stores the notary profile `HendrikReh-Notary` in the login Keychain
+and the Team ID in `~/.config/hendrikreh/macos-team-id`. Keep the private key
+and Apple credentials on that Mac. Run from a clean checkout after review.
 
 ```bash
 git tag -a vX.Y.Z -m "Release vX.Y.Z"
 git push origin vX.Y.Z
+bash scripts/package_macos.sh vX.Y.Z --publish
 ```
 
-The tag triggers the Release workflow. It checks the CLI, MCP server and app versions, verifies the application signature, reads the bundled offline sample and publishes two archives with `SHA256SUMS`. Tags with a prerelease suffix publish as GitHub prereleases and leave the latest stable release unchanged. Link prerelease downloads by tag on the `gh-pages` branch.
+The command checks the remote tag, signs the bundled decoder before the
+viewer, submits the app to Apple, staples the ticket and checks the extracted
+app with Gatekeeper. It signs separate copies of all three command-line
+programs and submits the tools ZIP. Standalone binaries use online ticket
+lookup. Both submissions must be accepted before checksums are generated.
+The command then stages both ZIPs and `SHA256SUMS` on GitHub and publishes
+the release. A tag with a prerelease suffix leaves the latest stable release
+unchanged. Link prerelease downloads by tag on the `gh-pages` branch.
+
+GitHub Actions has read-only access. After publication it downloads both
+archives, checks their hashes and verifies the signatures and notarization.
+For a local rehearsal with ad hoc signing use `--local`. Omitting both flags
+creates release archives on the configured Mac without publishing them.
 
 ## Dependencies
 

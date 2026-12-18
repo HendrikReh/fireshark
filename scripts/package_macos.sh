@@ -6,20 +6,9 @@ tag="${1:?expected a release tag}"
 [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
 [[ "$(uname -s)-$(uname -m)" == Darwin-arm64 ]] || { echo "Expected macOS arm64" >&2; exit 1; }
 export CARGO_TARGET_DIR="$PWD/target"
-package_downloads() {
-    python3 scripts/distribute_macos.py "$tag"
-    (
-        cd target/dist
-        unzip -tq "Fireshark-$tag-macOS-arm64.zip"
-        unzip -tq "fireshark-$tag-aarch64-apple-darwin.zip"
-        shasum -a 256 -c SHA256SUMS
-    )
-}
-
 case "${2:-}" in
-    --finish) package_downloads; exit ;;
-    --prepare|"") ;;
-    *) echo "Expected --prepare or --finish" >&2; exit 2 ;;
+    --local|--publish|"") ;;
+    *) echo "Expected --local or --publish" >&2; exit 2 ;;
 esac
 cargo build --locked --release --workspace
 bash scripts/build_viewer.sh
@@ -38,6 +27,4 @@ done
     | python3 -c 'import json,sys; packets=list(map(json.loads,sys.stdin)); assert len(packets)==9 and packets[0]["protocol"]=="DNS"'
 echo "Verified nine packets from the bundled offline sample"
 
-if [[ "${2:-}" != --prepare ]]; then
-    package_downloads
-fi
+python3 scripts/distribute_macos.py "$@"
