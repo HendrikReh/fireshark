@@ -74,7 +74,7 @@ Separate kernel capture drops, queue loss, decode failures and expiry. Preserve 
 
 ## v1.1 through v2.0 — Investigation and review
 
-**v1.1** brings a SwiftUI timeline and menu bar indicator. Display recording state, retained time and gaps. Navigate from an application to an interval, conversation, frames and verified export. Test keyboard navigation and accessibility.
+**v1.1** starts with a [native offline viewer](../apps/Fireshark/README.md) for packet summaries, search and a saved appearance. The SwiftUI timeline and menu bar indicator remain planned. Display recording state, retained time and gaps. Navigate from an application to an interval, conversation, frames and verified export. Test keyboard navigation and accessibility.
 
 **v1.2** compares matched windows around app updates. Explain first-seen destinations, directional volume shifts, failed connections and observable DNS, connection and TLS timings. Show contributing frames, baseline coverage and alternate explanations. Suppress unsupported conclusions when history is sparse.
 

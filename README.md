@@ -28,7 +28,7 @@ Packet analyzer built for LLMs and humans. Rust-native protocol dissection with 
 
 Fireshark helps analysts and assistants investigate offline packet captures through a color-coded CLI and a structured MCP server. Search packets, filter conversations, inspect findings and compare captures. Optional TShark integration adds TCP and HTTP reassembly and TLS certificate extraction.
 
-The [roadmap](docs/ROADMAP.md) starts with reliable evidence in v0.11 and builds toward application-aware monitoring on Apple silicon. Live recording and the native Mac interface are planned.
+The [roadmap](docs/ROADMAP.md) starts with reliable evidence in v0.11 and builds toward application-aware monitoring on Apple silicon. On macOS 14 or newer, run `just viewer` and `open target/Fireshark.app` to try the [SwiftUI viewer](apps/Fireshark/README.md). Open a local capture or use the bundled sample. The moon and sun button switches between dark and light mode.
 
 ## Why native dissectors when tshark exists?
 

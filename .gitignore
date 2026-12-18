@@ -3,6 +3,8 @@
 
 # Rust build outputs
 /target/
+/apps/Fireshark/.build/
+/apps/Fireshark/.swiftpm/
 /fuzz/target/
 /fuzz/corpus/
 
