@@ -399,6 +399,19 @@ impl Reader {
         })
     }
 
+    // After one direct receive, spend at most 15 more frames on the
+    // backlog before checking for a checkpoint. Do not remove any item
+    // until the preceding one has been decoded.
+    pub fn drain_ready(&self, mut process: impl FnMut(&Frame, Option<u64>) -> bool) {
+        if let Self::Direct(rx) = self {
+            for (frame, ts) in rx.try_iter().take(15) {
+                if !process(&frame, ts) {
+                    break;
+                }
+            }
+        }
+    }
+
     pub fn visit_group(&mut self, process: impl FnOnce(&[Sample])) -> Result<(), RecvTimeoutError> {
         match self {
             Self::Direct(rx) => {
@@ -692,6 +705,35 @@ mod tests {
             recv.visit(|_, _| panic!("duplicate")),
             Err(RecvTimeoutError::Disconnected)
         );
+    }
+
+    #[test]
+    fn direct_drain_is_bounded_and_stops_before_removing_another_frame() {
+        let (mut send, mut recv) = channel(20, false);
+        let counts = Counters::default();
+        for n in 0..21 {
+            assert!(send.push(frame(n), Some(u64::from(n)), None, &counts));
+        }
+        assert_eq!(counts.queue_loss.load(Relaxed), 1);
+        let mut seen = Vec::new();
+        recv.visit(|_, ts| seen.push(ts.unwrap())).unwrap();
+        recv.drain_ready(|f, ts| {
+            assert_eq!(ts, Some(u64::from(f.data()[0])));
+            seen.push(ts.unwrap());
+            true
+        });
+        assert_eq!(seen, (0..16).collect::<Vec<_>>());
+        recv.drain_ready(|_, ts| {
+            seen.push(ts.unwrap());
+            false
+        });
+        assert_eq!(seen.len(), 17);
+        recv.drain_ready(|_, ts| {
+            seen.push(ts.unwrap());
+            true
+        });
+        assert_eq!(seen, (0..20).collect::<Vec<_>>());
+        recv.drain_ready(|_, _| panic!("empty queue"));
     }
 
     #[test]

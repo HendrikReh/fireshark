@@ -295,9 +295,15 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
     let mut max_checkpoint = Duration::ZERO;
     let mut checkpoint_drops = 0;
     let mut last_counts = (0, 0, None, None, None);
+    let burst = !paced && child.is_none() && grant.packets.is_some();
     loop {
         let mut failed = false;
+        let mut short = false;
         let next = recv.visit_group(|block| {
+            short = burst
+                && block
+                    .first()
+                    .is_some_and(|(f, _)| f.captured_len() <= writer::FULL_BATCH_PAYLOAD);
             failed = owner.with(|state| {
                 state.group(block);
                 state.error.is_some()
@@ -305,6 +311,19 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
         });
         if matches!(next, Err(RecvTimeoutError::Disconnected)) {
             break;
+        }
+        // Only drain ready short frames from a file burst. Accelerating
+        // byte-limited batches here just moves losses to the writer.
+        if short
+            && !failed
+            && let Owner::Dedicated(decoder) = &mut owner
+            && checkpoint.elapsed() < Duration::from_millis(250)
+        {
+            recv.drain_ready(|frame, ts| {
+                decoder.process(frame, ts);
+                failed = decoder.error.is_some();
+                !failed && frame.captured_len() <= writer::FULL_BATCH_PAYLOAD
+            });
         }
         if !stopping && (checkpoint.elapsed() >= Duration::from_millis(250) || failed) {
             checkpoint = Instant::now();
