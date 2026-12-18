@@ -15,7 +15,7 @@ app="target/Fireshark.app"
 codesign --verify --deep --strict "$app"
 for binary in "$app/Contents/MacOS/FiresharkViewer" "$app/Contents/Helpers/fireshark" \
     target/release/fireshark{,-mcp,-collector}; do
-    lipo -verify_arch arm64 "$binary"
+    lipo "$binary" -verify_arch arm64
 done
 "$app/Contents/Helpers/fireshark" summary --json "$app/Contents/Resources/apple-history.pcapng" \
     | python3 -c 'import json,sys; packets=list(map(json.loads,sys.stdin)); assert len(packets)==9 and packets[0]["protocol"]=="DNS"'
