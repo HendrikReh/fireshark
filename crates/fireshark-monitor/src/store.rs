@@ -29,6 +29,18 @@ pub(crate) struct Record<'a> {
     pub data: &'a [u8],
 }
 
+// A pending SQLite writer excludes new readers. Catch the short gaps
+// between commits without spinning or making a released lock cost another
+// 100 ms. Keep the same two-second sleep budget for prolonged contention.
+fn packet_retry(attempt: i32) -> Option<Duration> {
+    match attempt {
+        0..16 => Some(Duration::from_micros(250)),
+        16..64 => Some(Duration::from_millis(2)),
+        64..254 => Some(Duration::from_millis(10)),
+        _ => None,
+    }
+}
+
 impl Store {
     pub fn open(dir: &Path, file: &str, bytes: u64, seconds: u64, create: bool) -> Result<Self> {
         validate(bytes, seconds)?;
@@ -81,7 +93,18 @@ impl Store {
             Some(name) => Connection::open_with_flags_and_vfs(path, flags, name)?,
             None => Connection::open_with_flags(path, flags)?,
         };
-        db.busy_timeout(Duration::from_secs(2))?;
+        if packets {
+            db.busy_handler(Some(|attempt| {
+                if let Some(delay) = packet_retry(attempt) {
+                    std::thread::sleep(delay);
+                    true
+                } else {
+                    false
+                }
+            }))?;
+        } else {
+            db.busy_timeout(Duration::from_secs(2))?;
+        }
         db.execute_batch(
             "PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY;
             PRAGMA page_size=4096; PRAGMA auto_vacuum=FULL; PRAGMA secure_delete=ON;
@@ -285,6 +308,19 @@ fn insert(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn packet_retries_are_bounded_and_keep_the_original_sleep_budget() {
+        let waits: Vec<_> = (0..1000).map_while(packet_retry).collect();
+        assert_eq!(waits.iter().sum::<Duration>(), Duration::from_secs(2));
+        assert!(
+            waits
+                .iter()
+                .all(|d| !d.is_zero() && *d <= Duration::from_millis(10))
+        );
+        assert_eq!(packet_retry(-1), None);
+        assert_eq!(packet_retry(i32::MAX), None);
+    }
+
     #[test]
     fn failed_preparation_rolls_back_an_eviction() {
         let tmp = tempfile::tempdir().unwrap();

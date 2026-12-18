@@ -520,6 +520,16 @@ impl Recorder {
     }
 }
 
+fn digest_hex(digest: &[u8; 32]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut text = String::with_capacity(64);
+    for &byte in digest {
+        text.push(HEX[usize::from(byte >> 4)] as char);
+        text.push(HEX[usize::from(byte & 15)] as char);
+    }
+    text
+}
+
 impl Grant {
     fn recordings(&self) -> Result<(Store, Key)> {
         let p = self
@@ -539,27 +549,42 @@ impl Grant {
             tx.query_row("SELECT min(first),max(last) FROM records", [], |r| {
                 Ok((r.get(0)?, r.get(1)?))
             })?;
-        let mut stmt=tx.prepare("SELECT id,run,first,last,frames,NOT EXISTS (SELECT 1 FROM evictable e WHERE e.id=records.id),
-            lower(hex(substr(data,1,32))) FROM records WHERE id>? ORDER BY id LIMIT 101")?;
-        let mut segments = stmt
-            .query_map([after], |r| {
-                Ok(Segment {
-                    id: r.get(0)?,
-                    run: r.get(1)?,
-                    first_ms: r.get(2)?,
-                    last_ms: r.get(3)?,
-                    frames: r.get(4)?,
-                    pinned: r.get(5)?,
-                    sha256: r.get(6)?,
-                })
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        let next_after = if segments.len() > 100 {
-            segments.pop();
-            segments.last().map(|s| s.id)
-        } else {
-            None
-        };
+        // SQL substr(data, ...) can materialize each encrypted section
+        // while holding the read lock. Reuse a read-only blob handle to
+        // fetch only the digest in this same metadata snapshot.
+        let mut stmt = tx.prepare(
+            "SELECT id,run,first,last,frames,NOT EXISTS (SELECT 1 FROM evictable e WHERE e.id=records.id)
+             FROM records WHERE id>? ORDER BY id LIMIT 101",
+        )?;
+        let mut blob: Option<rusqlite::blob::Blob<'_>> = None;
+        let mut rows = stmt.query([after])?;
+        let mut segments = Vec::new();
+        let mut next_after = None;
+        while let Some(r) = rows.next()? {
+            if segments.len() == 100 {
+                next_after = segments.last().map(|s: &Segment| s.id);
+                break;
+            }
+            let id: i64 = r.get(0)?;
+            let data = match &mut blob {
+                Some(handle) => {
+                    handle.reopen(id)?;
+                    handle
+                }
+                None => blob.insert(tx.blob_open("main", "records", "data", id, true)?),
+            };
+            let mut digest = [0; 32];
+            data.read_at_exact(&mut digest, 0)?;
+            segments.push(Segment {
+                id: r.get(0)?,
+                run: r.get(1)?,
+                first_ms: r.get(2)?,
+                last_ms: r.get(3)?,
+                frames: r.get(4)?,
+                pinned: r.get(5)?,
+                sha256: digest_hex(&digest),
+            });
+        }
         Ok(Window {
             first_ms,
             last_ms,
@@ -939,6 +964,58 @@ mod tests {
         for why in ["clock_or_worker_gap", "storage_pressure", "queue_loss"] {
             assert!(page.recent_gaps.iter().any(|g| g.reason == why));
         }
+    }
+
+    #[test]
+    fn window_reads_digest_prefixes_across_pages_and_rejects_truncation() {
+        let (_tmp, mut grant) = setup();
+        let policy = grant.packets.as_mut().unwrap();
+        policy.max_bytes = 4 << 20;
+        policy.segment_bytes = 1 << 20;
+        let (mut store, _) = policy.open(&grant.directory, true).unwrap();
+        let now = now_ms();
+        let tx = store.db.transaction().unwrap();
+        let mut expected = Vec::new();
+        for i in 0..101u8 {
+            let mut data = vec![0; if i == 0 { 1 << 20 } else { 4096 }];
+            for (j, b) in data[..32].iter_mut().enumerate() {
+                *b = i.wrapping_mul(3).wrapping_add(j as u8);
+            }
+            expected.push(
+                data[..32]
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>(),
+            );
+            tx.execute(
+                "INSERT INTO records(run,first,last,frames,data) VALUES ('test',?1,?1,1,?2)",
+                params![now, data],
+            )
+            .unwrap();
+        }
+        tx.commit().unwrap();
+        let page = grant.window(0).unwrap();
+        assert_eq!(page.next_after, Some(100));
+        assert_eq!(page.segments.len(), 100);
+        for (i, segment) in page.segments.iter().enumerate() {
+            assert_eq!(segment.id, i as u64 + 1);
+            assert_eq!(segment.sha256, expected[i]);
+        }
+        let last = grant.window(100).unwrap();
+        assert_eq!(last.next_after, None);
+        assert_eq!(last.segments.len(), 1);
+        assert_eq!(last.segments[0].sha256, expected[100]);
+        assert!(grant.window(101).unwrap().segments.is_empty());
+
+        store
+            .db
+            .execute("UPDATE records SET data=zeroblob(31) WHERE id=101", [])
+            .unwrap();
+        assert!(
+            grant.window(0).is_ok(),
+            "lookahead must not read the next payload"
+        );
+        assert!(grant.window(100).is_err());
     }
 
     #[test]
