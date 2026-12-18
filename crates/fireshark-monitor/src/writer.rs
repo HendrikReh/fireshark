@@ -172,11 +172,15 @@ impl Writer {
         #[cfg(feature = "replay-profile")]
         let probe = profile::Queue::default();
         #[cfg(feature = "replay-profile")]
-        let dequeued = probe.dequeued.clone();
+        let progress = probe.progress.clone();
         let task = std::thread::spawn(move || {
+            #[cfg(feature = "replay-profile")]
+            let (start, mut discarded) = (Instant::now(), 0);
             for mut job in rx {
                 #[cfg(feature = "replay-profile")]
-                dequeued.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                progress
+                    .dequeued
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 if let Some((first, last, n)) = job.lost {
                     recorder.writer_loss(&mut stats, first, last, n)?;
                 }
@@ -193,8 +197,21 @@ impl Writer {
                     #[cfg(feature = "replay-profile")]
                     batch.finish(|p| &mut p.batch);
                     job.batch.reset();
-                    let _ = recycle.try_send(job.batch);
+                    let _returned = recycle.try_send(job.batch);
+                    #[cfg(feature = "replay-profile")]
+                    if _returned.is_err() {
+                        discarded += 1;
+                    }
                 }
+                #[cfg(feature = "replay-profile")]
+                profile::WriterProfile::observe(
+                    &stats,
+                    &progress,
+                    QUEUE_SLOTS - SPARES,
+                    start,
+                    discarded,
+                    false,
+                );
                 if let Some(c) = job.checkpoint {
                     recorder.tick(c.time, c.queue, c.kernel.as_ref(), &mut stats)?;
                     *report
@@ -205,6 +222,14 @@ impl Writer {
             recorder.flush(&mut stats)?;
             #[cfg(feature = "replay-profile")]
             {
+                profile::WriterProfile::observe(
+                    &stats,
+                    &progress,
+                    QUEUE_SLOTS - SPARES,
+                    start,
+                    discarded,
+                    true,
+                );
                 stats.writer_profile = Some(Box::new(profile::WriterProfile::take()));
             }
             Ok(stats)
@@ -302,6 +327,11 @@ impl Writer {
         }));
         #[cfg(feature = "replay-profile")]
         let drain = Instant::now();
+        #[cfg(feature = "replay-profile")]
+        self.probe
+            .progress
+            .draining
+            .store(true, std::sync::atomic::Ordering::Relaxed);
         // Preserve the original storage error when the receiver has failed.
         let _ = self.sender.send(job);
         drop(self.sender);

@@ -1,6 +1,7 @@
 //! Optional measurements. Both ticks in a sample must come from the same
 //! thread. CPU time is unavailable when either thread-clock read fails.
 use super::*;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
 pub struct ReplayProfile {
@@ -156,6 +157,8 @@ pub struct WriterProfile {
     pub peak_queued: usize,
     pub full: u64,
     pub drain_ns: u64,
+    #[serde(default)]
+    pub timeline: Vec<WriterSample>,
 }
 
 thread_local! {
@@ -197,12 +200,83 @@ impl Start {
     }
 }
 
+/// Cumulative observations from the packet writer. Use differences between
+/// adjacent samples for throughput and sync time over the same interval.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct WriterSample {
+    pub elapsed_ns: u64,
+    pub segments: u64,
+    pub stored: u64,
+    pub expired: u64,
+    pub draining: bool,
+    pub queued: usize,
+    pub discarded_buffers: u64,
+    pub commit_ns: u64,
+    pub journal_sync_ns: u64,
+    pub database_sync_ns: u64,
+    pub footprint_bytes: Option<u64>,
+    pub resident_bytes: Option<u64>,
+}
+
+#[derive(Default)]
+pub(super) struct Progress {
+    pub dequeued: AtomicUsize,
+    sent: AtomicUsize,
+    pub draining: AtomicBool,
+}
+
+impl WriterProfile {
+    // Limit the serialized history even on a day-long grant. Leave room
+    // for the drain transition and final totals in the 64 KiB status file.
+    pub(super) fn observe(
+        stats: &packets::PacketStats,
+        progress: &Progress,
+        capacity: usize,
+        start: Instant,
+        discarded: u64,
+        done: bool,
+    ) {
+        let draining = done || progress.draining.load(Relaxed);
+        WRITER.with_borrow_mut(|writer| {
+            let history = &mut writer.timeline;
+            if !done && let Some(last) = history.last() {
+                let drain_start = draining && !last.draining;
+                let rotating = last.expired == 0 && stats.expired_segments > 0;
+                if !drain_start
+                    && (history.len() >= 38 || (!rotating && stats.segments - last.segments < 16))
+                {
+                    return;
+                }
+            }
+            let usage = usage::Usage::sample();
+            history.push(WriterSample {
+                elapsed_ns: start.elapsed().as_nanos() as u64,
+                segments: stats.segments,
+                stored: stats.stored_frames,
+                expired: stats.expired_segments,
+                draining,
+                queued: progress
+                    .sent
+                    .load(Relaxed)
+                    .saturating_sub(progress.dequeued.load(Relaxed))
+                    .min(capacity),
+                discarded_buffers: discarded,
+                commit_ns: writer.commit.wall_ns,
+                journal_sync_ns: writer.journal_sync.wall_ns,
+                database_sync_ns: writer.database_sync.wall_ns,
+                footprint_bytes: usage.footprint_bytes,
+                resident_bytes: usage.resident_bytes,
+            });
+        });
+    }
+}
+
 // Sample outstanding jobs after a successful send. A simultaneous dequeue
 // can lower a sample or free a slot before the receiver increments its
 // counter. A failed try_send observes a full queue directly.
 #[derive(Default)]
 pub(super) struct Queue {
-    pub dequeued: Arc<std::sync::atomic::AtomicUsize>,
+    pub progress: Arc<Progress>,
     sent: usize,
     pub peak: usize,
     pub full: u64,
@@ -211,7 +285,8 @@ pub(super) struct Queue {
 impl Queue {
     pub fn sent(&mut self, capacity: usize) {
         self.sent += 1;
-        let received = self.dequeued.load(std::sync::atomic::Ordering::Relaxed);
+        self.progress.sent.store(self.sent, Relaxed);
+        let received = self.progress.dequeued.load(Relaxed);
         self.peak = self.peak.max((self.sent - received).min(capacity));
     }
 }
@@ -219,6 +294,29 @@ impl Queue {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bounded_samples_leave_room_for_drain_and_keep_cumulative_counts() {
+        let _ = WriterProfile::take();
+        let progress = Progress::default();
+        let mut stats = packets::PacketStats::default();
+        let start = Instant::now();
+        for n in 0..1_000 {
+            stats.segments = n;
+            stats.expired_segments = n.saturating_sub(31);
+            WriterProfile::observe(&stats, &progress, 126, start, n, false);
+        }
+        progress.draining.store(true, Relaxed);
+        WriterProfile::observe(&stats, &progress, 126, start, 999, false);
+        stats.segments += 1;
+        WriterProfile::observe(&stats, &progress, 126, start, 999, true);
+        let profile = WriterProfile::take();
+        assert_eq!(profile.timeline.len(), 40);
+        assert!(profile.timeline.iter().any(|s| s.expired == 1));
+        assert!(profile.timeline[38].draining);
+        assert_eq!(profile.timeline[39].segments, 1_000);
+        assert!(serde_json::to_vec(&profile).unwrap().len() < 24 * 1024);
+    }
 
     #[test]
     fn unavailable_cpu_does_not_invalidate_other_samples_or_bias_the_total() {

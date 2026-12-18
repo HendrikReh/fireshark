@@ -10,6 +10,8 @@ pub struct Usage {
     pub initial_footprint_bytes: Option<u64>,
     pub footprint_bytes: Option<u64>,
     pub peak_footprint_bytes: Option<u64>,
+    #[cfg(feature = "replay-profile")]
+    pub resident_bytes: Option<u64>,
 }
 
 impl Usage {
@@ -44,6 +46,10 @@ impl Usage {
                 sample.logical_write_bytes = Some(r.ri_logical_writes);
                 sample.disk_write_bytes = Some(r.ri_diskio_byteswritten);
                 sample.interrupt_wakeups = Some(r.ri_interrupt_wkups);
+                #[cfg(feature = "replay-profile")]
+                {
+                    sample.resident_bytes = Some(r.ri_resident_size);
+                }
                 sample.footprint_bytes = Some(r.ri_phys_footprint);
                 sample.peak_footprint_bytes = Some(r.ri_lifetime_max_phys_footprint);
             }

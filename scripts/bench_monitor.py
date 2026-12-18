@@ -48,7 +48,7 @@ def call(cli, *args):
 
 
 def trial(cli, root, source, mode, frames, rate=0, idle=0, labels=None, flow_age_secs=3600,
-          hold_flow_ms=0, hold_packet_ms=0):
+          hold_flow_ms=0, hold_packet_ms=0, window_reads=0):
     with tempfile.TemporaryDirectory(dir=root) as work:
         base = Path(work)
         directory = base / "state"
@@ -70,7 +70,25 @@ def trial(cli, root, source, mode, frames, rate=0, idle=0, labels=None, flow_age
         start = call(cli, "start", grant, *args)
         deadline = time.monotonic() + duration + 10
         lock_ns = 0
+        reads = []
         try:
+            # Exercise the real read transaction on the private replay store.
+            # Schedule from a common origin so a slow query does not add a
+            # second fixed delay to all subsequent queries.
+            origin = time.monotonic_ns()
+            for index in range(1, window_reads + 1):
+                due = origin + index * 100_000_000
+                time.sleep(max(0, due - time.monotonic_ns()) / 1e9)
+                if json.loads((directory / "status.json").read_text())["state"] != "running":
+                    break
+                begin = time.monotonic_ns()
+                page = call(cli, "window", grant)
+                elapsed = time.monotonic_ns() - begin
+                ids = [row["id"] for row in page["segments"]]
+                if (ids != sorted(set(ids)) or len(ids) > 100 or len(page["recent_gaps"]) > 32
+                        or any(len(row["sha256"]) != 64 for row in page["segments"])):
+                    raise RuntimeError("invalid packet window during replay")
+                reads.append(dict(elapsed_ns=elapsed, segments=len(ids), start_ns=begin - origin))
             if hold_flow_ms or hold_packet_ms:
                 # The worker owns a fresh private fixture. A flow writer
                 # delays BEGIN IMMEDIATE. A packet reader delays COMMIT.
@@ -146,7 +164,8 @@ def trial(cli, root, source, mode, frames, rate=0, idle=0, labels=None, flow_age
             raise RuntimeError("invalid replay timing counters")
         usage = state["usage"]
         cpu = usage["cpu_us"]
-        return dict(**({"flow_lock_ns": lock_ns} if hold_flow_ms else {}),
+        return dict(**({"window_reads": reads} if window_reads else {}),
+                    **({"flow_lock_ns": lock_ns} if hold_flow_ms else {}),
                     **({"packet_lock_ns": lock_ns} if hold_packet_ms else {}),
                     mode=mode, elapsed_ms=ms, frames=frames, rate_mbps=rate or None, ring_bytes=ring_bytes,
                     frames_per_second=round(1000 * frames / ms) if ms else None,
