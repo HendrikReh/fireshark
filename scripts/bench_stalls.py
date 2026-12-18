@@ -84,13 +84,13 @@ def write_pressure(root, count):
                 job.result()
 
 
-def observe(pool, cli, root, source, mode, size, frames, args, start, progress, writes, before):
+def observe(pool, group, root, source, mode, size, frames, args, start, progress, writes, before):
     rate = args.rate_mbps
     jobs = [pool.submit(trial, cli, root, source, mode, frames, rate,
                         flow_age_secs=args.flow_age_secs, hold_flow_ms=args.hold_flow_ms,
                         hold_packet_ms=args.hold_packet_ms, window_reads=args.window_reads,
                         scheduled_reads=args.scheduled_reads, group_start=start if args.progress else None)
-            for _ in range(args.workers)]
+            for _, cli in group]
     # Use the coordinator while it waits for the workers. The samples
     # are group totals, independent of the number of readers or workers.
     if args.progress:
@@ -155,12 +155,16 @@ def main():
                        help="query the packet window every 100 ms during replay, up to 100 times")
     locks.add_argument("--scheduled-reads", type=int, default=0, choices=range(9),
                        help="schedule up to 8 independent window queries 100 ms apart during replay")
+    parser.add_argument("--shared-pressure", action="store_true",
+                        help="run both builds together, with half the workers per build")
     parser.add_argument("--progress", action="store_true",
                         help="sample competing write progress approximately every 100 ms")
     duration = parser.add_mutually_exclusive_group()
     duration.add_argument("--short", action="store_true", help="use the original intermittent-loss workloads")
     duration.add_argument("--long", action="store_true", help="replay four times the default frame count")
     args = parser.parse_args()
+    if args.shared_pressure and args.workers % 2:
+        parser.error("--shared-pressure requires an even worker count")
     if args.scheduled_reads and args.mode != "packets":
         parser.error("--scheduled-reads requires --mode packets")
     if not 0 <= args.window_reads <= 100 or (args.window_reads and args.mode != "packets"):
@@ -192,6 +196,7 @@ def main():
     print(json.dumps(dict(kind="offline_fixture", platform=platform.platform(), binary_sha256=digests,
                           flow_age_secs=args.flow_age_secs,
                           **({"hold_flow_ms": args.hold_flow_ms} if args.hold_flow_ms else {}),
+                          **({"shared_pressure": True} if args.shared_pressure else {}),
                           **({"scheduled_reads": args.scheduled_reads} if args.scheduled_reads else {}),
                           **({"window_reads": args.window_reads} if args.window_reads else {}),
                           **({"hold_packet_ms": args.hold_packet_ms} if args.hold_packet_ms else {}),
@@ -205,12 +210,16 @@ def main():
             with contention(source, args.load_workers) as hashes, write_pressure(root, args.write_workers) as writes:
                 for i in range(args.repeats):
                     for mode in modes:
-                        for build, cli in (reversed(builds) if i % 2 else builds):
+                        order = builds[::-1] if i % 2 else builds
+                        # Alternate launch slots within each simultaneous group.
+                        groups = ([order * (args.workers // 2)] if args.shared_pressure else
+                                  [[build] * args.workers for build in order])
+                        for group in groups:
                             start = time.monotonic_ns()
                             hashed = sum(hashes)
                             before = sum(writes)
                             progress = []
-                            rows = list(observe(pool, cli, root, source, mode, size, frames, args,
+                            rows = list(observe(pool, group, root, source, mode, size, frames, args,
                                                 start, progress, writes, before))
                             pressure = dict(competing_bytes=sum(writes) - before,
                                             hashed_bytes=sum(hashes) - hashed,
@@ -218,7 +227,7 @@ def main():
                             if args.progress:
                                 progress.append([pressure["group_ns"], pressure["competing_bytes"]])
                                 pressure["write_progress"] = progress
-                            for row in rows:
+                            for (build, _), row in zip(group, rows):
                                 print(json.dumps(dict(build=build, run=i + 1, **pressure, **row)), flush=True)
 
 
