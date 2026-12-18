@@ -62,7 +62,7 @@ Times are medians of each worker's accumulated stage time divided by completed s
 | Database sync | 0.818 → 0.791 | 0.180 → 0.184 | 7.976 → 7.853 |
 | Gap publication | 0.070 → 0.069 | 0.036 → 0.031 | 36.541 → 25.974 |
 
-The probe counted 2,798 → 2,989 commits, each with two journal syncs and one database sync. Subtracting thread CPU time from elapsed commit time per worker gives a median 1.181 → 1.131 ms per commit. That difference includes both I/O and scheduling waits. The longest updated commit consumed only 0.470 ms of thread CPU. The longest gap publication consumed 0.287 ms. `fireshark-1m2` tracks whether loss reporting prolongs saturation.
+The probe counted 2,798 → 2,989 commits, each with two journal syncs and one database sync. Subtracting thread CPU time from elapsed commit time per worker gives a median 1.181 → 1.131 ms per commit. That difference includes both I/O and scheduling waits. The longest updated commit consumed only 0.470 ms of thread CPU. The longest gap publication consumed 0.287 ms. The [loss reporting study](monitor-gaps.md) measures the delay and tests overlapping publication with packet preparation.
 
 The [64-byte lock probe](monitor-concurrency-probestall.jsonl) repeated the 50 ms packet reader test in four pairs. Median lock holds were 52.99 → 51.94 ms. The longest commits took 81.59 → 66.11 ms. Writer drops fell from 899,072 to 536,052. Input drops increased from 1,701,099 to 1,811,112.
 

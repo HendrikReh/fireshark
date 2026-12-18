@@ -57,6 +57,8 @@ The [monitoring branch](monitoring.md) isolates macOS libpcap in a helper and ex
 
 The [storage pressure study](benchmarks/monitor-pressure.md) measured 31.7% fewer writer drops across 20 saturated groups of four 512-byte recording workers at 2.75 and 3 Gbit/s per worker. All groups still lost frames. A [follow-up on rotation and checkpoints](benchmarks/monitor-sync.md) reduced writer drops by 68.9% across 16 paired groups at the same rates. Input drops during a forced flow checkpoint fell 92.7%. Under [simultaneous CPU and storage pressure](benchmarks/monitor-concurrency.md), compact frame metadata and earlier packet row allocation reduced writer drops by a further 4.3% over 48 pairs and median process peak by 1.30 MiB. A separate forced packet commit stall saw 23.4% fewer writer drops with 64-byte frames. Loaded replay and unpaced burst results remain variable.
 
+[Overlapping repeated loss reports with packet preparation](benchmarks/monitor-gaps.md) reduced writer time per report from 300 to 16 µs in a sustained overload probe. Across 72 paired release trials at three rates, the update stored 608,366 more frames. Single-recorder paced replay stayed lossless and all three burst sizes stored more frames overall. Peak memory rose under sustained overload and nearly every writer still saturated.
+
 Live collector behavior, eight-hour energy and sleep/wake measurements, sustained line rate and a hardware comparison remain release gates. Network Extension metadata is evaluated through optional local reports.
 
 Offer two independent retention choices.
