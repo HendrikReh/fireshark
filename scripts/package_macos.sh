@@ -3,12 +3,17 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tag="${1:?expected a release tag}"
+[[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
 [[ "$(uname -s)-$(uname -m)" == Darwin-arm64 ]] || { echo "Expected macOS arm64" >&2; exit 1; }
 export CARGO_TARGET_DIR="$PWD/target"
+case "${2:-}" in
+    --local|--publish|"") ;;
+    *) echo "Expected --local or --publish" >&2; exit 2 ;;
+esac
 cargo build --locked --release --workspace
+bash scripts/build_viewer.sh
 [[ "$(target/release/fireshark --version)" == "fireshark ${tag#v}" ]]
 [[ "$(target/release/fireshark-mcp --version)" == "fireshark-mcp ${tag#v}" ]]
-bash scripts/build_viewer.sh
 
 app="target/Fireshark.app"
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :FiresharkReleaseVersion' "$app/Contents/Info.plist")" == "${tag#v}" ]]
@@ -22,15 +27,4 @@ done
     | python3 -c 'import json,sys; packets=list(map(json.loads,sys.stdin)); assert len(packets)==9 and packets[0]["protocol"]=="DNS"'
 echo "Verified nine packets from the bundled offline sample"
 
-out="target/dist"
-mkdir -p "$out"
-viewer="Fireshark-${tag}-macOS-arm64.zip"
-tools="fireshark-${tag}-aarch64-apple-darwin.zip"
-ditto -c -k --norsrc --keepParent "$app" "$out/$viewer"
-# Stream a fresh archive so a repeated build cannot retain obsolete entries.
-zip -qj - target/release/fireshark{,-mcp,-collector} LICENSE COPYRIGHT > "$out/$tools"
-cd "$out"
-unzip -tq "$viewer"
-unzip -tq "$tools"
-shasum -a 256 "$viewer" "$tools" > SHA256SUMS
-shasum -a 256 -c SHA256SUMS
+python3 scripts/distribute_macos.py "$@"
