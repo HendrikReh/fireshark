@@ -42,6 +42,7 @@ Select a packet to decode it in the lower pane. Each layer starts as one line, w
 | One protocol | Click its chip above the list |
 | Packets with decode issues | Click the **Issues** chip, shown when there are any |
 | An address, port, protocol or process | Type in the search field (**⌘F**). Every word must match, so `tls 443` narrows the list |
+| One exact address | Right-click a packet and choose **Filter by**. Without a port, as on ARP packets, it matches every port |
 | One conversation | Click **Show Conversation** (**⌘J**) or right-click a packet |
 | Another order | Click a column heading |
 | Everything again | Click **Clear Filters** (**⌘K**) |

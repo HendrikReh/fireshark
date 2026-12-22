@@ -26,6 +26,8 @@ final class ViewerModel: ObservableObject {
     @Published var search = "" { didSet { if search != oldValue { refresh() } } }
     @Published var protocolName: String? { didSet { if protocolName != oldValue { refresh() } } }
     @Published var issuesOnly = false { didSet { if issuesOnly != oldValue { refresh() } } }
+    /// An address, with or without a port, that one end of the packet must have.
+    @Published var address: String? { didSet { if address != oldValue { refresh() } } }
     @Published var conversation: Int? { didSet { if conversation != oldValue { refresh() } } }
     @Published var order = [KeyPathComparator(\Packet.index)] { didSet { refresh() } }
     @Published var selection: Packet.ID? { didSet { if selection != oldValue { loadDetail() } } }
@@ -58,7 +60,9 @@ final class ViewerModel: ObservableObject {
     }
 
     var sample: URL? { Bundle.main.url(forResource: "apple-history", withExtension: "pcapng") }
-    var isFiltered: Bool { !search.isEmpty || protocolName != nil || conversation != nil || issuesOnly }
+    var isFiltered: Bool {
+        !search.isEmpty || protocolName != nil || address != nil || conversation != nil || issuesOnly
+    }
     var selectedPacket: Packet? { capture?.packets.first { $0.id == selection } }
 
     // MARK: Opening
@@ -148,6 +152,7 @@ final class ViewerModel: ObservableObject {
         search = ""
         protocolName = nil
         issuesOnly = false
+        address = nil
         conversation = nil
     }
 
@@ -169,6 +174,7 @@ final class ViewerModel: ObservableObject {
         rows = (capture?.packets ?? []).filter {
             (protocolName == nil || $0.protocol == protocolName)
                 && (!issuesOnly || $0.hasIssues == true)
+                && (address.map($0.involves) ?? true)
                 && (conversation == nil || $0.streamId == conversation)
                 && $0.matches(search)
         }.sorted(using: order)

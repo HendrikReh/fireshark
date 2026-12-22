@@ -55,6 +55,13 @@ struct Packet: Identifiable, Decodable, Sendable {
             }
         }
     }
+
+    /// Unlike search, this compares whole addresses, so 192.168.1.1 does not match
+    /// 192.168.1.112. An address without a port matches every port. IPv6 addresses
+    /// are in brackets, so a colon after the address always starts a port.
+    func involves(_ address: String) -> Bool {
+        [source, destination].contains { $0 == address || $0.hasPrefix(address + ":") }
+    }
 }
 
 struct PacketDetail: Decodable, Sendable {
