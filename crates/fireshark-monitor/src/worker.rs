@@ -115,8 +115,7 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
     let grant = launch.grant;
     let dir = &grant.directory;
     let lock = lease(dir, true)?;
-    lock.try_lock()
-        .map_err(|_| Error::Invalid("monitor directory is busy"))?;
+    claim(&lock, Duration::from_millis(500))?;
     let (rate, idle) = match grant.source {
         Source::Replay {
             rate_mbps,
