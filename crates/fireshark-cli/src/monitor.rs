@@ -89,6 +89,6 @@ pub fn run(action: Monitor) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn print_json(result: impl serde::Serialize) -> Result<(), Box<dyn std::error::Error>> {
-    println!("{}", serde_json::to_string(&result)?);
+    outln!("{}", serde_json::to_string(&result)?);
     Ok(())
 }

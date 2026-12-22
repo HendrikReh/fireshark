@@ -79,7 +79,7 @@ pub fn run(args: IndexCommand) -> Result<(), Box<dyn std::error::Error>> {
             let db = Index::build_with(&index, &sources, rebuild, None, |segment, packet| {
                 if progress && let Some(origin) = packet.frame().origin() {
                     let summary = packet.summary();
-                    eprintln!(
+                    errln!(
                         "{}",
                         serde_json::json!({
                             "provisional":true,"segment":segment,"frame":origin.frame_number,
@@ -89,12 +89,12 @@ pub fn run(args: IndexCommand) -> Result<(), Box<dyn std::error::Error>> {
                     );
                 }
             })?;
-            println!("{}", serde_json::to_string(db.segments())?);
+            outln!("{}", serde_json::to_string(db.segments())?);
         }
         IndexCommand::Verify { index } => {
             let db = Index::open(&index)?;
             db.verify()?;
-            println!("{}", serde_json::to_string(db.segments())?);
+            outln!("{}", serde_json::to_string(db.segments())?);
         }
         IndexCommand::Detail {
             index,
@@ -105,7 +105,7 @@ pub fn run(args: IndexCommand) -> Result<(), Box<dyn std::error::Error>> {
         } => {
             let db = Index::open(&index)?;
             if json {
-                println!(
+                outln!(
                     "{}",
                     serde_json::to_string(&db.detail(segment, frame, &source)?)?
                 );
@@ -139,7 +139,7 @@ pub fn run(args: IndexCommand) -> Result<(), Box<dyn std::error::Error>> {
                 after,
                 limit,
             };
-            println!(
+            outln!(
                 "{}",
                 serde_json::to_string(&Index::open(&index)?.query(&query)?)?
             );
@@ -152,7 +152,7 @@ pub fn run(args: IndexCommand) -> Result<(), Box<dyn std::error::Error>> {
             limit,
         } => {
             let db = Index::open(&index)?;
-            println!(
+            outln!(
                 "{}",
                 serde_json::to_string(&db.audit_page(
                     segment,

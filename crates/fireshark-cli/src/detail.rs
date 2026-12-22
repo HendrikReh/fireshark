@@ -31,7 +31,7 @@ pub fn run(
         .map_err(|e| format!("decode error at packet {packet_number}: {e}"))?;
 
     if json {
-        println!(
+        outln!(
             "{}",
             serde_json::to_string(&detail_json(&decoded, packet_number))?
         );
@@ -83,8 +83,7 @@ pub(crate) fn render(
     decoded: DecodedFrame,
     packet_number: usize,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let stdout = io::stdout();
-    let mut out = stdout.lock();
+    let mut out = crate::output::stdout();
 
     render_header(&mut out, &decoded, packet_number)?;
     render_layer_tree(&mut out, &decoded)?;

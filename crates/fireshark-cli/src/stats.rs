@@ -23,7 +23,7 @@ struct CaptureStats {
 }
 
 impl CaptureStats {
-    fn render_json(&self) {
+    fn render_json(&self) -> std::io::Result<()> {
         let duration_seconds = match (self.first_ts, self.last_ts) {
             (Some(first), Some(last)) => Some(last.saturating_sub(first).as_secs_f64()),
             _ => None,
@@ -60,26 +60,27 @@ impl CaptureStats {
                 })
                 .collect(),
         };
-        println!("{}", serde_json::to_string(&stats).unwrap());
+        outln!("{}", serde_json::to_string(&stats).unwrap());
+        Ok(())
     }
 
-    fn render_human(&self) {
-        println!("Capture Statistics");
-        println!("{}", "\u{2500}".repeat(38));
+    fn render_human(&self) -> std::io::Result<()> {
+        outln!("Capture Statistics");
+        outln!("{}", "\u{2500}".repeat(38));
 
-        println!("Packets:    {}", self.packet_count);
+        outln!("Packets:    {}", self.packet_count);
         if self.skipped_frames != 0 {
-            println!("Skipped:    {}", self.skipped_frames);
+            outln!("Skipped:    {}", self.skipped_frames);
         }
         match self.stream_count {
-            Some(n) => println!("Streams:    {n}"),
-            None => println!("Streams:    -"),
+            Some(n) => outln!("Streams:    {n}"),
+            None => outln!("Streams:    -"),
         }
 
         match (self.first_ts, self.last_ts) {
             (Some(first), Some(last)) => {
                 let duration = last.saturating_sub(first);
-                println!(
+                outln!(
                     "Duration:   {} ({} \u{2192} {})",
                     format_duration(duration),
                     format_utc(first),
@@ -87,12 +88,12 @@ impl CaptureStats {
                 );
             }
             _ => {
-                println!("Duration:   -");
+                outln!("Duration:   -");
             }
         }
 
-        println!();
-        println!("Protocol Distribution:");
+        outln!();
+        outln!("Protocol Distribution:");
 
         for (protocol, count) in &self.protocols {
             let pct = if self.packet_count > 0 {
@@ -100,15 +101,16 @@ impl CaptureStats {
             } else {
                 0.0
             };
-            println!("  {protocol:<10} {count:>4}  ({pct:>4.1}%)");
+            outln!("  {protocol:<10} {count:>4}  ({pct:>4.1}%)");
         }
 
-        println!();
-        println!("Top Endpoints (10):");
+        outln!();
+        outln!("Top Endpoints (10):");
 
         for (endpoint, count) in &self.endpoints {
-            println!("  {endpoint:<22} {count:>4} packets");
+            outln!("  {endpoint:<22} {count:>4} packets");
         }
+        Ok(())
     }
 }
 
@@ -141,7 +143,7 @@ fn run_native(path: &Path, json: bool) -> Result<(), Box<dyn std::error::Error>>
             Ok(d) => d,
             Err(fireshark_core::PipelineError::Frame(error)) => return Err(error.into()),
             Err(e) => {
-                eprintln!("warning: packet {frame_count}: {e}");
+                errln!("warning: packet {frame_count}: {e}");
                 continue;
             }
         };
@@ -188,9 +190,9 @@ fn run_native(path: &Path, json: bool) -> Result<(), Box<dyn std::error::Error>>
     };
 
     if json {
-        stats.render_json();
+        stats.render_json()?;
     } else {
-        stats.render_human();
+        stats.render_human()?;
     }
 
     Ok(())
@@ -223,9 +225,9 @@ fn run_tshark(path: &Path, json: bool) -> Result<(), Box<dyn std::error::Error>>
     };
 
     if json {
-        stats.render_json();
+        stats.render_json()?;
     } else {
-        stats.render_human();
+        stats.render_human()?;
     }
 
     Ok(())

@@ -66,7 +66,7 @@ impl CaseCommand {
                 let case: CaseManifest = serde_json::from_reader(file)?;
                 let capture = AnalyzedCapture::open_with_limit(capture, max_packets)?;
                 let result = case.verify(&capture).map_err(|e| e.to_string())?;
-                let mut out = std::io::stdout().lock();
+                let mut out = crate::output::stdout();
                 serde_json::to_writer(&mut out, &result)?;
                 writeln!(out)?;
             }

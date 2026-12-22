@@ -33,7 +33,7 @@ pub fn run(
             Ok(d) => d,
             Err(fireshark_core::PipelineError::Frame(error)) => return Err(error.into()),
             Err(e) => {
-                eprintln!("warning: packet {}: {e}", index + 1);
+                errln!("warning: packet {}: {e}", index + 1);
                 continue;
             }
         };
@@ -113,7 +113,7 @@ pub fn run(
                 stream_id: decoded.stream_id(),
                 has_issues: Some(!decoded.packet().issues().is_empty()),
             };
-            println!("{}", serde_json::to_string(&pkt).unwrap());
+            outln!("{}", serde_json::to_string(&pkt).unwrap());
         } else {
             let line = summary::format_line(
                 index + 1,
@@ -123,7 +123,7 @@ pub fn run(
                 &pkt_summary.destination,
                 pkt_summary.length,
             );
-            println!("{}", color::colorize(&pkt_summary.protocol, &line));
+            outln!("{}", color::colorize(&pkt_summary.protocol, &line));
         }
     }
 

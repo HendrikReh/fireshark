@@ -1,3 +1,9 @@
+// Bare print macros panic when the reader closes the pipe. See `output`.
+#![warn(clippy::print_stdout, clippy::print_stderr)]
+
+#[macro_use]
+mod output;
+
 mod audit;
 mod case;
 mod certificates;
@@ -210,8 +216,10 @@ fn main() -> ExitCode {
     }
     match run() {
         Ok(()) => ExitCode::SUCCESS,
+        // The reader, such as `head`, has all it wanted.
+        Err(_) if output::closed() => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("error: {}", describe(error.as_ref()));
+            errln!("error: {}", describe(error.as_ref()));
             ExitCode::FAILURE
         }
     }
