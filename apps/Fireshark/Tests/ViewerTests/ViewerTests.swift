@@ -141,6 +141,32 @@ private let fixtures = root.appending(path: "fixtures/smoke")
     #expect(model.rows.first?.index == 5)
 }
 
+@Test @MainActor func addressFilterMatchesWholeAddresses() async throws {
+    let model = try await model("fuzz-2006-06-26-2594.pcap")
+    model.search = "192.168.1.1"
+    #expect(model.rows.count == 346, "typed text also finds 192.168.1.112")
+    model.search = ""
+    model.address = "192.168.1.1"
+    #expect(model.rows.count == 341 && model.isFiltered)
+    model.protocolName = "ARP"
+    #expect(!model.rows.isEmpty && model.rows.allSatisfy { $0.protocol == "ARP" })
+    model.clearFilters()
+    #expect(model.address == nil && model.rows.count == 691)
+    // With a port, only that port matches.
+    model.address = "192.168.1.2:2712"
+    #expect(model.rows.map(\.index) == [6, 7, 8, 9])
+    model.showConversation(of: try #require(model.rows.first))
+    #expect(model.address == nil && model.rows.map(\.index) == [6])
+}
+
+@Test @MainActor func addressFilterHandlesIPv6() async throws {
+    let model = try await model("ipv6-hop-tcp.pcap")
+    let packet = try #require(model.rows.first)
+    #expect(packet.source == "[2001:db8::1]:51514")
+    #expect(packet.involves("[2001:db8::1]") && packet.involves("[2001:db8::1]:51514"))
+    #expect(!packet.involves("[2001:db8::1]:5") && !packet.involves("[2001:db8::]"))
+}
+
 @Test @MainActor func conversationReplacesOtherFilters() async throws {
     let model = try await model()
     model.search = "tls"

@@ -40,16 +40,13 @@ struct FilterBar: View {
                 .padding(.vertical, 1)
             }
             .scrollIndicators(.never)
+            if let address = model.address {
+                removable("Address \(address)", help: "Show packets from every address") { model.address = nil }
+            }
             if let label = model.conversationLabel {
-                Button { model.conversation = nil } label: {
-                    HStack(spacing: 6) {
-                        Text("Conversation \(label)").lineLimit(1).truncationMode(.middle)
-                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                    }
+                removable("Conversation \(label)", help: "Show packets from every conversation") {
+                    model.conversation = nil
                 }
-                .controlSize(.small)
-                .help("Show packets from every conversation")
-                .accessibilityLabel("Remove conversation filter, \(label)")
             }
             if model.isFiltered {
                 Text("\(model.rows.count.formatted()) of \(capture.packets.count.formatted())")
@@ -59,6 +56,18 @@ struct FilterBar: View {
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 8)
+    }
+
+    private func removable(_ title: String, help: String, remove: @escaping () -> Void) -> some View {
+        Button(action: remove) {
+            HStack(spacing: 6) {
+                Text(title).lineLimit(1).truncationMode(.middle)
+                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+            }
+        }
+        .controlSize(.small)
+        .help(help)
+        .accessibilityLabel("Remove filter, \(title)")
     }
 
     private func chip(
@@ -213,12 +222,15 @@ struct PacketTable: View {
     @ViewBuilder private func menu(_ packet: Packet) -> some View {
         Button("Show Conversation") { model.showConversation(of: packet) }.disabled(packet.streamId == nil)
         Button("Show Only \(packet.protocol)") { model.protocolName = packet.protocol }
-        Divider()
-        Button("Filter by \(packet.source)") { model.search = packet.source }
-        Button("Filter by \(packet.destination)") { model.search = packet.destination }
-        Divider()
-        Button("Copy Source") { copy(packet.source) }
-        Button("Copy Destination") { copy(packet.destination) }
+        // Frames that Fireshark cannot identify have no addresses.
+        if !packet.source.isEmpty, !packet.destination.isEmpty {
+            Divider()
+            Button("Filter by \(packet.source)") { model.address = packet.source }
+            Button("Filter by \(packet.destination)") { model.address = packet.destination }
+            Divider()
+            Button("Copy Source") { copy(packet.source) }
+            Button("Copy Destination") { copy(packet.destination) }
+        }
     }
 }
 
