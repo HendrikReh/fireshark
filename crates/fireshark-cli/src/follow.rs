@@ -26,7 +26,7 @@ pub fn run(path: &Path, stream_id: u32) -> Result<(), Box<dyn std::error::Error>
             }
             Err(fireshark_core::PipelineError::Frame(error)) => return Err(error.into()),
             Err(e) => {
-                eprintln!("warning: packet {packet_index}: {e}");
+                errln!("warning: packet {packet_index}: {e}");
             }
         }
     }
@@ -48,7 +48,7 @@ pub fn run(path: &Path, stream_id: u32) -> Result<(), Box<dyn std::error::Error>
 
     // Print stream header.
     let key = &meta.key;
-    println!(
+    outln!(
         "Stream {}: {} {}:{} \u{2194} {}:{}",
         stream_id,
         key.protocol_name(),
@@ -66,11 +66,13 @@ pub fn run(path: &Path, stream_id: u32) -> Result<(), Box<dyn std::error::Error>
         _ => String::from("-"),
     };
 
-    println!(
+    outln!(
         "{} packets, {} bytes, duration {}",
-        meta.packet_count, meta.byte_count, duration,
+        meta.packet_count,
+        meta.byte_count,
+        duration,
     );
-    println!("{}", "\u{2500}".repeat(38));
+    outln!("{}", "\u{2500}".repeat(38));
 
     // Print packets belonging to this stream.
     for (index, decoded) in &frames {
@@ -83,7 +85,7 @@ pub fn run(path: &Path, stream_id: u32) -> Result<(), Box<dyn std::error::Error>
             &summary.destination,
             summary.length,
         );
-        println!("{}", color::colorize(&summary.protocol, &line));
+        outln!("{}", color::colorize(&summary.protocol, &line));
     }
 
     Ok(())
@@ -104,36 +106,40 @@ pub fn run_reassembly(
     if payload {
         let stream_payload = stream.follow(FollowMode::Tcp)?;
 
-        println!(
+        outln!(
             "Stream {}: {} <-> {}",
-            stream_payload.stream_id, stream_payload.client, stream_payload.server
+            stream_payload.stream_id,
+            stream_payload.client,
+            stream_payload.server
         );
-        println!("{}", "\u{2500}".repeat(38));
+        outln!("{}", "\u{2500}".repeat(38));
 
         if stream_payload.segments.is_empty() {
-            println!("(no payload data)");
+            outln!("(no payload data)");
         }
         for segment in &stream_payload.segments {
             let dir_label = match segment.direction {
                 Direction::ClientToServer => ">>>",
                 Direction::ServerToClient => "<<<",
             };
-            println!("{dir_label} {} bytes", segment.data.len());
-            print_hex_dump(&segment.data);
+            outln!("{dir_label} {} bytes", segment.data.len());
+            print_hex_dump(&segment.data)?;
         }
     }
 
     if http {
         let stream_payload = stream.follow(FollowMode::Http)?;
 
-        println!(
+        outln!(
             "Stream {}: {} <-> {}",
-            stream_payload.stream_id, stream_payload.client, stream_payload.server
+            stream_payload.stream_id,
+            stream_payload.client,
+            stream_payload.server
         );
-        println!("{}", "\u{2500}".repeat(38));
+        outln!("{}", "\u{2500}".repeat(38));
 
         if stream_payload.segments.is_empty() {
-            println!("(no HTTP data)");
+            outln!("(no HTTP data)");
         }
         for segment in &stream_payload.segments {
             let dir_label = match segment.direction {
@@ -141,7 +147,7 @@ pub fn run_reassembly(
                 Direction::ServerToClient => "<<<",
             };
             let text = String::from_utf8_lossy(&segment.data);
-            print!("{dir_label} {text}");
+            out!("{dir_label} {text}");
         }
     }
 
@@ -149,7 +155,7 @@ pub fn run_reassembly(
 }
 
 /// Print a hex dump of the given bytes, 16 bytes per line.
-fn print_hex_dump(data: &[u8]) {
+fn print_hex_dump(data: &[u8]) -> std::io::Result<()> {
     for (offset, chunk) in data.chunks(16).enumerate() {
         let hex: Vec<String> = chunk.iter().map(|b| format!("{b:02x}")).collect();
         let ascii: String = chunk
@@ -162,6 +168,7 @@ fn print_hex_dump(data: &[u8]) {
                 }
             })
             .collect();
-        println!("  {:04x}  {:<48}  {}", offset * 16, hex.join(" "), ascii);
+        outln!("  {:04x}  {:<48}  {}", offset * 16, hex.join(" "), ascii);
     }
+    Ok(())
 }

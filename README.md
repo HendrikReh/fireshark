@@ -18,6 +18,8 @@ Fireshark helps you inspect packet captures on your Mac, trace a connection to a
   <img src="docs/assets/fireshark-viewer-light.png" alt="Fireshark showing nine packets in the bundled process attribution sample">
 </picture>
 
+The screenshot shows the current source. The v1.0.0-rc.1 download has an earlier interface.
+
 The Mac app and all three command-line tools are signed with Developer ID and notarized by Apple. See the [viewer guide](apps/Fireshark/README.md) for a local build and the [checksums](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.1/SHA256SUMS) for both downloads. The viewer previews up to 10,000 decoded packets. Tests used offline fixtures. Live capture and extended power measurements remain unverified.
 
 ## Table of Contents
@@ -145,7 +147,7 @@ tshark --version   # must be >= 3.0.0
 - **TLS certificate extraction** — `fireshark certificates` CLI command and `get_certificates` MCP tool extract subject CN, SAN DNS names from TLS handshakes (requires tshark)
 - **Multi-criteria search** — `fireshark search` with `--protocol`, `--source`, `--destination`, `--port`, `--text`, `--has-issues` flags, combinable with display filters
 - **Display filters** — Wireshark-style expression language (`-f "tcp and port 443"`, `tcp.stream == 0`) with string operators (`contains`, `matches` for regex) and field name typo detection
-- **JSON export** — `--json` flag on `summary`, `stats`, `issues`, `audit`, `search`, `certificates` for JSONL output (one JSON object per line, no color codes)
+- **JSON export** — `--json` flag on `summary`, `detail`, `stats`, `issues`, `audit`, `search`, `certificates` for JSONL output (one JSON object per line, no color codes)
 - **Capture comparison** — `fireshark diff <file1> <file2>` shows new/missing hosts, protocols, and ports between two captures
 - **MCP server** — offline capture analysis for LLM-driven workflows and security audits with 34 tools across sessions, packets, streams, audit, comparison, and TLS
 - **Fuzz testing** — cargo-fuzz infrastructure with two fuzz targets
@@ -512,7 +514,7 @@ Detailed documentation by audience:
 |----------|----------|
 | [Architect Guide](docs/stakeholders/architect.md) | System architecture, crate boundaries, design decisions, extension points |
 | [Developer Guide](docs/stakeholders/developer.md) | Getting started, adding protocols/filters/commands, code patterns |
-| [Mac viewer](apps/Fireshark/README.md) | Install, open captures, switch appearance and filter packets |
+| [Mac viewer](apps/Fireshark/README.md) | Install, open captures, switch appearance, filter packets and inspect decoded layers |
 | [Release notes](docs/releases/v1.0.0-rc.1.md) | Downloads, checksums and RC1 limitations |
 | [User Guide](docs/stakeholders/user.md) | CLI commands, display filter reference, MCP tool guide, backend selection |
 | [Tester Guide](docs/stakeholders/tester.md) | Test architecture, fixtures, coverage by crate, fuzz workflow |

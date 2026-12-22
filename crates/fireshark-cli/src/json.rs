@@ -13,6 +13,41 @@ pub struct PacketJson {
     pub destination: String,
     pub length: usize,
     pub stream_id: Option<u32>,
+    /// Null when the backend does not report decode issues.
+    pub has_issues: Option<bool>,
+}
+
+#[derive(Serialize)]
+pub struct PacketDetailJson {
+    pub index: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame: Option<fireshark_backend::FrameReference>,
+    pub timestamp: Option<String>,
+    pub protocol: String,
+    pub source: String,
+    pub destination: String,
+    pub length: usize,
+    pub original_length: usize,
+    pub stream_id: Option<u32>,
+    pub layers: Vec<LayerJson>,
+    pub issues: Vec<IssueLocationJson>,
+    /// Captured bytes as contiguous lowercase hex.
+    pub bytes: String,
+}
+
+/// A decoded layer and its byte range within the captured frame.
+#[derive(Serialize)]
+pub struct LayerJson {
+    pub name: &'static str,
+    pub offset: Option<usize>,
+    pub length: Option<usize>,
+    pub fields: Vec<crate::fields::Field>,
+}
+
+#[derive(Serialize)]
+pub struct IssueLocationJson {
+    pub kind: String,
+    pub offset: usize,
 }
 
 #[derive(Serialize)]

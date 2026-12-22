@@ -411,7 +411,7 @@ fn render_http<W: Write>(w: &mut W, l: &HttpLayer) -> io::Result<()> {
     Ok(())
 }
 
-fn ether_type_name(ether_type: u16) -> &'static str {
+pub(crate) fn ether_type_name(ether_type: u16) -> &'static str {
     match ether_type {
         0x0800 => "IPv4",
         0x0806 => "ARP",
@@ -420,7 +420,7 @@ fn ether_type_name(ether_type: u16) -> &'static str {
     }
 }
 
-fn ip_protocol_name(protocol: u8) -> &'static str {
+pub(crate) fn ip_protocol_name(protocol: u8) -> &'static str {
     match protocol {
         1 => "ICMP",
         6 => "TCP",
@@ -430,7 +430,7 @@ fn ip_protocol_name(protocol: u8) -> &'static str {
     }
 }
 
-fn icmp_type_name(type_: u8) -> &'static str {
+pub(crate) fn icmp_type_name(type_: u8) -> &'static str {
     match type_ {
         0 => "Echo Reply",
         3 => "Destination Unreachable",

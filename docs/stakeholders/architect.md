@@ -215,14 +215,15 @@ MCP client
 
 ### fireshark-cli
 
-**Responsibility:** Thin CLI binary (`fireshark`) with 9 subcommands: `summary`, `detail`, `stats`, `issues`, `audit`, `follow`, `diff`, `search`, `certificates`. Supports `--json` flag on `summary`, `stats`, `issues`, `audit`, `search`, `certificates` for JSONL output. All presentation logic (color, formatting, hex dump) is confined here.
+**Responsibility:** Thin CLI binary (`fireshark`) with 9 subcommands: `summary`, `detail`, `stats`, `issues`, `audit`, `follow`, `diff`, `search`, `certificates`. Supports `--json` flag on `summary`, `detail`, `stats`, `issues`, `audit`, `search`, `certificates` for JSONL output. All presentation logic (color, formatting, hex dump) is confined here.
 
 **Modules:**
 
 | Module | Purpose |
 |--------|---------|
 | `summary.rs` | Packet listing with optional display filter, protocol coloring |
-| `detail.rs` | Single-packet layer tree + hex dump |
+| `detail.rs` | Single-packet layer tree + hex dump, or JSON |
+| `fields.rs` | Labeled layer fields for `detail --json` and the Mac viewer |
 | `follow.rs` | Follow stream: all packets in a TCP/UDP conversation by stream ID |
 | `stats.rs` | Capture statistics: packets, streams, duration, protocols, endpoints |
 | `issues.rs` | Decode issue listing |

@@ -1,17 +1,23 @@
-//! Single-packet detail view with decoded layer tree and color-coded hex dump.
+//! Single-packet detail view: a layer tree with a color-coded hex dump, or JSON.
 
 use std::io::{self, Write};
 use std::path::Path;
 
 use colored::Colorize;
-use fireshark_core::{DecodedFrame, LayerSpan, Pipeline, format_utc};
+use fireshark_core::{DecodedFrame, LayerSpan, TrackingPipeline, format_utc};
 use fireshark_dissectors::CaptureDecoder;
 use fireshark_file::CaptureReader;
 
+use crate::fields;
 use crate::hexdump;
+use crate::json::{IssueLocationJson, LayerJson, PacketDetailJson};
 use crate::render;
 
-pub fn run(path: &Path, packet_number: usize) -> Result<(), Box<dyn std::error::Error>> {
+pub fn run(
+    path: &Path,
+    packet_number: usize,
+    json: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
     if packet_number == 0 {
         return Err("packet number must be >= 1".into());
     }
@@ -19,20 +25,65 @@ pub fn run(path: &Path, packet_number: usize) -> Result<(), Box<dyn std::error::
     let reader = CaptureReader::open(path)?;
     let index = packet_number - 1;
 
-    let decoded = Pipeline::new(reader, CaptureDecoder)
+    let decoded = TrackingPipeline::new(reader, CaptureDecoder)
         .nth(index)
         .ok_or_else(|| format!("packet {packet_number} not found (capture has fewer packets)"))?
         .map_err(|e| format!("decode error at packet {packet_number}: {e}"))?;
 
+    if json {
+        outln!(
+            "{}",
+            serde_json::to_string(&detail_json(&decoded, packet_number))?
+        );
+        return Ok(());
+    }
     render(decoded, packet_number)
+}
+
+fn detail_json(decoded: &DecodedFrame, packet_number: usize) -> PacketDetailJson {
+    let summary = decoded.summary();
+    let packet = decoded.packet();
+    PacketDetailJson {
+        index: packet_number,
+        frame: fireshark_backend::FrameReference::from_frame(decoded.frame()),
+        timestamp: summary.timestamp.map(format_utc),
+        protocol: summary.protocol,
+        source: summary.source,
+        destination: summary.destination,
+        length: summary.length,
+        original_length: decoded.frame().original_len(),
+        stream_id: decoded.stream_id(),
+        layers: packet
+            .layers()
+            .iter()
+            .enumerate()
+            .map(|(i, layer)| {
+                let span = packet.spans().get(i);
+                LayerJson {
+                    name: layer.name(),
+                    offset: span.map(|span| span.offset),
+                    length: span.map(|span| span.len),
+                    fields: fields::layer_fields(layer),
+                }
+            })
+            .collect(),
+        issues: packet
+            .issues()
+            .iter()
+            .map(|issue| IssueLocationJson {
+                kind: issue.kind().to_string(),
+                offset: issue.offset(),
+            })
+            .collect(),
+        bytes: hexdump::hex(decoded.frame().data()),
+    }
 }
 
 pub(crate) fn render(
     decoded: DecodedFrame,
     packet_number: usize,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let stdout = io::stdout();
-    let mut out = stdout.lock();
+    let mut out = crate::output::stdout();
 
     render_header(&mut out, &decoded, packet_number)?;
     render_layer_tree(&mut out, &decoded)?;

@@ -12,7 +12,7 @@ pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn std::error::Error>> {
 
     if certs.is_empty() {
         if !json {
-            println!("No TLS certificates found.");
+            outln!("No TLS certificates found.");
         }
         return Ok(());
     }
@@ -25,31 +25,31 @@ pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn std::error::Error>> {
                 san_dns_names: &cert.san_dns_names,
                 organization: cert.organization.as_deref(),
             };
-            println!("{}", serde_json::to_string(&c).unwrap());
+            outln!("{}", serde_json::to_string(&c).unwrap());
         }
     } else {
-        println!("TLS Certificates");
-        println!("{}", "\u{2500}".repeat(38));
+        outln!("TLS Certificates");
+        outln!("{}", "\u{2500}".repeat(38));
 
         for cert in &certs {
-            println!();
-            println!(
+            outln!();
+            outln!(
                 "  Packet {}",
                 cert.packet_index + 1 // display as 1-indexed
             );
             if let Some(cn) = &cert.common_name {
-                println!("    CN:  {cn}");
+                outln!("    CN:  {cn}");
             }
             if !cert.san_dns_names.is_empty() {
-                println!("    SAN: {}", cert.san_dns_names.join(", "));
+                outln!("    SAN: {}", cert.san_dns_names.join(", "));
             }
             if let Some(org) = &cert.organization {
-                println!("    Org: {org}");
+                outln!("    Org: {org}");
             }
         }
 
-        println!();
-        println!("{} certificate(s)", certs.len());
+        outln!();
+        outln!("{} certificate(s)", certs.len());
     }
 
     Ok(())

@@ -1,9 +1,16 @@
+// Bare print macros panic when the reader closes the pipe. See `output`.
+#![warn(clippy::print_stdout, clippy::print_stderr)]
+
+#[macro_use]
+mod output;
+
 mod audit;
 mod case;
 mod certificates;
 mod color;
 mod detail;
 mod diff;
+mod fields;
 mod follow;
 mod hexdump;
 mod history;
@@ -16,7 +23,9 @@ mod search;
 mod stats;
 mod summary;
 
+use std::error::Error;
 use std::path::PathBuf;
+use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use fireshark_backend::BackendKind;
@@ -70,6 +79,9 @@ enum Command {
         /// Analysis backend: native (default) or tshark
         #[arg(long = "backend", default_value = "native")]
         backend: String,
+        /// Output one JSON object with layers, fields and bytes
+        #[arg(long = "json")]
+        json: bool,
     },
     /// Show capture statistics: packet count, streams, protocol distribution, top endpoints
     Stats {
@@ -198,10 +210,37 @@ fn require_native(backend: &str, command_name: &str) -> Result<(), Box<dyn std::
     Ok(())
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> ExitCode {
     if fireshark_monitor::worker_entry() {
-        return Ok(());
+        return ExitCode::SUCCESS;
     }
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        // The reader, such as `head`, has all it wanted.
+        Err(_) if output::closed() => ExitCode::SUCCESS,
+        Err(error) => {
+            errln!("error: {}", describe(error.as_ref()));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Join an error with its causes. Some errors already quote their cause.
+fn describe(error: &(dyn Error + 'static)) -> String {
+    let mut message = error.to_string();
+    let mut cause = error.source();
+    while let Some(error) = cause {
+        let text = error.to_string();
+        if !message.contains(&text) {
+            message.push_str(": ");
+            message.push_str(&text);
+        }
+        cause = error.source();
+    }
+    message
+}
+
+fn run() -> Result<(), Box<dyn Error>> {
     let cli = Cli::parse();
 
     match cli.command {
@@ -219,9 +258,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             path,
             packet,
             backend,
+            json,
         } => {
             require_native(&backend, "detail")?;
-            detail::run(&path, packet)?;
+            detail::run(&path, packet, json)?;
         }
         Command::Stats {
             path,

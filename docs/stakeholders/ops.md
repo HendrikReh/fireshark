@@ -174,7 +174,7 @@ guide](user.md#index-large-captures).
 | Protocol coverage | Ethernet, ARP, IPv4, IPv6, TCP, UDP, ICMP, DNS, TLS (ClientHello/ServerHello), HTTP (first-packet parsing). |
 | No native reassembly | TCP/UDP stream tracking (conversation identity by 5-tuple) is supported natively, but native byte-level TCP stream reassembly or IP fragment reassembly is not implemented. The tshark backend provides TCP stream reassembly (`follow --payload`, `follow --http`) and TLS certificate extraction (`get_certificates`). These features require tshark to be installed. |
 | Packet limit | In-memory sessions default to 100,000 packets. The indexed workflow limits page size and working state instead. |
-| macOS viewer | The [SwiftUI app](../../apps/Fireshark/README.md) previews up to 10,000 offline packet summaries. Use the CLI for recording and verified exports. |
+| macOS viewer | The [SwiftUI app](../../apps/Fireshark/README.md) lists up to 10,000 offline packets and decodes the selected one. Use the CLI for recording and verified exports. |
 
 ## Troubleshooting
 

@@ -59,7 +59,7 @@ fn run_native(
             Ok(d) => d,
             Err(fireshark_core::PipelineError::Frame(error)) => return Err(error.into()),
             Err(e) => {
-                eprintln!("warning: packet {}: {e}", index + 1);
+                errln!("warning: packet {}: {e}", index + 1);
                 continue;
             }
         };
@@ -83,8 +83,9 @@ fn run_native(
                 destination: summary.destination,
                 length: summary.length,
                 stream_id: decoded.stream_id(),
+                has_issues: Some(!decoded.packet().issues().is_empty()),
             };
-            println!("{}", serde_json::to_string(&pkt).unwrap());
+            outln!("{}", serde_json::to_string(&pkt).unwrap());
         } else {
             let line = format_line(
                 index + 1,
@@ -94,7 +95,7 @@ fn run_native(
                 &summary.destination,
                 summary.length,
             );
-            println!("{}", color::colorize(&summary.protocol, &line));
+            outln!("{}", color::colorize(&summary.protocol, &line));
         }
     }
 
@@ -124,8 +125,9 @@ fn run_tshark(
                 destination: packet.summary.destination.clone(),
                 length: packet.summary.length,
                 stream_id: None,
+                has_issues: None,
             };
-            println!("{}", serde_json::to_string(&pkt).unwrap());
+            outln!("{}", serde_json::to_string(&pkt).unwrap());
         } else {
             let line = format_line(
                 packet.index + 1,
@@ -135,7 +137,7 @@ fn run_tshark(
                 &packet.summary.destination,
                 packet.summary.length,
             );
-            println!("{}", color::colorize(&packet.summary.protocol, &line));
+            outln!("{}", color::colorize(&packet.summary.protocol, &line));
         }
     }
 

@@ -36,8 +36,8 @@ pub fn run(
     let mut low_count = 0usize;
     let mut total = 0usize;
     if !json {
-        println!("Security Audit");
-        println!("{}", "\u{2500}".repeat(38));
+        outln!("Security Audit");
+        outln!("{}", "\u{2500}".repeat(38));
     }
     db.visit_findings(0, profile, |finding| {
         total += 1;
@@ -61,10 +61,10 @@ pub fn run(
                 escalated: finding.escalated,
                 notes: finding.notes.clone(),
             };
-            println!("{}", serde_json::to_string(&f)?);
+            outln!("{}", serde_json::to_string(&f)?);
             return Ok(true);
         }
-        println!();
+        outln!();
 
         let severity_upper = finding.severity.to_uppercase();
         let severity_label = match severity_upper.as_str() {
@@ -78,7 +78,7 @@ pub fn run(
             "MEDIUM" => medium_count += 1,
             "LOW" => low_count += 1,
             other => {
-                eprintln!("warning: unrecognized severity {other:?}, counting as low");
+                errln!("warning: unrecognized severity {other:?}, counting as low");
                 low_count += 1;
             }
         }
@@ -88,24 +88,24 @@ pub fn run(
         } else {
             String::new()
         };
-        println!("{severity_label}{escalated_label} {}", finding.title);
-        println!("  {}", finding.summary);
+        outln!("{severity_label}{escalated_label} {}", finding.title);
+        outln!("  {}", finding.summary);
 
         if let Some(notes) = &finding.notes {
-            println!("  Notes: {notes}");
+            outln!("  Notes: {notes}");
         }
 
         for evidence in &finding.evidence {
-            println!("  Evidence: {} packets", evidence.packet_indexes.len());
+            outln!("  Evidence: {} packets", evidence.packet_indexes.len());
         }
         Ok(true)
     })?;
     if json {
         return Ok(());
     }
-    println!();
+    outln!();
     if total == 0 {
-        println!("No findings.");
+        outln!("No findings.");
         return Ok(());
     }
     let mut parts = Vec::new();
@@ -119,7 +119,7 @@ pub fn run(
         parts.push(format!("{low_count} low"));
     }
 
-    println!("{} findings ({})", total, parts.join(", "));
+    outln!("{} findings ({})", total, parts.join(", "));
 
     Ok(())
 }

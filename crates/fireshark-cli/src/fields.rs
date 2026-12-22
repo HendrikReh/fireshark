@@ -1,0 +1,309 @@
+//! Labeled display fields for each decoded layer, used by `detail --json`.
+//!
+//! Values are formatted for people. Clients that need raw typed fields should
+//! use the MCP packet tools.
+
+use fireshark_core::{
+    DnsAnswerData, DnsLayer, HttpLayer, IcmpDetail, IcmpLayer, Ipv4Layer, Layer, TcpFlags,
+    TlsClientHelloLayer, TlsServerHelloLayer, cipher_suite_name, dns_qtype_name, dns_rcode_name,
+    format_mac, named_group_name, sig_alg_name, tls_version_name,
+};
+use serde::Serialize;
+
+use crate::render::{ether_type_name, icmp_type_name, ip_protocol_name};
+
+/// One labeled field. Lists such as cipher suites carry several values.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Field {
+    pub name: &'static str,
+    pub values: Vec<String>,
+}
+
+fn field(name: &'static str, value: impl ToString) -> Field {
+    Field {
+        name,
+        values: vec![value.to_string()],
+    }
+}
+
+fn list(name: &'static str, values: Vec<String>) -> Option<Field> {
+    (!values.is_empty()).then_some(Field { name, values })
+}
+
+fn optional(name: &'static str, value: Option<impl ToString>) -> Option<Field> {
+    value.map(|value| field(name, value))
+}
+
+fn named(name: &str, id: u16) -> String {
+    format!("{name} (0x{id:04x})")
+}
+
+fn yes_no(value: bool) -> &'static str {
+    if value { "Yes" } else { "No" }
+}
+
+pub fn layer_fields(layer: &Layer) -> Vec<Field> {
+    match layer {
+        Layer::Unknown => Vec::new(),
+        Layer::Ethernet(l) => vec![
+            field("Destination", format_mac(l.destination)),
+            field("Source", format_mac(l.source)),
+            field(
+                "EtherType",
+                named(ether_type_name(l.ether_type), l.ether_type),
+            ),
+        ],
+        Layer::Arp(l) => vec![
+            field(
+                "Operation",
+                match l.operation {
+                    1 => "Request (1)".to_string(),
+                    2 => "Reply (2)".to_string(),
+                    other => format!("Unknown ({other})"),
+                },
+            ),
+            field("Sender IP", l.sender_protocol_addr),
+            field("Target IP", l.target_protocol_addr),
+        ],
+        Layer::Ipv4(l) => ipv4(l),
+        Layer::Ipv6(l) => vec![
+            field("Source", l.source),
+            field("Destination", l.destination),
+            field(
+                "Next header",
+                format!("{} ({})", ip_protocol_name(l.next_header), l.next_header),
+            ),
+            field("Hop limit", l.hop_limit),
+            field("Traffic class", l.traffic_class),
+            field("Flow label", format!("0x{:05x}", l.flow_label)),
+        ],
+        Layer::Tcp(l) => vec![
+            field("Source port", l.source_port),
+            field("Destination port", l.destination_port),
+            field("Flags", tcp_flags(&l.flags)),
+            field("Sequence", l.seq),
+            field("Acknowledgment", l.ack),
+            field("Window", l.window),
+            field(
+                "Header length",
+                format!("{} bytes", usize::from(l.data_offset) * 4),
+            ),
+        ],
+        Layer::Udp(l) => vec![
+            field("Source port", l.source_port),
+            field("Destination port", l.destination_port),
+            field("Length", format!("{} bytes", l.length)),
+        ],
+        Layer::Icmp(l) => icmp(l),
+        Layer::Dns(l) => dns(l),
+        Layer::Quic(l) => vec![
+            field("Packet type", l.packet_type),
+            field("Version", format!("0x{:08x}", l.version)),
+            field("Destination ID", &l.destination_id),
+            field("Source ID", &l.source_id),
+        ],
+        Layer::TlsClientHello(l) => client_hello(l),
+        Layer::TlsServerHello(l) => server_hello(l),
+        Layer::Http(l) => http(l),
+    }
+}
+
+fn ipv4(l: &Ipv4Layer) -> Vec<Field> {
+    vec![
+        field("Source", l.source),
+        field("Destination", l.destination),
+        field(
+            "Protocol",
+            format!("{} ({})", ip_protocol_name(l.protocol), l.protocol),
+        ),
+        field("TTL", l.ttl),
+        field("Identification", format!("0x{:04x}", l.identification)),
+        field("Don't fragment", yes_no(l.dont_fragment)),
+        field("More fragments", yes_no(l.more_fragments)),
+        field("Fragment offset", l.fragment_offset),
+        field("DSCP", l.dscp),
+        field("ECN", l.ecn),
+        field("Header checksum", format!("0x{:04x}", l.header_checksum)),
+    ]
+}
+
+/// Set flag names, in the order the text detail view uses.
+pub fn tcp_flags(flags: &TcpFlags) -> String {
+    let names: Vec<&str> = [
+        (flags.syn, "SYN"),
+        (flags.ack, "ACK"),
+        (flags.fin, "FIN"),
+        (flags.rst, "RST"),
+        (flags.psh, "PSH"),
+        (flags.urg, "URG"),
+        (flags.ece, "ECE"),
+        (flags.cwr, "CWR"),
+    ]
+    .into_iter()
+    .filter_map(|(set, name)| set.then_some(name))
+    .collect();
+    if names.is_empty() {
+        "None".to_string()
+    } else {
+        names.join(", ")
+    }
+}
+
+fn icmp(l: &IcmpLayer) -> Vec<Field> {
+    let mut fields = vec![
+        field("Type", format!("{} ({})", icmp_type_name(l.type_), l.type_)),
+        field("Code", l.code),
+    ];
+    match l.detail {
+        Some(
+            IcmpDetail::EchoRequest {
+                identifier,
+                sequence,
+            }
+            | IcmpDetail::EchoReply {
+                identifier,
+                sequence,
+            },
+        ) => {
+            fields.push(field("Identifier", format!("0x{identifier:04x}")));
+            fields.push(field("Sequence", sequence));
+        }
+        Some(IcmpDetail::DestinationUnreachable { next_hop_mtu }) => {
+            fields.push(field("Next hop MTU", next_hop_mtu));
+        }
+        Some(IcmpDetail::Other { rest_of_header }) => {
+            fields.push(field("Rest of header", format!("0x{rest_of_header:08x}")));
+        }
+        None => {}
+    }
+    fields
+}
+
+fn dns(l: &DnsLayer) -> Vec<Field> {
+    let mut fields = vec![field(
+        "Message",
+        if l.is_response { "Response" } else { "Query" },
+    )];
+    fields.push(match (&l.query_name, l.query_type) {
+        (Some(name), Some(kind)) => field("Question", format!("{name} ({})", dns_qtype_name(kind))),
+        (Some(name), None) => field("Question", name),
+        (None, _) => field("Question", "Could not be parsed"),
+    });
+    if l.is_response {
+        fields.push(field(
+            "Response code",
+            format!("{} ({})", dns_rcode_name(l.rcode), l.rcode),
+        ));
+    }
+    let answers = l
+        .answers
+        .iter()
+        .map(|answer| match &answer.data {
+            DnsAnswerData::A(address) => format!("A {address} (TTL {})", answer.ttl),
+            DnsAnswerData::Aaaa(address) => format!("AAAA {address} (TTL {})", answer.ttl),
+            DnsAnswerData::Other(bytes) => format!(
+                "{} record, {} bytes",
+                dns_qtype_name(answer.record_type),
+                bytes.len()
+            ),
+        })
+        .collect();
+    fields.extend(list("Answers", answers));
+    fields.push(field("Question count", l.question_count));
+    fields.push(field("Answer count", l.answer_count));
+    fields.push(field(
+        "Transaction ID",
+        format!("0x{:04x}", l.transaction_id),
+    ));
+    fields
+}
+
+fn versions(ids: &[u16]) -> Vec<String> {
+    ids.iter()
+        .map(|&id| named(tls_version_name(id), id))
+        .collect()
+}
+
+fn client_hello(l: &TlsClientHelloLayer) -> Vec<Field> {
+    let mut fields = Vec::new();
+    fields.extend(optional("Server name (SNI)", l.sni.as_ref()));
+    fields.extend(list("ALPN", l.alpn.clone()));
+    fields.extend(list("Supported versions", versions(&l.supported_versions)));
+    fields.extend(list(
+        "Cipher suites",
+        l.cipher_suites
+            .iter()
+            .map(|&id| named(cipher_suite_name(id), id))
+            .collect(),
+    ));
+    fields.extend(list(
+        "Key share groups",
+        l.key_share_groups
+            .iter()
+            .map(|&id| named(named_group_name(id), id))
+            .collect(),
+    ));
+    fields.extend(list(
+        "Signature algorithms",
+        l.signature_algorithms
+            .iter()
+            .map(|&id| named(sig_alg_name(id), id))
+            .collect(),
+    ));
+    fields.push(field(
+        "Client version",
+        named(tls_version_name(l.client_version), l.client_version),
+    ));
+    fields.push(field(
+        "Record version",
+        named(tls_version_name(l.record_version), l.record_version),
+    ));
+    fields
+}
+
+fn server_hello(l: &TlsServerHelloLayer) -> Vec<Field> {
+    let mut fields = vec![field(
+        "Cipher suite",
+        named(cipher_suite_name(l.cipher_suite), l.cipher_suite),
+    )];
+    fields.extend(optional(
+        "Selected version",
+        l.selected_version.map(|id| named(tls_version_name(id), id)),
+    ));
+    fields.extend(optional("ALPN", l.alpn.as_ref()));
+    fields.extend(optional(
+        "Key share group",
+        l.key_share_group.map(|id| named(named_group_name(id), id)),
+    ));
+    fields.push(field(
+        "Server version",
+        named(tls_version_name(l.server_version), l.server_version),
+    ));
+    fields.push(field(
+        "Record version",
+        named(tls_version_name(l.record_version), l.record_version),
+    ));
+    fields
+}
+
+fn http(l: &HttpLayer) -> Vec<Field> {
+    let mut fields = vec![field(
+        "Message",
+        if l.is_request { "Request" } else { "Response" },
+    )];
+    fields.extend(optional("Method", l.method.as_ref()));
+    fields.extend(optional("URI", l.uri.as_ref()));
+    fields.extend(optional(
+        "Status",
+        l.status_code.map(|code| {
+            format!("{code} {}", l.reason.as_deref().unwrap_or_default())
+                .trim_end()
+                .to_string()
+        }),
+    ));
+    fields.extend(optional("Host", l.host.as_ref()));
+    fields.extend(optional("Content type", l.content_type.as_ref()));
+    fields.extend(optional("Content length", l.content_length));
+    fields.push(field("Version", &l.version));
+    fields
+}

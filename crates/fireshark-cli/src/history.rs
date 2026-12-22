@@ -64,7 +64,7 @@ pub fn run(args: HistoryArgs) -> Result<(), Box<dyn std::error::Error>> {
         limit: Some(args.limit),
     };
     let result = history(&capture, &query)?;
-    let mut out = std::io::stdout().lock();
+    let mut out = crate::output::stdout();
     if args.json {
         serde_json::to_writer(&mut out, &result)?;
         writeln!(out)?;

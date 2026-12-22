@@ -1,6 +1,7 @@
 mod support;
 
 use assert_cmd::Command;
+use predicates::prelude::PredicateBooleanExt;
 use predicates::str::contains;
 
 #[test]
@@ -156,4 +157,90 @@ fn detail_command_rejects_tshark_backend() {
     cmd.assert()
         .failure()
         .stderr(contains("requires the native backend"));
+}
+
+fn detail_json(fixture: &str, packet: &str) -> serde_json::Value {
+    let path = support::repo_root().join("fixtures/smoke").join(fixture);
+    let output = Command::cargo_bin("fireshark")
+        .unwrap()
+        .arg("detail")
+        .arg(path)
+        .args([packet, "--json"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    serde_json::from_slice(&output).unwrap()
+}
+
+fn values<'a>(packet: &'a serde_json::Value, layer: &str, field: &str) -> &'a serde_json::Value {
+    let named = |list: &'a serde_json::Value, name: &str| {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["name"] == name)
+            .unwrap_or_else(|| panic!("missing {name}"))
+    };
+    &named(&named(&packet["layers"], layer)["fields"], field)["values"]
+}
+
+#[test]
+fn detail_json_carries_labeled_layers_spans_and_bytes() {
+    let packet = detail_json("minimal.pcap", "1");
+    assert_eq!(packet["index"], 1);
+    assert_eq!(packet["stream_id"], 0);
+    assert_eq!(packet["layers"][1]["name"], "IPv4");
+    assert_eq!(packet["layers"][1]["offset"], 14);
+    assert_eq!(packet["layers"][1]["length"], 20);
+    assert_eq!(values(&packet, "TCP", "Flags"), &serde_json::json!(["SYN"]));
+    let bytes = packet["bytes"].as_str().unwrap();
+    assert_eq!(bytes.len(), packet["length"].as_u64().unwrap() as usize * 2);
+    assert!(bytes.bytes().all(|byte| byte.is_ascii_hexdigit()));
+}
+
+#[test]
+fn detail_json_keeps_lists_and_process_evidence() {
+    let packet = detail_json("apple-history.pcapng", "5");
+    let tls = packet["layers"].as_array().unwrap().last().unwrap()["name"]
+        .as_str()
+        .unwrap();
+    assert_eq!(
+        values(&packet, tls, "Server name (SNI)"),
+        &serde_json::json!(["example.com"])
+    );
+    assert_eq!(
+        values(&packet, tls, "Cipher suites")
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+    assert_eq!(packet["frame"]["process"]["name"], "TraceHelper");
+}
+
+#[test]
+fn failures_are_sentences_with_their_cause() {
+    let root = support::repo_root();
+    for (path, expected) in [
+        ("missing.pcap", "error: failed to read capture file: "),
+        ("README.md", "error: unsupported capture file format\n"),
+    ] {
+        Command::cargo_bin("fireshark")
+            .unwrap()
+            .arg("summary")
+            .arg(root.join(path))
+            .assert()
+            .code(1)
+            .stderr(predicates::str::starts_with(expected))
+            .stderr(predicates::str::contains("Os {").not());
+    }
+    Command::cargo_bin("fireshark")
+        .unwrap()
+        .arg("summary")
+        .arg(root.join("fixtures/smoke/minimal.pcap"))
+        .args(["-f", "tcp and"])
+        .assert()
+        .code(1)
+        .stderr("error: filter error: unexpected end of expression at position 7\n");
 }

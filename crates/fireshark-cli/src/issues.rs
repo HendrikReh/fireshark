@@ -22,7 +22,7 @@ pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn std::error::Error>> {
             Ok(d) => d,
             Err(fireshark_core::PipelineError::Frame(error)) => return Err(error.into()),
             Err(e) => {
-                eprintln!("warning: packet {frame_index}: {e}");
+                errln!("warning: packet {frame_index}: {e}");
                 continue;
             }
         };
@@ -42,11 +42,11 @@ pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn std::error::Error>> {
 
     if json {
         for issue in &issues {
-            println!("{}", serde_json::to_string(issue)?);
+            outln!("{}", serde_json::to_string(issue)?);
         }
     } else {
-        println!("Decode Issues");
-        println!("{}", "\u{2500}".repeat(38));
+        outln!("Decode Issues");
+        outln!("{}", "\u{2500}".repeat(38));
 
         for IssueJson {
             packet_index: packet_num,
@@ -59,11 +59,11 @@ pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn std::error::Error>> {
                 "Malformed" => kind.red().to_string(),
                 _ => kind.yellow().to_string(),
             };
-            println!("  Packet {packet_num:<5} {kind_colored:<10} at offset {offset}");
+            outln!("  Packet {packet_num:<5} {kind_colored:<10} at offset {offset}");
         }
 
-        println!();
-        println!("{} issues in {decoded_packet_count} packets", issues.len());
+        outln!();
+        outln!("{} issues in {decoded_packet_count} packets", issues.len());
     }
 
     Ok(())

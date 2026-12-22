@@ -1,6 +1,10 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Recent SDKs declare `@State` as a macro whose plugin ships only with Xcode.
+/// The alias names the property wrapper, so the Command Line Tools can build the app.
+typealias ViewState = SwiftUI.State
+
 enum Appearance: String, CaseIterable {
     case system, light, dark
 
@@ -22,14 +26,40 @@ enum Appearance: String, CaseIterable {
 @main
 struct FiresharkViewer: App {
     @AppStorage(Appearance.key) private var appearance: Appearance = .system
+    @StateObject private var model = ViewerModel()
 
     var body: some Scene {
         Window("Fireshark", id: "capture") {
-            Viewer(appearance: $appearance)
+            Viewer(appearance: $appearance, model: model)
                 .preferredColorScheme(appearance.scheme)
         }
-        .defaultSize(width: 1080, height: 680)
+        .defaultSize(width: 1180, height: 820)
         .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("Open…") { model.choosing = true }.keyboardShortcut("o")
+                Menu("Open Recent") {
+                    ForEach(model.recents, id: \.self) { url in
+                        Button(url.lastPathComponent) { model.open(url) }
+                    }
+                    Divider()
+                    Button("Clear Menu") { model.clearRecents() }.disabled(model.recents.isEmpty)
+                }
+                if let sample = model.sample {
+                    Button("Open Sample Capture") { model.open(sample) }
+                }
+            }
+            CommandGroup(after: .textEditing) {
+                Button("Filter Packets") { model.searching = true }
+                    .keyboardShortcut("f").disabled(model.capture == nil)
+                Button("Clear Filters") { model.clearFilters() }
+                    .keyboardShortcut("k").disabled(!model.isFiltered)
+            }
+            CommandMenu("Packet") {
+                Button("Show Conversation") {
+                    if let packet = model.selectedPacket { model.showConversation(of: packet) }
+                }
+                .keyboardShortcut("j").disabled(model.selectedPacket?.streamId == nil)
+            }
             CommandMenu("Appearance") {
                 Picker("Appearance", selection: $appearance) {
                     ForEach(Appearance.allCases, id: \.self) { value in
@@ -42,38 +72,6 @@ struct FiresharkViewer: App {
     }
 }
 
-@MainActor
-final class ViewerModel: ObservableObject {
-    @Published var capture: Capture?
-    @Published var filename = ""
-    @Published var loading = false
-    @Published var choosing = false
-    @Published var error: String?
-    @Published var search = ""
-    @Published var selection: Packet.ID?
-
-    func open(_ url: URL) {
-        guard !loading else { return }
-        loading = true
-        Task {
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer {
-                if scoped { url.stopAccessingSecurityScopedResource() }
-                loading = false
-            }
-            let cli = Bundle.main.bundleURL.appending(path: "Contents/Helpers/fireshark")
-            do {
-                capture = try await Capture.read(url, using: cli)
-                filename = url.lastPathComponent
-                selection = nil
-                search = ""
-            } catch {
-                self.error = error.localizedDescription
-            }
-        }
-    }
-}
-
 struct AppearanceButton: View {
     @Binding var appearance: Appearance
     @Environment(\.colorScheme) private var scheme
@@ -81,71 +79,43 @@ struct AppearanceButton: View {
     var body: some View {
         let next = appearance.toggled(in: scheme)
         let action = next == .dark ? "Switch to dark mode" : "Switch to light mode"
-        Button {
-            appearance = next
-        } label: {
-            Image(systemName: next == .dark ? "moon.stars" : "sun.max")
-                .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(.primary)
-                .frame(width: 32, height: 32)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.borderless)
-        .keyboardShortcut("l", modifiers: [.command, .shift])
-        .accessibilityLabel(action)
-        .help(action)
+        Button(action, systemImage: next == .dark ? "moon.stars" : "sun.max") { appearance = next }
+            .keyboardShortcut("l", modifiers: [.command, .shift])
+            .help(action)
     }
 }
 
 struct Viewer: View {
     @Binding var appearance: Appearance
-    @StateObject private var model = ViewerModel()
-
-    private var sample: URL? {
-        Bundle.main.url(forResource: "apple-history", withExtension: "pcapng")
-    }
+    @ObservedObject var model: ViewerModel
+    @ViewState private var dropping = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 14) {
-                if let logo = NSImage(named: "fireshark-logo") {
-                    Image(nsImage: logo).resizable().frame(width: 40, height: 40)
-                        .clipShape(RoundedRectangle(cornerRadius: 9)).accessibilityHidden(true)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Fireshark").font(.title2.bold())
-                    Text(model.filename.isEmpty ? "Offline capture viewer" : model.filename)
-                        .font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                }
-                Spacer()
-                AppearanceButton(appearance: $appearance)
-                Divider().frame(height: 24)
-                Button("Open Capture…", systemImage: "folder") { model.choosing = true }
-                    .keyboardShortcut("o")
-                    .disabled(model.loading)
-            }
-            .padding(.horizontal, 22).padding(.vertical, 16)
-            .background(.bar)
-            Divider()
-            if model.loading {
-                ProgressView("Reading capture…").frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let capture = model.capture {
-                packetList(capture)
-            } else {
-                ContentUnavailableView {
-                    Label("Inspect a capture", systemImage: "waveform.path.ecg")
-                } description: {
-                    Text("Open a pcap or pcapng file to explore packet summaries on this Mac.")
-                } actions: {
-                    Button("Choose File…") { model.choosing = true }.buttonStyle(.borderedProminent)
-                    if let sample {
-                        Button("Try Sample") { model.open(sample) }
+        NavigationStack {
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .navigationTitle(model.url?.lastPathComponent ?? "Fireshark")
+                .navigationSubtitle(model.overview)
+                .toolbar {
+                    ToolbarItemGroup(placement: .primaryAction) {
+                        AppearanceButton(appearance: $appearance)
+                        Button("Open Capture", systemImage: "folder") { model.choosing = true }
+                            .help("Open a capture file (⌘O)")
                     }
                 }
+        }
+        .frame(minWidth: 860, minHeight: 560)
+        .overlay {
+            if dropping {
+                RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor, lineWidth: 3).padding(4)
+                    .allowsHitTesting(false)
             }
         }
-        .frame(minWidth: 820, minHeight: 450)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .dropDestination(for: URL.self) { urls, _ in
+            guard let url = urls.first else { return false }
+            model.open(url)
+            return true
+        } isTargeted: { dropping = $0 }
         .fileImporter(isPresented: $model.choosing, allowedContentTypes: ["pcap", "pcapng", "cap"].compactMap {
             UTType(filenameExtension: $0)
         }) { result in
@@ -159,49 +129,64 @@ struct Viewer: View {
         } message: { Text(model.error ?? "") }
     }
 
-    @ViewBuilder private func packetList(_ capture: Capture) -> some View {
-        let rows = capture.packets.filter { $0.matches(model.search) }
-        HStack {
-            Text("Packets").font(.headline)
-            Text("\(rows.count) of \(capture.packets.count)").monospacedDigit().foregroundStyle(.secondary)
-            Spacer()
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-            TextField("Filter protocol, endpoint or process", text: $model.search)
-                .textFieldStyle(.roundedBorder).frame(maxWidth: 280)
-                .accessibilityLabel("Filter packets")
+    @ViewBuilder private var content: some View {
+        if model.showsProgress, let name = model.opening {
+            VStack(spacing: 12) {
+                ProgressView()
+                Text("Reading \(name)…").foregroundStyle(.secondary)
+                Button("Cancel") { model.cancelOpening() }.keyboardShortcut(.cancelAction)
+            }
+        } else if let capture = model.capture {
+            VSplitView {
+                VStack(spacing: 0) {
+                    FilterBar(model: model, capture: capture)
+                    Notices(capture: capture)
+                    Divider()
+                    PacketTable(model: model)
+                }
+                .frame(minHeight: 300, maxHeight: .infinity)
+                PacketDetailPane(model: model)
+                    .frame(minHeight: 180, maxHeight: .infinity)
+                    .layoutPriority(1)
+            }
+            .searchable(text: $model.search, isPresented: $model.searching,
+                        prompt: "Address, port, protocol or process")
+        } else {
+            welcome
         }
-        .padding(.horizontal, 20).padding(.vertical, 12)
-        Table(rows, selection: $model.selection) {
-            TableColumn("No.") { Text("\($0.index)").monospacedDigit() }.width(55)
-            TableColumn("Time (UTC)") { packet in
-                Text(packet.timestamp?.split(separator: "T").last.map(String.init) ?? "—")
-                    .monospacedDigit().help(packet.timestamp ?? "Time unavailable")
-            }.width(112)
-            TableColumn("Protocol", value: \.protocol).width(78)
-            TableColumn("Source", value: \.source)
-            TableColumn("Destination", value: \.destination)
-            TableColumn("Bytes") { Text("\($0.length)").monospacedDigit() }.width(60)
-            TableColumn("Process") { Text($0.process ?? "—") }
-        }
-        .overlay {
-            if rows.isEmpty {
-                Text(model.search.isEmpty ? "No decoded packets" : "No matching packets")
+    }
+
+    private var welcome: some View {
+        VStack(spacing: 18) {
+            if let logo = NSImage(named: "fireshark-logo") {
+                Image(nsImage: logo).resizable().frame(width: 72, height: 72)
+                    .clipShape(RoundedRectangle(cornerRadius: 16)).accessibilityHidden(true)
+            }
+            VStack(spacing: 6) {
+                Text("Open a packet capture").font(.title2.bold())
+                Text("Drop a pcap or pcapng file here, or choose one. Captures stay on this Mac.")
                     .foregroundStyle(.secondary)
             }
-        }
-        Divider()
-        HStack {
-            if let packet = rows.first(where: { $0.id == model.selection }) {
-                Text("#\(packet.index)   \(packet.source) → \(packet.destination)")
-                    .font(.system(.callout, design: .monospaced)).textSelection(.enabled)
-            } else {
-                Label("Offline", systemImage: "internaldrive")
+            HStack {
+                Button("Choose File…") { model.choosing = true }.buttonStyle(.borderedProminent)
+                if let sample = model.sample {
+                    Button("Try Sample") { model.open(sample) }
+                }
             }
-            Spacer()
-            if capture.truncated { Text("First \(capture.packets.count) summaries only") }
-            if capture.warnings { Label("Decoder warnings", systemImage: "exclamationmark.triangle") }
+            .controlSize(.large)
+            if !model.recents.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Recent").font(.headline)
+                    ForEach(model.recents.prefix(5), id: \.self) { url in
+                        Button { model.open(url) } label: {
+                            Label(url.lastPathComponent, systemImage: "doc")
+                        }
+                        .buttonStyle(.link).help(url.path)
+                    }
+                }
+                .padding(.top, 8)
+            }
         }
-        .lineLimit(1).foregroundStyle(.secondary)
-        .padding(.horizontal, 20).padding(.vertical, 12).background(.bar)
+        .padding(40)
     }
 }

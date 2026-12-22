@@ -82,7 +82,7 @@ pub fn run(
                 })
                 .collect(),
         };
-        println!("{}", serde_json::to_string(&diff).unwrap());
+        outln!("{}", serde_json::to_string(&diff).unwrap());
     } else {
         let file_a_name = path_a
             .file_name()
@@ -93,68 +93,72 @@ pub fn run(
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_else(|| path_b.display().to_string());
 
-        println!("Capture Comparison");
-        println!("{}", "\u{2500}".repeat(38));
-        println!(
+        outln!("Capture Comparison");
+        outln!("{}", "\u{2500}".repeat(38));
+        outln!(
             "  File A: {}  ({} packets, {} streams)",
-            file_a_name, result.a_packet_count, result.a_stream_count
+            file_a_name,
+            result.a_packet_count,
+            result.a_stream_count
         );
-        println!(
+        outln!(
             "  File B: {}  ({} packets, {} streams)",
-            file_b_name, result.b_packet_count, result.b_stream_count
+            file_b_name,
+            result.b_packet_count,
+            result.b_stream_count
         );
-        println!();
+        outln!();
 
         let packet_delta = result.b_packet_count as i64 - result.a_packet_count as i64;
         let stream_delta = result.b_stream_count as i64 - result.a_stream_count as i64;
-        println!("  Packet delta:   {:+}", packet_delta);
-        println!("  Stream delta:   {:+}", stream_delta);
+        outln!("  Packet delta:   {:+}", packet_delta);
+        outln!("  Stream delta:   {:+}", stream_delta);
 
         if !result.new_hosts.is_empty() {
-            println!();
-            println!("  New hosts in B (not in A):");
+            outln!();
+            outln!("  New hosts in B (not in A):");
             for (host, count) in &result.new_hosts {
-                println!("    {host:<16}{count} packets");
+                outln!("    {host:<16}{count} packets");
             }
         }
 
         if !result.missing_hosts.is_empty() {
-            println!();
-            println!("  Missing hosts from A (not in B):");
+            outln!();
+            outln!("  Missing hosts from A (not in B):");
             for (host, count) in &result.missing_hosts {
-                println!("    {host:<16}{count} packets");
+                outln!("    {host:<16}{count} packets");
             }
         }
 
         if !result.new_protocols.is_empty() {
-            println!();
-            println!("  New protocols in B:");
+            outln!();
+            outln!("  New protocols in B:");
             for (name, count) in &result.new_protocols {
-                println!("    {name:<16}{count} packets");
+                outln!("    {name:<16}{count} packets");
             }
         }
 
         if !result.missing_protocols.is_empty() {
-            println!();
-            println!("  Missing protocols from A (not in B):");
+            outln!();
+            outln!("  Missing protocols from A (not in B):");
             for (name, count) in &result.missing_protocols {
-                println!("    {name:<16}{count} packets");
+                outln!("    {name:<16}{count} packets");
             }
         }
 
         if !result.new_ports.is_empty() {
-            println!();
-            println!("  New ports in B:");
+            outln!();
+            outln!("  New ports in B:");
             for (port, count) in &result.new_ports {
-                println!("    {port:<16}{count} packets");
+                outln!("    {port:<16}{count} packets");
             }
         }
 
         if !result.missing_ports.is_empty() {
-            println!();
-            println!("  Missing ports from A (not in B):");
+            outln!();
+            outln!("  Missing ports from A (not in B):");
             for (port, count) in &result.missing_ports {
-                println!("    {port:<16}{count} packets");
+                outln!("    {port:<16}{count} packets");
             }
         }
     }
