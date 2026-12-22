@@ -67,6 +67,7 @@ The native Rust dissectors are the semantics engine: they give Fireshark stable,
 The native dissectors are not trying to out-Wireshark Wireshark. They cover the protocols that most of Fireshark's higher-level features actually depend on:
 
 - **Ethernet, ARP, IPv4, IPv6, TCP, UDP, ICMP** provide the packet facts that drive summaries, endpoints, ports, TTL / hop limit checks, fragmentation state, stream IDs, and several audit heuristics.
+- **802.11** provides frame types and Wi-Fi addresses from monitor-mode captures, and leads to the IP packet when a frame is not encrypted.
 - **DNS** provides typed query names, query types, and response records, which directly support DNS-focused filtering and DNS-tunneling detection.
 - **TLS ClientHello / ServerHello** provides native access to handshake metadata such as SNI, ALPN, versions, cipher selection, and key-share groups, which are useful security pivots even without full TLS decryption.
 - **HTTP** provides first-packet method, URI, host, status code, and content type extraction via ASCII signature heuristic dispatch, enabling HTTP-specific filtering and audit without reassembly.
@@ -134,7 +135,7 @@ tshark --version   # must be >= 3.0.0
 - **Capture references** — original frame numbers, record offsets, section and interface IDs, exact capture clocks, captured and wire lengths
 - **[Monitoring](docs/monitoring.md)** — replay fixtures, inspect bounded flow history and opt into encrypted packet recording. [Offline trials](docs/benchmarks/monitor.md) cover worker loss and attribution. Live capture still needs validation.
 - **[Offline cases](docs/stakeholders/user.md#export-and-verify-an-offline-case)** — verify a source by SHA-256 and replay saved packet filters and audit profiles with CLI or MCP
-- **Protocol dissection** — Ethernet, ARP, IPv4, IPv6, TCP, UDP, ICMP, DNS, TLS (ClientHello + ServerHello), HTTP with full RFC field extraction
+- **Protocol dissection** — Ethernet, 802.11 (with or without Radiotap), PPP framing, ARP, IPv4, IPv6, TCP, UDP, ICMP, DNS, TLS (ClientHello + ServerHello), HTTP with full RFC field extraction
 - **Checksum validation** — IPv4 header, TCP, and UDP checksums verified for both IPv4 and IPv6; zero checksums skipped for NIC offload (IPv4) or flagged as invalid (IPv6 UDP per RFC 8200)
 - **IPv6 extension headers** — Hop-by-Hop, Routing, Fragment, and Destination Options headers are skipped to reach transport; AH/ESP stop the walk (IPsec not decoded)
 - **TLS handshake analysis** — heuristic dispatch on any TCP port, SNI extraction, cipher suites, ALPN, supported versions, signature algorithms, key share groups
@@ -280,6 +281,9 @@ cargo run -p fireshark-cli -- summary capture.pcap -f "http.status_code == 200"
 
 # HTTP by content type
 cargo run -p fireshark-cli -- summary capture.pcap -f 'http.content_type contains "json"'
+
+# Wi-Fi frames of one access point
+cargo run -p fireshark-cli -- summary capture.pcap -f "wlan.bssid == 02:00:00:00:00:01"
 
 # Filter by stream ID (conversation)
 cargo run -p fireshark-cli -- summary capture.pcap -f "tcp.stream == 0"

@@ -222,14 +222,16 @@ struct PacketTable: View {
     @ViewBuilder private func menu(_ packet: Packet) -> some View {
         Button("Show Conversation") { model.showConversation(of: packet) }.disabled(packet.streamId == nil)
         Button("Show Only \(packet.protocol)") { model.protocolName = packet.protocol }
-        // Frames that Fireshark cannot identify have no addresses.
-        if !packet.source.isEmpty, !packet.destination.isEmpty {
+        // Frames that Fireshark cannot identify have no addresses, and a Wi-Fi
+        // acknowledgment has only a destination.
+        let hasSource = !packet.source.isEmpty, hasDestination = !packet.destination.isEmpty
+        if hasSource || hasDestination {
             Divider()
-            Button("Filter by \(packet.source)") { model.address = packet.source }
-            Button("Filter by \(packet.destination)") { model.address = packet.destination }
+            if hasSource { Button("Filter by \(packet.source)") { model.address = packet.source } }
+            if hasDestination { Button("Filter by \(packet.destination)") { model.address = packet.destination } }
             Divider()
-            Button("Copy Source") { copy(packet.source) }
-            Button("Copy Destination") { copy(packet.destination) }
+            if hasSource { Button("Copy Source") { copy(packet.source) } }
+            if hasDestination { Button("Copy Destination") { copy(packet.destination) } }
         }
     }
 }

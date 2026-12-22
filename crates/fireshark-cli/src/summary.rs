@@ -25,7 +25,7 @@ pub fn format_line(
         None => String::from("-"),
     };
     format!(
-        "{:>4}  {:<24}  {:<5}  {:<22} -> {:<22} {:>4}",
+        "{:>4}  {:<24}  {:<7}  {:<22} -> {:<22} {:>4}",
         index, ts, protocol, source, destination, length
     )
 }

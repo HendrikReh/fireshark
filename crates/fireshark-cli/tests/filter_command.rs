@@ -77,3 +77,33 @@ fn summary_filter_dns_qname_contains_no_match() {
     // Should succeed but produce no DNS lines
     cmd.assert().success().stdout(contains("DNS").not());
 }
+
+#[test]
+fn wifi_filters_select_frames_by_type_and_address() {
+    let numbers = |filter: &str| -> Vec<u64> {
+        let out = Command::cargo_bin("fireshark")
+            .unwrap()
+            .args(["summary", "--json", "-f", filter])
+            .arg(support::repo_root().join("fixtures/smoke/wifi-ppp.pcapng"))
+            .assert()
+            .success();
+        serde_json::Deserializer::from_slice(&out.get_output().stdout)
+            .into_iter::<serde_json::Value>()
+            .map(|row| row.unwrap()["frame"]["frame_number"].as_u64().unwrap())
+            .collect()
+    };
+    assert_eq!(numbers("wlan"), [1, 2, 3, 4, 5, 6, 7, 9, 10]);
+    assert_eq!(numbers("wlan.fc.type == 0 and wlan.fc.subtype == 8"), [1]);
+    assert_eq!(numbers("wlan.fc.protected"), [4]);
+    assert_eq!(numbers("wlan.fc.retry == true"), [3]);
+    // MAC addresses work with or without quotes and in either case.
+    assert_eq!(numbers("wlan.da == FF:ff:ff:ff:ff:ff"), [1]);
+    assert_eq!(numbers("wlan.da == \"ff:ff:ff:ff:ff:ff\""), [1]);
+    assert_eq!(numbers("wlan.ta == 02:00:00:00:00:04"), [10]);
+    assert_eq!(numbers("wlan.ra contains \"00:02\""), [3, 5]);
+    assert_eq!(
+        numbers("wlan.bssid != 02:00:00:00:00:01"),
+        Vec::<u64>::new()
+    );
+    assert_eq!(numbers("ipv6"), [3, 12]);
+}

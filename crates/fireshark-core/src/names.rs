@@ -101,3 +101,36 @@ pub fn dns_rcode_name(rcode: u8) -> &'static str {
         _ => "Unknown",
     }
 }
+
+/// Lookup an 802.11 frame type and subtype to a human-readable name.
+pub fn wifi_frame_name(frame_type: u8, subtype: u8) -> &'static str {
+    match (frame_type, subtype) {
+        (0, 0) => "Association request",
+        (0, 1) => "Association response",
+        (0, 2) => "Reassociation request",
+        (0, 3) => "Reassociation response",
+        (0, 4) => "Probe request",
+        (0, 5) => "Probe response",
+        (0, 8) => "Beacon",
+        (0, 10) => "Disassociation",
+        (0, 11) => "Authentication",
+        (0, 12) => "Deauthentication",
+        (0, 13 | 14) => "Action",
+        (0, _) => "Management",
+        (1, 2) => "Trigger",
+        (1, 5) => "NDP announcement",
+        (1, 8) => "Block ack request",
+        (1, 9) => "Block ack",
+        (1, 10) => "PS-Poll",
+        (1, 11) => "RTS",
+        (1, 12) => "CTS",
+        (1, 13) => "Ack",
+        (1, 14 | 15) => "CF-End",
+        (1, _) => "Control",
+        (2, 4) => "Null",
+        (2, 8) => "QoS data",
+        (2, 12) => "QoS null",
+        (2, _) => "Data",
+        _ => "Extension",
+    }
+}

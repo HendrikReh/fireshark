@@ -2,14 +2,14 @@
 
 ## Project Overview
 
-Fireshark is a packet analyzer built for LLMs and humans, written in Rust. It is library-first and built in phases (crawl/walk/run). Currently in the **walk** phase: 11 protocol dissectors (including native HTTP first-packet parser), display filter language with string operators (`contains`, `matches`), TCP/UDP stream tracking, tshark-backed stream reassembly (`follow --payload`, `follow --http`), TLS certificate extraction, checksum validation, 8 security audit heuristics with audit profiles (`--profile security|dns|quality`), finding escalation via MCP, 21 MCP tools, 7 CLI commands, JSON export, capture comparison, and an optional tshark backend.
+Fireshark is a packet analyzer built for LLMs and humans, written in Rust. It is library-first and built in phases (crawl/walk/run). Currently in the **walk** phase: 12 protocol dissectors (including native HTTP first-packet parser), display filter language with string operators (`contains`, `matches`), TCP/UDP stream tracking, tshark-backed stream reassembly (`follow --payload`, `follow --http`), TLS certificate extraction, checksum validation, 8 security audit heuristics with audit profiles (`--profile security|dns|quality`), finding escalation via MCP, 21 MCP tools, 7 CLI commands, JSON export, capture comparison, and an optional tshark backend.
 
 ## Workspace Layout
 
 | Crate | Purpose |
 |---|---|
 | `fireshark-core` | Domain types (`Layer`, `Packet`, `Frame`, `Pipeline`, `StreamTracker`, `TrackingPipeline`), summaries, decode issues |
-| `fireshark-dissectors` | Protocol decoders: Ethernet, ARP, IPv4, IPv6, TCP, UDP, ICMP, DNS, TLS ClientHello, TLS ServerHello, HTTP |
+| `fireshark-dissectors` | Protocol decoders: Ethernet, 802.11 (Radiotap or bare), PPP framing, ARP, IPv4, IPv6, TCP, UDP, ICMP, DNS, TLS ClientHello, TLS ServerHello, HTTP |
 | `fireshark-filter` | Display filter language: lexer, parser, evaluator (including `tcp.stream`/`udp.stream`, `contains`/`matches` string operators, `dns.qname`/`tls.sni` string-typed fields). Depends on `regex` crate |
 | `fireshark-file` | pcap and pcapng file ingestion |
 | `fireshark-cli` | Thin CLI binary (`fireshark`) with 7 commands: `summary`, `detail`, `stats`, `issues`, `audit`, `follow`, `diff`. Supports `--json` flag on `summary`, `detail`, `stats`, `issues`, `audit`. Audit supports `--profile security|dns|quality` |
@@ -60,7 +60,7 @@ Each protocol dissector in `fireshark-dissectors/src/` follows this structure:
 2. A `parse(bytes: &[u8], ...)` function that validates and decodes
 3. Explicit bounds checks before every slice access
 4. Returns `DecodeError::Truncated` for short buffers, `DecodeError::Malformed` for invalid fields. Checksum failures produce `DecodeIssueKind::ChecksumMismatch` (zero checksums from NIC offload are skipped)
-5. Network-layer dissectors (IPv4, IPv6) return `NetworkPayload` with payload slice and offset
+5. `link.rs` selects the link-layer dissector by the declared capture link type, never by inspecting bytes. Network-layer dissectors (IPv4, IPv6) return `NetworkPayload` with payload slice and offset
 6. Link/transport-layer dissectors return `Layer` directly
 7. Application-layer dissectors use port-based (DNS on UDP 53) or heuristic dispatch (TLS on any TCP port via record header inspection, HTTP on any TCP port via ASCII signature heuristic)
 
@@ -90,7 +90,7 @@ Uses **bd** (beads) — see AGENTS.md for full workflow. Do not use markdown TOD
 Native dissectors own the packet facts fireshark reasons over. tshark owns breadth, reassembly, and deep long-tail protocol coverage.
 
 **Keep native** — the control plane:
-- Ethernet, ARP, IPv4 base header, IPv6 base header, TCP base header, UDP, ICMP common fields
+- Ethernet, 802.11 MAC header, ARP, IPv4 base header, IPv6 base header, TCP base header, UDP, ICMP common fields
 - Checksum validation (IPv4, TCP, UDP)
 - Layer byte spans for hex dump coloring
 - Typed fields that drive display filters (`tcp.flags.syn`, `dns.qname`, `tls.sni`)
@@ -107,6 +107,7 @@ Native dissectors own the packet facts fireshark reasons over. tshark owns bread
 - TCP options parsing (MSS, window scale, SACK, timestamps)
 - DNS rich record decoding (CNAME chains, authority/additional sections, EDNS, DNSSEC)
 - TLS beyond handshake metadata (certificates, session tickets, encrypted extensions)
+- 802.11 decryption, fragment reassembly, management frame contents, Radiotap radio metadata
 - Broad protocol identification (3,000+ protocols)
 
 **The seam:** Native runs per-packet in tight loops during pipeline iteration. tshark runs per-stream or per-capture on demand. Native produces typed data structures. tshark produces normalized summaries or raw payloads. Both share the same CLI and MCP surfaces through the backend abstraction.

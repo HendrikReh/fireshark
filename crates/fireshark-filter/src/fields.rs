@@ -7,6 +7,7 @@ use fireshark_core::{DecodedFrame, Layer};
 pub(crate) enum FieldValue<'a> {
     Integer(u64),
     Address(IpAddr),
+    Mac([u8; 6]),
     Bool(bool),
     PortPair(u16, u16),
     Str(&'a str),
@@ -160,6 +161,21 @@ fn resolve_layer_field<'a>(field: &str, decoded: &'a DecodedFrame) -> Option<Fie
                 return Some(FieldValue::Integer(u64::from(l.ether_type)));
             }
 
+            // 802.11, named as in Wireshark
+            ("wlan.fc.type", Layer::Wifi(l)) => {
+                return Some(FieldValue::Integer(u64::from(l.frame_type)));
+            }
+            ("wlan.fc.subtype", Layer::Wifi(l)) => {
+                return Some(FieldValue::Integer(u64::from(l.subtype)));
+            }
+            ("wlan.fc.protected", Layer::Wifi(l)) => return Some(FieldValue::Bool(l.protected)),
+            ("wlan.fc.retry", Layer::Wifi(l)) => return Some(FieldValue::Bool(l.retry)),
+            ("wlan.ra", Layer::Wifi(l)) => return l.receiver.map(FieldValue::Mac),
+            ("wlan.ta", Layer::Wifi(l)) => return l.transmitter.map(FieldValue::Mac),
+            ("wlan.da", Layer::Wifi(l)) => return l.destination.map(FieldValue::Mac),
+            ("wlan.sa", Layer::Wifi(l)) => return l.source.map(FieldValue::Mac),
+            ("wlan.bssid", Layer::Wifi(l)) => return l.bssid.map(FieldValue::Mac),
+
             // DNS -- string fields
             ("dns.qname", Layer::Dns(l)) => {
                 return l.query_name.as_deref().map(FieldValue::Str);
@@ -291,6 +307,15 @@ pub(crate) const KNOWN_FIELDS: &[&str] = &[
     "arp.spa",
     "arp.tpa",
     "eth.type",
+    "wlan.fc.type",
+    "wlan.fc.subtype",
+    "wlan.fc.protected",
+    "wlan.fc.retry",
+    "wlan.ra",
+    "wlan.ta",
+    "wlan.da",
+    "wlan.sa",
+    "wlan.bssid",
     "dns.qname",
     "dns.id",
     "dns.qr",

@@ -1,6 +1,6 @@
 use fireshark_core::{Frame, FrameDecoder, Layer, LayerSpan, Packet};
 
-use crate::{DecodeError, DecodeProfile, decode_ethernet, network_packet};
+use crate::{DecodeError, DecodeProfile, decode_ethernet, network_packet, ppp, wifi};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CaptureDecodeError {
@@ -70,6 +70,21 @@ fn decode_with_buffers(
             };
             (version, 4)
         }
+        wifi::LINK_TYPE | wifi::RADIOTAP_LINK_TYPE => {
+            return Ok(wifi::decode(
+                bytes,
+                link == wifi::RADIOTAP_LINK_TYPE,
+                frame.original_len().saturating_sub(bytes.len()),
+                layers,
+                spans,
+            )?);
+        }
+        ppp::LINK_TYPE | ppp::HDLC_LINK_TYPE => match ppp::parse(bytes)? {
+            (Some(crate::ipv4::ETHER_TYPE), offset) => (4, offset),
+            (Some(_), offset) => (6, offset),
+            // Link control frames carry no addresses. List them as unknown.
+            (None, _) => return Ok(Packet::with_spans(layers, Vec::new(), spans)),
+        },
         101 => (0, 0),
         228 => (4, 0),
         229 => (6, 0),

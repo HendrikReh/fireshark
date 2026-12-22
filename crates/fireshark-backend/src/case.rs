@@ -164,6 +164,50 @@ fn legacy_input(capture: &AnalyzedCapture) -> Result<Cow<'_, AnalyzedCapture>, C
     Ok(Cow::Owned(result))
 }
 
+/// Link types that schema 2 builds recorded as unsupported before Wi-Fi and
+/// PPP decoding was added.
+const ADDED_LINKS: [u32; 4] = [9, 50, 105, 127];
+
+/// Reproduce that analysis for a manifest that says it skipped these records.
+fn before_added_links<'a>(
+    capture: &'a AnalyzedCapture,
+    frames: &[CaseFrame],
+) -> Result<Cow<'a, AnalyzedCapture>, CaseError> {
+    let unsupported = |frame: &FrameReference| {
+        ADDED_LINKS.contains(&frame.link_type).then(|| {
+            fireshark_dissectors::CaptureDecodeError::UnsupportedLinkType(frame.link_type)
+                .to_string()
+        })
+    };
+    if !frames
+        .iter()
+        .any(|row| row.decode_error.is_some() && row.decode_error == unsupported(&row.frame))
+    {
+        return Ok(Cow::Borrowed(capture));
+    }
+    let mut failures = capture.decode_failures.clone();
+    for (frame, error) in &mut failures {
+        if let Some(old) = unsupported(frame) {
+            *error = old;
+        }
+    }
+    let mut tracker = StreamTracker::new();
+    let mut packets = Vec::with_capacity(capture.packet_count());
+    for decoded in capture.packets() {
+        let frame = FrameReference::from_frame(decoded.frame()).ok_or(CaseError::MissingSource)?;
+        if let Some(old) = unsupported(&frame) {
+            failures.push((frame, old));
+            continue;
+        }
+        let id = tracker.assign(decoded);
+        packets.push(decoded.clone().with_stream_id(id));
+    }
+    let mut result = AnalyzedCapture::from_packets_with_tracker(packets, tracker);
+    result.source.clone_from(&capture.source);
+    result.decode_failures = failures;
+    Ok(Cow::Owned(result))
+}
+
 impl CaseManifest {
     pub fn export(capture: &AnalyzedCapture, query: CaseQuery) -> Result<Self, CaseError> {
         let source = capture.source.as_ref().ok_or(CaseError::MissingSource)?;
@@ -287,7 +331,7 @@ impl CaseManifest {
         let input = if self.schema_version == ETHERNET_SCHEMA {
             legacy_input(capture)?
         } else {
-            Cow::Borrowed(capture)
+            before_added_links(capture, &self.frames)?
         };
         let mut replay = Self::export(&input, self.query.clone())?;
         // Compare with the validated producer label while recomputing

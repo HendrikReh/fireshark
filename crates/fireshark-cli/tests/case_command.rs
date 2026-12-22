@@ -142,6 +142,43 @@ fn replay_accepts_only_known_producer_versions_and_checks_their_evidence() {
     verify(&manifest).failure().stderr(contains("replay"));
 }
 
+/// The manifest was exported before Wi-Fi and PPP decoding existed.
+#[test]
+fn replay_accepts_cases_that_skipped_link_types_added_later() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = support::repo_root().join("fixtures/smoke/wifi-ppp.pcapng");
+    let file = dir.path().join("manifest.json");
+    let mut old: Value =
+        serde_json::from_slice(include_bytes!("../../../fixtures/smoke/wifi-ppp-rc1.json"))
+            .unwrap();
+    assert_eq!(
+        old["frames"][7]["decode_error"],
+        "unsupported capture link type 127"
+    );
+    let verify = |manifest: &Value| {
+        fs::write(&file, serde_json::to_vec(manifest).unwrap()).unwrap();
+        case().arg("verify").arg(&source).arg(&file).assert()
+    };
+    verify(&old).success();
+    // Skipped records must be skipped consistently.
+    let error = old["frames"][1]["decode_error"].take();
+    verify(&old).failure().stderr(contains("replay"));
+    old["frames"][1]["decode_error"] = error;
+    old["frames"][1]["frame"]["record_offset"] = 1.into();
+    verify(&old).failure().stderr(contains("replay"));
+
+    let current = dir.path().join("current.json");
+    case()
+        .arg("export")
+        .arg(&source)
+        .arg(&current)
+        .assert()
+        .success();
+    let current: Value = serde_json::from_slice(&fs::read(&current).unwrap()).unwrap();
+    assert_eq!(current["frames"][1]["packet_index"], 1);
+    verify(&current).success();
+}
+
 #[test]
 fn round_trip_is_reproducible_and_never_overwrites_sources() {
     let temp = tempfile::tempdir().unwrap();

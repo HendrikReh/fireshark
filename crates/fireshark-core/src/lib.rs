@@ -18,11 +18,11 @@ pub use issues::{DecodeIssue, DecodeIssueKind};
 pub use layer::{
     ArpLayer, DnsAnswer, DnsAnswerData, DnsLayer, EthernetLayer, HttpLayer, IcmpDetail, IcmpLayer,
     Ipv4Layer, Ipv6Layer, Layer, QuicLayer, TcpFlags, TcpLayer, TlsClientHelloLayer,
-    TlsServerHelloLayer, UdpLayer, format_mac,
+    TlsServerHelloLayer, UdpLayer, WifiLayer, format_mac,
 };
 pub use names::{
     cipher_suite_name, dns_qtype_name, dns_rcode_name, named_group_name, sig_alg_name,
-    tls_version_name,
+    tls_version_name, wifi_frame_name,
 };
 pub use packet::{CleartextObservation, LayerSpan, Packet};
 pub use pipeline::{DecodedFrame, FrameDecoder, Pipeline, PipelineError, TrackingPipeline};

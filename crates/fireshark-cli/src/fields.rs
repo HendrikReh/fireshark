@@ -5,8 +5,8 @@
 
 use fireshark_core::{
     DnsAnswerData, DnsLayer, HttpLayer, IcmpDetail, IcmpLayer, Ipv4Layer, Layer, TcpFlags,
-    TlsClientHelloLayer, TlsServerHelloLayer, cipher_suite_name, dns_qtype_name, dns_rcode_name,
-    format_mac, named_group_name, sig_alg_name, tls_version_name,
+    TlsClientHelloLayer, TlsServerHelloLayer, WifiLayer, cipher_suite_name, dns_qtype_name,
+    dns_rcode_name, format_mac, named_group_name, sig_alg_name, tls_version_name, wifi_frame_name,
 };
 use serde::Serialize;
 
@@ -53,6 +53,7 @@ pub fn layer_fields(layer: &Layer) -> Vec<Field> {
                 named(ether_type_name(l.ether_type), l.ether_type),
             ),
         ],
+        Layer::Wifi(l) => wifi(l),
         Layer::Arp(l) => vec![
             field(
                 "Operation",
@@ -106,6 +107,52 @@ pub fn layer_fields(layer: &Layer) -> Vec<Field> {
         Layer::TlsServerHello(l) => server_hello(l),
         Layer::Http(l) => http(l),
     }
+}
+
+/// The text renderer uses these fields too, so both views stay the same.
+pub(crate) fn wifi(l: &WifiLayer) -> Vec<Field> {
+    let mac = |name, address: Option<[u8; 6]>| optional(name, address.map(format_mac));
+    let flags: Vec<_> = [
+        (l.to_ds, "To DS"),
+        (l.from_ds, "From DS"),
+        (l.retry, "Retry"),
+        (l.protected, "Encrypted"),
+        (l.fragmented, "Fragment"),
+        (l.aggregated, "Aggregated (first subframe shown)"),
+    ]
+    .into_iter()
+    .filter(|(set, _)| *set)
+    .map(|(_, name)| name.to_string())
+    .collect();
+    [
+        Some(field(
+            "Frame type",
+            format!(
+                "{} ({}/{})",
+                wifi_frame_name(l.frame_type, l.subtype),
+                l.frame_type,
+                l.subtype
+            ),
+        )),
+        mac("Destination", l.destination),
+        mac("Source", l.source),
+        mac("BSSID", l.bssid),
+        // The radios differ from the endpoints when an access point relays.
+        mac(
+            "Receiver",
+            l.receiver.filter(|_| l.receiver != l.destination),
+        ),
+        mac(
+            "Transmitter",
+            l.transmitter.filter(|_| l.transmitter != l.source),
+        ),
+        list("Flags", flags),
+        l.ether_type
+            .map(|t| field("EtherType", named(ether_type_name(t), t))),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 fn ipv4(l: &Ipv4Layer) -> Vec<Field> {
