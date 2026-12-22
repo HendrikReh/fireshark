@@ -32,6 +32,11 @@ const HEX_TABLE: [&str; 256] = [
     "f0", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "fa", "fb", "fc", "fd", "fe", "ff",
 ];
 
+/// Contiguous lowercase hex for JSON output.
+pub fn hex(data: &[u8]) -> String {
+    data.iter().map(|&byte| HEX_TABLE[byte as usize]).collect()
+}
+
 /// Render a color-coded hex dump of raw packet bytes.
 ///
 /// Each byte is colored based on which layer span it falls within.

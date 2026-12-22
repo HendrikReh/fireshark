@@ -90,6 +90,12 @@ Packet 1 . 54 bytes . 2024-01-15T10:30:45.123Z
 
 Each byte in the hex dump is colored by its protocol layer.
 
+Add `--json` for one JSON object with labeled fields, the byte range of each layer, decode issues and the packet bytes as hex.
+
+```bash
+fireshark detail capture.pcap 1 --json
+```
+
 ### Follow a Stream
 
 Show all packets in a TCP/UDP conversation by stream ID:

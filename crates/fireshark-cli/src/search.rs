@@ -111,6 +111,7 @@ pub fn run(
                 destination: pkt_summary.destination,
                 length: pkt_summary.length,
                 stream_id: decoded.stream_id(),
+                has_issues: Some(!decoded.packet().issues().is_empty()),
             };
             println!("{}", serde_json::to_string(&pkt).unwrap());
         } else {

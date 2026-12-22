@@ -251,3 +251,20 @@ fn audit_json_no_human_text() {
         .success()
         .stdout(contains("Security Audit").not());
 }
+
+#[test]
+fn summary_json_marks_packets_with_decode_issues() {
+    let root = support::repo_root().join("fixtures/smoke");
+    for (fixture, expected) in [("minimal.pcap", false), ("fuzz-2006-06-26-2594.pcap", true)] {
+        let output = Command::cargo_bin("fireshark")
+            .unwrap()
+            .arg("summary")
+            .arg(root.join(fixture))
+            .arg("--json")
+            .output()
+            .unwrap();
+        let first = output.stdout.split(|&byte| byte == b'\n').next().unwrap();
+        let packet: serde_json::Value = serde_json::from_slice(first).unwrap();
+        assert_eq!(packet["has_issues"], expected, "{fixture}");
+    }
+}

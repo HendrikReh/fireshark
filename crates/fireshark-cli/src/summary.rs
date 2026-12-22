@@ -83,6 +83,7 @@ fn run_native(
                 destination: summary.destination,
                 length: summary.length,
                 stream_id: decoded.stream_id(),
+                has_issues: Some(!decoded.packet().issues().is_empty()),
             };
             println!("{}", serde_json::to_string(&pkt).unwrap());
         } else {
@@ -124,6 +125,7 @@ fn run_tshark(
                 destination: packet.summary.destination.clone(),
                 length: packet.summary.length,
                 stream_id: None,
+                has_issues: None,
             };
             println!("{}", serde_json::to_string(&pkt).unwrap());
         } else {
