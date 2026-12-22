@@ -1,4 +1,4 @@
-//! Protocol dissectors for Ethernet, loopback and raw IP frames.
+//! Protocol dissectors for Ethernet, Wi-Fi, PPP, loopback and raw IP frames.
 //!
 //! Use [`decode_frame`] for captures or [`decode_packet`] for bytes starting at
 //! Ethernet through network (IPv4/IPv6/ARP) to transport (TCP/UDP/ICMP) layers.
@@ -17,10 +17,12 @@ mod http;
 mod icmp;
 mod ipv4;
 mod ipv6;
+mod ppp;
 mod quic;
 mod tcp;
 mod tls;
 mod udp;
+mod wifi;
 
 pub use error::DecodeError;
 

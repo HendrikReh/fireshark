@@ -1,6 +1,6 @@
 use fireshark_core::{
     DecodeIssue, DecodeIssueKind, DnsAnswerData, Layer, cipher_suite_name, format_mac,
-    named_group_name, sig_alg_name,
+    named_group_name, sig_alg_name, wifi_frame_name,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -275,6 +275,28 @@ pub enum LayerView {
         destination: String,
         ether_type: u16,
     },
+    /// Wi-Fi header. Absent addresses are null.
+    #[serde(rename = "802.11")]
+    Wifi {
+        frame_type: u8,
+        subtype: u8,
+        frame_name: String,
+        source: Option<String>,
+        destination: Option<String>,
+        bssid: Option<String>,
+        receiver: Option<String>,
+        transmitter: Option<String>,
+        to_ds: bool,
+        from_ds: bool,
+        retry: bool,
+        /// Encrypted. Later layers are not decoded.
+        protected: bool,
+        /// One fragment of a larger frame. Later layers are not decoded.
+        fragmented: bool,
+        /// Later layers describe only the first of several aggregated frames.
+        aggregated: bool,
+        ether_type: Option<u16>,
+    },
     #[serde(rename = "ARP")]
     Arp {
         operation: u16,
@@ -395,6 +417,23 @@ impl LayerView {
             Layer::Ethernet(layer) => Self::Ethernet {
                 source: format_mac(layer.source),
                 destination: format_mac(layer.destination),
+                ether_type: layer.ether_type,
+            },
+            Layer::Wifi(layer) => Self::Wifi {
+                frame_type: layer.frame_type,
+                subtype: layer.subtype,
+                frame_name: wifi_frame_name(layer.frame_type, layer.subtype).into(),
+                source: layer.source.map(format_mac),
+                destination: layer.destination.map(format_mac),
+                bssid: layer.bssid.map(format_mac),
+                receiver: layer.receiver.map(format_mac),
+                transmitter: layer.transmitter.map(format_mac),
+                to_ds: layer.to_ds,
+                from_ds: layer.from_ds,
+                retry: layer.retry,
+                protected: layer.protected,
+                fragmented: layer.fragmented,
+                aggregated: layer.aggregated,
                 ether_type: layer.ether_type,
             },
             Layer::Arp(layer) => Self::Arp {

@@ -204,13 +204,29 @@ Simple packet blocks have no timestamp. Classic pcap uses section and interface 
 
 ### Mixed captures
 
-Native commands read Ethernet, NULL and LOOP loopback, raw IP, IPv4 and IPv6
-records in capture order. The frame reference includes the interface name
+Native commands read Ethernet, Wi-Fi (802.11 with or without Radiotap), PPP,
+NULL and LOOP loopback, raw IP, IPv4 and IPv6 records in capture order. The frame reference includes the interface name
 when available and the numeric link type. Unsupported records, including raw
 PKTAP, remain in the case map. Check `stats --json` for `skipped_frames`
 and stderr for record numbers. MCP reports counts by unsupported link type
 when opening or describing a capture. A malformed record boundary stops
 the reader because subsequent record positions cannot be trusted.
+
+### Wi-Fi captures
+
+Monitor-mode captures list every 802.11 frame with its type and MAC addresses.
+Unencrypted data frames continue to IP, so streams, filters and audits work as
+they do on Ethernet. Fireshark stops at the 802.11 header, and shows why, when:
+
+- the frame is encrypted. This applies to WEP, WPA and later networks.
+- the frame is one fragment of a larger one.
+- the capture marks the frame as damaged. It gets a checksum issue.
+
+For aggregated frames (A-MSDU), only the first packet is decoded. The detail
+view says so. Use tshark for decryption, network names and signal strength.
+
+An index built by an earlier version still lists these frames as unsupported.
+Run `index build` again with `--rebuild` to include them.
 
 ### Index large captures
 
@@ -355,7 +371,8 @@ versions are rejected. Schema 2 records interface names, link types and Apple pa
 Fireshark verifies schema 1 Ethernet cases using the original capture-wide
 stream IDs and the UDP decoder that preceded QUIC support. Current analysis
 keeps streams separate by section and interface and checks QUIC long headers.
-It still checks the source hash, packet and stream mappings, query results
+Schema 2 cases that recorded Wi-Fi or PPP frames as unsupported are replayed
+without them. It still checks the source hash, packet and stream mappings, query results
 and findings. New metadata cannot be verified against a case that omitted it.
 
 Verification reads the supplied capture, checks the digest and versions,
@@ -655,6 +672,22 @@ fireshark summary capture.pcap -f 'ip.src contains "192.168"'
 | `arp.spa` | address | Sender protocol address |
 | `arp.tpa` | address | Target protocol address |
 
+**Wi-Fi fields:**
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `wlan` | protocol | Any 802.11 frame |
+| `wlan.fc.type` | integer | 0=management, 1=control, 2=data |
+| `wlan.fc.subtype` | integer | Subtype within the type (type 0, subtype 8 is a beacon) |
+| `wlan.fc.protected` | boolean | Encrypted body |
+| `wlan.fc.retry` | boolean | Retransmission |
+| `wlan.sa`, `wlan.da` | MAC | Original source and final destination |
+| `wlan.ta`, `wlan.ra` | MAC | Transmitting and receiving radio |
+| `wlan.bssid` | MAC | Network identifier, usually the access point |
+
+MAC addresses need no quotes: `wlan.sa == 02:00:00:00:00:02`. Use `contains`
+with a quoted string for part of an address.
+
 #### CIDR Notation
 
 IP address fields support CIDR subnet matching:
@@ -690,7 +723,7 @@ Summary output is color-coded by the highest-layer protocol:
 | DNS | Magenta |
 | TLS | Bright Green |
 | HTTP | Bright Cyan |
-| Ethernet, IPv4, IPv6 | White |
+| Ethernet, 802.11, IPv4, IPv6 | White |
 | Unknown / other | Red |
 
 Colors follow Wireshark conventions. The hex dump in the detail view colors each byte by its protocol layer, with a legend at the bottom.
@@ -712,6 +745,7 @@ Packet number, captured length, and UTC timestamp.
 Each decoded protocol layer is shown with all extracted fields:
 
 - **Ethernet** -- destination MAC, source MAC, EtherType
+- **802.11** -- frame type, destination, source, BSSID, relaying radios, flags, EtherType
 - **ARP** -- operation, sender IP, target IP
 - **IPv4** -- source, destination, TTL, protocol, ID, flags (DF/MF), DSCP, ECN, checksum
 - **IPv6** -- source, destination, next header, hop limit, traffic class, flow label

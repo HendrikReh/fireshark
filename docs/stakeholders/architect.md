@@ -147,7 +147,7 @@ MCP client
 |------|---------|
 | `Frame`, `FrameBuilder` | Raw captured frame with timestamp, captured/original length, raw bytes |
 | `Packet` | Decoded protocol layers + decode issues + byte spans |
-| `Layer` | Enum wrapping typed layer structs (`Ethernet`, `Arp`, `Ipv4`, `Ipv6`, `Tcp`, `Udp`, `Icmp`, `Dns`, `TlsClientHello`, `TlsServerHello`, `Http`) |
+| `Layer` | Enum wrapping typed layer structs (`Ethernet`, `Wifi`, `Arp`, `Ipv4`, `Ipv6`, `Tcp`, `Udp`, `Icmp`, `Dns`, `TlsClientHello`, `TlsServerHello`, `Http`) |
 | `LayerSpan` | Byte offset + length for hex dump coloring |
 | `Pipeline<I, D>`, `DecodedFrame` | Generic iterator pairing frame source with decoder function |
 | `TrackingPipeline<I, D>` | Wraps `Pipeline`, assigns stream IDs via `StreamTracker` during iteration |
@@ -187,7 +187,7 @@ MCP client
 | `decode_packet(bytes: &[u8]) -> Result<Packet, DecodeError>` | Entry point for full-stack dissection |
 | `DecodeError` | Truncated (with layer name + offset) or Malformed |
 
-**Internal structure:** One module per protocol (`ethernet`, `arp`, `ipv4`, `ipv6`, `tcp`, `udp`, `icmp`, `dns`, `tls`, `http`), each with a `parse()` function. Network-layer dissectors return the crate-internal `NetworkPayload` struct carrying the parsed layer, the IP protocol number, and a payload slice for transport-layer dispatch. Application-layer dispatch uses three strategies: DNS is dispatched by port number (UDP port 53), TLS uses heuristic dispatch on any TCP port by inspecting the TLS record header bytes (`0x16 0x03`), and HTTP uses ASCII signature heuristic dispatch on TCP payloads (GET, POST, HTTP/).
+**Internal structure:** `link.rs` dispatches on the declared link type. One module per protocol (`ethernet`, `wifi`, `ppp`, `arp`, `ipv4`, `ipv6`, `tcp`, `udp`, `icmp`, `dns`, `tls`, `http`), each with a `parse()` function. Network-layer dissectors return the crate-internal `NetworkPayload` struct carrying the parsed layer, the IP protocol number, and a payload slice for transport-layer dispatch. Application-layer dispatch uses three strategies: DNS is dispatched by port number (UDP port 53), TLS uses heuristic dispatch on any TCP port by inspecting the TLS record header bytes (`0x16 0x03`), and HTTP uses ASCII signature heuristic dispatch on TCP payloads (GET, POST, HTTP/).
 
 **Depends on:** `fireshark-core`, `thiserror`
 
@@ -386,6 +386,8 @@ Native dissectors own the packet facts fireshark reasons over. tshark owns bread
 | Protocol | Native scope | tshark scope | Rationale |
 |----------|-------------|-------------|-----------|
 | Ethernet | Full (destination, source, EtherType, spans) | No gain | Tiny, stable, anchors framing and dispatch |
+| 802.11 | MAC header (type, addresses, flags), LLC, first A-MSDU subframe | Decryption, fragments, management contents, radio metadata | Leads to IP and names the endpoints; the rest is broad and rarely feeds audits |
+| PPP | IP payload selection | Control protocols | Two-byte framing |
 | ARP | Full (operation, addresses) | No gain | Small parser, feeds endpoint identity |
 | IPv4 | Base header (addresses, TTL, flags, checksum) | Options, reassembly | Core fields drive filters/streams/audit; rare options delegate |
 | IPv6 | Base 40-byte header (addresses, hop limit, flow label) | Extension headers, fragmentation | Fixed header is simple; extension chains are complex and rare |
@@ -533,7 +535,7 @@ All ANSI color output, protocol-to-color mapping, hex dump formatting, and times
 
 | Constraint | Detail |
 |-----------|--------|
-| **Unsupported links** | The native decoder accepts Ethernet, loopback and raw IP. It reports skipped records individually. |
+| **Unsupported links** | The native decoder accepts Ethernet, 802.11, PPP, loopback and raw IP. It reports skipped records individually. |
 | **Monitoring** | An optional macOS helper owns libpcap. Its bounded worker also accepts offline replay. See [monitoring](../monitoring.md). |
 | **No native TCP/IP reassembly** | Each packet is decoded independently by the native pipeline. Stream tracking identifies conversations by 5-tuple, but native TCP stream reassembly or IP fragment reassembly is not implemented (non-initial fragments skip transport decoding). The tshark backend provides TCP stream reassembly via `follow --payload` and `follow --http`. |
 | **String filter operators** | Filter language supports `contains` (case-insensitive substring) and `matches` (regex) operators on any field type via string conversion. String-typed fields: `dns.qname`, `tls.sni`. |

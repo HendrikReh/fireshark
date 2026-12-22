@@ -43,6 +43,27 @@ async fn mixed_interfaces_preserve_vpn_copies_and_report_partial_coverage() {
 }
 
 #[tokio::test]
+async fn wifi_layers_expose_addresses_and_why_decoding_stopped() {
+    let service = ToolService::new_default();
+    let path = support::repo_root().join("fixtures/smoke/wifi-ppp.pcapng");
+    let session = service.open_capture(path, None).await.unwrap();
+    let metadata = serde_json::to_value(&session).unwrap();
+    assert_eq!(metadata["packet_count"], 13);
+    assert_eq!(metadata["skipped_frames"], 1);
+    assert_eq!(metadata["unsupported_link_types"], serde_json::json!({}));
+    let detail = service.get_packet(&session.session_id, 3).await.unwrap();
+    let row = serde_json::to_value(detail).unwrap();
+    assert_eq!(row["protocol"], "802.11");
+    assert_eq!(row["source"], "02:00:00:00:00:02");
+    let layer = &row["layers"][0];
+    assert_eq!(layer["type"], "802.11");
+    assert_eq!(layer["frame_name"], "QoS data");
+    assert_eq!(layer["protected"], true);
+    assert_eq!(layer["bssid"], "02:00:00:00:00:01");
+    assert_eq!(layer["ether_type"], serde_json::Value::Null);
+}
+
+#[tokio::test]
 async fn open_capture_tool_returns_session_metadata() {
     let fixture = support::repo_root().join("fixtures/smoke/minimal.pcap");
     let service = ToolService::new_default();

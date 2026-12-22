@@ -22,6 +22,18 @@ pub fn render_layer<W: Write>(w: &mut W, layer: &Layer) -> io::Result<()> {
             writeln!(w, "{}", "▸ Unknown".color(color::protocol_color("Unknown")))
         }
         Layer::Ethernet(l) => render_ethernet(w, l),
+        Layer::Wifi(l) => {
+            writeln!(w, "{}", "▸ 802.11".color(color::protocol_color("802.11")))?;
+            for field in crate::fields::wifi(l) {
+                writeln!(
+                    w,
+                    "    {:<13}{}",
+                    format!("{}:", field.name),
+                    field.values.join(", ")
+                )?;
+            }
+            Ok(())
+        }
         Layer::Arp(l) => render_arp(w, l),
         Layer::Ipv4(l) => render_ipv4(w, l),
         Layer::Ipv6(l) => render_ipv6(w, l),

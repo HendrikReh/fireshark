@@ -87,6 +87,20 @@ private let fixtures = root.appending(path: "fixtures/smoke")
     }
 }
 
+@Test func wifiFramesListAddressesAndExplainThemselves() async throws {
+    let file = fixtures.appending(path: "wifi-ppp.pcapng")
+    let capture = try await Capture.read(file, using: cli)
+    #expect(capture.packets.count == 13 && capture.diagnostics.warningCount == 1)
+    let beacon = capture.packets[0]
+    #expect(beacon.protocol == "802.11" && beacon.involves("02:00:00:00:00:01"))
+    #expect(!beacon.involves("02:00:00:00:00:02"))
+    #expect(capture.packets[4].source.isEmpty && capture.packets[4].destination == "02:00:00:00:00:02")
+    let detail = try await Capture.detail(4, of: file, using: cli)
+    #expect(detail.layers.map(\.name) == ["802.11"])
+    #expect(detail.layers[0].summary == "02:00:00:00:00:02 → 02:00:00:00:00:03  To DS")
+    #expect(detail.text.contains("Encrypted"))
+}
+
 @Test func hexLinesAlignAndHighlight() {
     let data = Array("ABCDEFGHIJKLMNOPQR".utf8)
     let full = String(HexView.line(0, data: data, highlight: nil).characters)

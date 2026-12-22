@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::net::{IpAddr, Ipv4Addr};
 
-use fireshark_core::{DecodedFrame, Layer};
+use fireshark_core::{DecodedFrame, Layer, format_mac};
 
 use crate::ast::{AddrValue, CmpOp, Expr, Protocol, ShorthandKind, Value};
 use crate::fields::{FieldValue, resolve_field};
@@ -32,6 +32,7 @@ fn has_protocol(protocol: &Protocol, decoded: &DecodedFrame) -> bool {
             Protocol::Ipv4 => matches!(layer, Layer::Ipv4(_)),
             Protocol::Ipv6 => matches!(layer, Layer::Ipv6(_)),
             Protocol::Ethernet => matches!(layer, Layer::Ethernet(_)),
+            Protocol::Wifi => matches!(layer, Layer::Wifi(_)),
             Protocol::Dns => matches!(layer, Layer::Dns(_)),
             Protocol::Tls => {
                 matches!(layer, Layer::TlsClientHello(_) | Layer::TlsServerHello(_))
@@ -165,6 +166,9 @@ fn compare_values(left: &FieldValue<'_>, op: &CmpOp, right: &Value) -> bool {
                 _ => false,
             }
         }
+        (FieldValue::Mac(mac), Value::Str(v)) if matches!(op, CmpOp::Eq | CmpOp::Neq) => {
+            format_mac(*mac).eq_ignore_ascii_case(v) == (*op == CmpOp::Eq)
+        }
         // String exact equality/inequality
         (FieldValue::Str(s), Value::Str(v)) => match op {
             CmpOp::Eq => s == v,
@@ -198,6 +202,7 @@ fn field_value_to_string<'a>(val: &'a FieldValue<'a>) -> Cow<'a, str> {
     match val {
         FieldValue::Integer(n) => Cow::Owned(n.to_string()),
         FieldValue::Address(a) => Cow::Owned(a.to_string()),
+        FieldValue::Mac(mac) => Cow::Owned(format_mac(*mac)),
         FieldValue::Bool(b) => Cow::Owned(b.to_string()),
         FieldValue::PortPair(s, d) => Cow::Owned(format!("{s},{d}")),
         FieldValue::Str(s) => Cow::Borrowed(s),

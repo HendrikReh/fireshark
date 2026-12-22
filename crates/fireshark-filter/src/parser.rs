@@ -170,6 +170,10 @@ fn parse_atom(cursor: &mut Cursor<'_>) -> Result<Expr, FilterError> {
             cursor.advance();
             Ok(Expr::HasProtocol(Protocol::Ethernet))
         }
+        Token::Wifi => {
+            cursor.advance();
+            Ok(Expr::HasProtocol(Protocol::Wifi))
+        }
         Token::Dns => {
             cursor.advance();
             Ok(Expr::HasProtocol(Protocol::Dns))

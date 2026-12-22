@@ -29,6 +29,32 @@ pub struct EthernetLayer {
     pub ether_type: u16,
 }
 
+/// An IEEE 802.11 MAC header. Which addresses exist depends on the frame type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WifiLayer {
+    /// 0 management, 1 control, 2 data, 3 extension.
+    pub frame_type: u8,
+    pub subtype: u8,
+    pub to_ds: bool,
+    pub from_ds: bool,
+    pub retry: bool,
+    /// The body is encrypted.
+    pub protected: bool,
+    /// The body is one fragment of a larger frame.
+    pub fragmented: bool,
+    /// The body is an A-MSDU. Later layers and the source and destination
+    /// describe its first subframe only.
+    pub aggregated: bool,
+    /// Next radio on the air, as opposed to the final destination.
+    pub receiver: Option<[u8; 6]>,
+    pub transmitter: Option<[u8; 6]>,
+    pub destination: Option<[u8; 6]>,
+    pub source: Option<[u8; 6]>,
+    pub bssid: Option<[u8; 6]>,
+    /// Present when the payload was readable and names a protocol.
+    pub ether_type: Option<u16>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArpLayer {
     pub operation: u16,
@@ -164,6 +190,7 @@ pub enum Layer {
     Quic(QuicLayer),
     Unknown,
     Ethernet(EthernetLayer),
+    Wifi(WifiLayer),
     Arp(ArpLayer),
     Ipv4(Ipv4Layer),
     Ipv6(Ipv6Layer),
@@ -189,6 +216,7 @@ impl Layer {
         match self {
             Self::Unknown => "Unknown",
             Self::Ethernet(_) => "Ethernet",
+            Self::Wifi(_) => "802.11",
             Self::Arp(_) => "ARP",
             Self::Ipv4(_) => "IPv4",
             Self::Ipv6(_) => "IPv6",

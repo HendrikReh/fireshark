@@ -17,6 +17,7 @@ pub enum Token {
     Ipv4,
     Ipv6,
     Ethernet,
+    Wifi,
     Dns,
     Tls,
     Quic,
@@ -197,10 +198,7 @@ fn scan_number(input: &str, pos: &mut usize) -> Result<Token, FilterError> {
 
     // Try IPv6 first (contains colons)
     if text.contains(':') {
-        return text
-            .parse::<Ipv6Addr>()
-            .map(Token::IpV6Addr)
-            .map_err(|_| FilterError::new(format!("invalid IPv6 address '{text}'"), start));
+        return colon_address(text, start);
     }
 
     // Try CIDR (contains slash)
@@ -241,6 +239,20 @@ fn scan_number(input: &str, pos: &mut usize) -> Result<Token, FilterError> {
     text.parse::<u64>()
         .map(Token::Integer)
         .map_err(|_| FilterError::new(format!("invalid integer '{text}'"), start))
+}
+
+/// Read an address that contains colons. Six two-digit groups are a MAC
+/// address, which can never be valid IPv6, and compare as text.
+fn colon_address(text: &str, start: usize) -> Result<Token, FilterError> {
+    let groups = || text.split(':');
+    if groups().count() == 6
+        && groups().all(|g| g.len() == 2 && g.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return Ok(Token::Str(text.to_string()));
+    }
+    text.parse::<Ipv6Addr>()
+        .map(Token::IpV6Addr)
+        .map_err(|_| FilterError::new(format!("invalid IPv6 address '{text}'"), start))
 }
 
 /// Scan a double-quoted string literal starting at `pos` (which points at the
@@ -319,10 +331,7 @@ fn scan_identifier(input: &str, pos: &mut usize) -> Result<Token, FilterError> {
                 }
             }
             let text = &input[start..*pos];
-            return text
-                .parse::<Ipv6Addr>()
-                .map(Token::IpV6Addr)
-                .map_err(|_| FilterError::new(format!("invalid IPv6 address '{text}'"), start));
+            return colon_address(text, start);
         }
     }
 
@@ -339,6 +348,7 @@ fn scan_identifier(input: &str, pos: &mut usize) -> Result<Token, FilterError> {
         "ip" => Token::Ipv4,
         "ipv6" => Token::Ipv6,
         "eth" | "ethernet" => Token::Ethernet,
+        "wlan" => Token::Wifi,
         "dns" => Token::Dns,
         "tls" => Token::Tls,
         "quic" => Token::Quic,

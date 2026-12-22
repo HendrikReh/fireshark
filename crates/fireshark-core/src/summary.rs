@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use crate::Frame;
-use crate::{Layer, Packet};
+use crate::{Layer, Packet, format_mac};
 
 /// A human-readable summary of a single captured packet.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,7 +55,8 @@ impl PacketSummary {
 
 /// Extract formatted source/destination strings from the last (innermost)
 /// network layer, consistent with `Packet::transport_endpoints()`
-/// and `Packet::transport_ports()`.
+/// and `Packet::transport_ports()`. Most monitored Wi-Fi frames have no
+/// readable network layer, so they fall back to MAC addresses.
 fn format_endpoints(packet: &Packet) -> (String, String) {
     let ports = packet.transport_ports();
     for layer in packet.layers().iter().rev() {
@@ -77,6 +78,10 @@ fn format_endpoints(packet: &Packet) -> (String, String) {
                     layer.sender_protocol_addr.to_string(),
                     layer.target_protocol_addr.to_string(),
                 );
+            }
+            Layer::Wifi(layer) => {
+                let text = |mac: Option<[u8; 6]>| mac.map(format_mac).unwrap_or_default();
+                return (text(layer.source), text(layer.destination));
             }
             _ => {}
         }
