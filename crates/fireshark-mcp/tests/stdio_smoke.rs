@@ -5,12 +5,105 @@ use rmcp::{ServiceExt, model::CallToolRequestParams, transport::TokioChildProces
 use tokio::process::Command;
 
 fn request(name: &'static str, args: serde_json::Value) -> CallToolRequestParams {
-    CallToolRequestParams {
-        name: name.into(),
-        arguments: args.as_object().cloned(),
-        meta: None,
-        task: None,
+    CallToolRequestParams::new(name).with_arguments(args.as_object().unwrap().clone())
+}
+
+#[tokio::test]
+async fn discovery_and_legacy_handshakes_identify_fireshark() {
+    use rmcp::{
+        model::{ClientConfig, ProtocolVersion},
+        service::{ClientLifecycleMode, ClientServiceExt},
+    };
+
+    for version in [
+        ProtocolVersion::V_2025_03_26,
+        ProtocolVersion::V_2025_11_25,
+        ProtocolVersion::V_2026_07_28,
+    ] {
+        let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
+        let client = if version == ProtocolVersion::V_2026_07_28 {
+            ClientConfig::default()
+                .serve_with_lifecycle(
+                    transport,
+                    ClientLifecycleMode::Discover {
+                        preferred_versions: vec![version.clone()],
+                    },
+                )
+                .await
+                .unwrap()
+        } else {
+            ClientConfig::default()
+                .with_protocol_version(version.clone())
+                .serve(transport)
+                .await
+                .unwrap()
+        };
+        let peer = client.peer_info().unwrap();
+        assert_eq!(peer.protocol_version, version);
+        let info = peer.server_info.as_ref().unwrap();
+        assert_eq!(info.name, "fireshark-mcp");
+        assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
+        assert!(peer.capabilities.tools.is_some());
+        assert_eq!(client.list_all_tools().await.unwrap().len(), 34);
+        client.cancel().await.unwrap();
     }
+}
+
+#[tokio::test]
+async fn every_tool_advertises_its_result_and_side_effects() {
+    let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
+    let client = ().serve(transport).await.unwrap();
+    let tools = client.list_all_tools().await.unwrap();
+    let mut writes = Vec::new();
+    for tool in &tools {
+        let name = tool.name.as_ref();
+        let schema = tool
+            .output_schema
+            .as_ref()
+            .unwrap_or_else(|| panic!("{name} has no output schema"));
+        assert_eq!(schema["type"], "object", "{name}");
+        assert!(
+            schema["properties"]
+                .as_object()
+                .is_some_and(|p| !p.is_empty()),
+            "{name}"
+        );
+        let hints = tool
+            .annotations
+            .as_ref()
+            .unwrap_or_else(|| panic!("{name} has no annotations"));
+        assert_eq!(
+            hints.open_world_hint,
+            Some(name == "start_monitor"),
+            "{name}"
+        );
+        if !hints.read_only_hint.unwrap() {
+            writes.push(name);
+            assert_eq!(
+                hints.destructive_hint,
+                Some(matches!(
+                    name,
+                    "close_capture" | "escalate_finding" | "start_monitor" | "stop_monitor"
+                )),
+                "{name}"
+            );
+        }
+    }
+    writes.sort_unstable();
+    assert_eq!(
+        writes,
+        [
+            "build_index",
+            "close_capture",
+            "escalate_finding",
+            "export_incident",
+            "open_capture",
+            "pin_incident",
+            "start_monitor",
+            "stop_monitor"
+        ]
+    );
+    client.cancel().await.unwrap();
 }
 
 #[tokio::test]
@@ -414,19 +507,12 @@ async fn stdio_server_handles_open_capture_tool() {
     let client = ().serve(transport).await.unwrap();
 
     let result = client
-        .call_tool(CallToolRequestParams {
-            meta: None,
-            name: "open_capture".into(),
-            arguments: Some(
-                serde_json::json!({
-                    "path": fixture.to_string_lossy(),
-                })
-                .as_object()
-                .unwrap()
-                .clone(),
-            ),
-            task: None,
-        })
+        .call_tool(request(
+            "open_capture",
+            serde_json::json!({
+                "path": fixture.to_string_lossy(),
+            }),
+        ))
         .await
         .unwrap();
 
@@ -437,21 +523,14 @@ async fn stdio_server_handles_open_capture_tool() {
         .unwrap();
 
     let packets = client
-        .call_tool(CallToolRequestParams {
-            meta: None,
-            name: "list_packets".into(),
-            arguments: Some(
-                serde_json::json!({
-                    "session_id": session_id,
-                    "offset": 0,
-                    "limit": 10,
-                })
-                .as_object()
-                .unwrap()
-                .clone(),
-            ),
-            task: None,
-        })
+        .call_tool(request(
+            "list_packets",
+            serde_json::json!({
+                "session_id": session_id,
+                "offset": 0,
+                "limit": 10,
+            }),
+        ))
         .await
         .unwrap();
 
@@ -466,19 +545,12 @@ async fn stdio_server_handles_open_capture_tool() {
     );
 
     let findings = client
-        .call_tool(CallToolRequestParams {
-            meta: None,
-            name: "audit_capture".into(),
-            arguments: Some(
-                serde_json::json!({
-                    "session_id": session_id,
-                })
-                .as_object()
-                .unwrap()
-                .clone(),
-            ),
-            task: None,
-        })
+        .call_tool(request(
+            "audit_capture",
+            serde_json::json!({
+                "session_id": session_id,
+            }),
+        ))
         .await
         .unwrap();
 

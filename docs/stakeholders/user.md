@@ -20,9 +20,11 @@ The [tools archive](https://github.com/HendrikReh/fireshark/releases/download/v1
 
 ### Prerequisites
 
-- [Rust](https://www.rust-lang.org/tools/install) 1.85 or newer (includes `cargo`)
+The RC2 source targets macOS 26 on Apple silicon for the viewer. Use Swift 6.2.3 or later for native builds. The download links above refer to RC1.
 
-### Build
+- [Rust](https://www.rust-lang.org/tools/install) 1.89 or newer (includes `cargo`)
+
+### Build the published RC1 tools
 
 ```bash
 git clone --branch v1.0.0-rc.1 --depth 1 https://github.com/HendrikReh/fireshark.git
@@ -368,8 +370,8 @@ retains decode issues. When present, pcapng capture filters retain their
 original encoding byte and data. Packet, interface and OS drop reports may
 overlap. A null `drop_reports` means loss is unknown.
 
-RC1 exports schema 2. Verification also accepts schema 1 and 2 manifests
-from builds labeled `0.10.0` with the same rule version. Unknown producer
+RC2 exports schema 2. Verification also accepts schema 2 manifests from RC1
+and schema 1 and 2 manifests from builds labeled `0.10.0` with the same rule version. Unknown producer
 versions are rejected. Schema 2 records interface names, link types and Apple packet metadata.
 Fireshark verifies schema 1 Ethernet cases using the original capture-wide
 stream IDs and the UDP decoder that preceded QUIC support. Current analysis
@@ -1163,4 +1165,4 @@ fireshark audit --profile quality capture.pcap
 
 ---
 
-**Version:** 1.0.0-rc.1 | **Last updated:** 2026-12-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Version:** 1.0.0-rc.2 | **Last updated:** 2026-12-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>

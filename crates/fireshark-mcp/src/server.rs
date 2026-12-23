@@ -4,7 +4,7 @@ use fireshark_backend::index::{AuditPage, Index, Segment};
 use rmcp::{
     ErrorData, Json, ServerHandler, ServiceExt,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
-    model::{ServerCapabilities, ServerInfo},
+    model::{Implementation, ServerCapabilities, ServerConfig},
     tool, tool_handler, tool_router,
     transport::stdio,
 };
@@ -46,19 +46,17 @@ struct WindowPage {
     after: Option<u64>,
 }
 
-type McpResult<T> = Result<Json<T>, ErrorData>;
-
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for FiresharkMcpServer {
-    fn get_info(&self) -> ServerInfo {
-        ServerInfo {
-            instructions: Some(
-                "Offline analysis with optional monitoring restricted to a server-supplied grant."
-                    .into(),
-            ),
-            capabilities: ServerCapabilities::builder().enable_tools().build(),
-            ..Default::default()
-        }
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new(
+                "fireshark-mcp",
+                env!("CARGO_PKG_VERSION"),
+            ))
+            .with_instructions(
+                "Offline analysis with optional monitoring restricted to a server-supplied grant.",
+            )
     }
 }
 
@@ -98,9 +96,14 @@ impl Default for FiresharkMcpServer {
 #[tool_router(router = tool_router)]
 impl FiresharkMcpServer {
     #[tool(
-        description = "Start the one monitor pre-authorized by the server operator. No source overrides are accepted."
+        description = "Start the one monitor pre-authorized by the server operator. No source overrides are accepted.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = true
+        )
     )]
-    async fn start_monitor(&self) -> McpResult<fireshark_monitor::Status> {
+    async fn start_monitor(&self) -> Result<Json<fireshark_monitor::Status>, ErrorData> {
         let grant = self.grant()?;
         if self.used.swap(true, std::sync::atomic::Ordering::SeqCst) {
             return Err(ErrorData::invalid_params(
@@ -112,45 +115,57 @@ impl FiresharkMcpServer {
     }
 
     #[tool(
-        description = "Page through flow observations in the operator-authorized history. Limit 1–100. Pass next_before as before."
+        description = "Page through flow observations in the operator-authorized history. Limit 1–100. Pass next_before as before.",
+        annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn monitor_flows(
         &self,
         Parameters(page): Parameters<FlowPage>,
-    ) -> McpResult<fireshark_monitor::flows::History> {
+    ) -> Result<Json<fireshark_monitor::flows::History>, ErrorData> {
         let grant = self.grant()?;
         monitor_call(move || grant.grant.flows(page.limit.unwrap_or(50), page.before)).await
     }
 
     #[tool(
-        description = "Inspect encrypted segment intervals, SHA-256 digests and recent gaps. Use next_after to continue."
+        description = "Inspect encrypted segment intervals, SHA-256 digests and recent gaps. Use next_after to continue.",
+        annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn packet_window(
         &self,
         Parameters(page): Parameters<WindowPage>,
-    ) -> McpResult<fireshark_monitor::packets::Window> {
+    ) -> Result<Json<fireshark_monitor::packets::Window>, ErrorData> {
         let grant = self.grant()?;
         monitor_call(move || grant.grant.window(page.after.unwrap_or_default())).await
     }
 
     #[tool(
-        description = "Pin whole recorded segments intersecting an inclusive monitor-clock interval in Unix milliseconds, including future arrivals."
+        description = "Pin whole recorded segments intersecting an inclusive monitor-clock interval in Unix milliseconds, including future arrivals.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn pin_incident(
         &self,
         Parameters(range): Parameters<fireshark_monitor::packets::Interval>,
-    ) -> McpResult<fireshark_monitor::packets::Incident> {
+    ) -> Result<Json<fireshark_monitor::packets::Incident>, ErrorData> {
         let grant = self.grant()?;
         monitor_call(move || grant.grant.pin(range)).await
     }
 
     #[tool(
-        description = "Authenticate and export pinned segments to the single new pcapng path authorized at server startup."
+        description = "Authenticate and export pinned segments to the single new pcapng path authorized at server startup.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn export_incident(
         &self,
         Parameters(range): Parameters<fireshark_monitor::packets::Interval>,
-    ) -> McpResult<fireshark_monitor::packets::Incident> {
+    ) -> Result<Json<fireshark_monitor::packets::Incident>, ErrorData> {
         let grant = self.grant()?;
         if !grant.allow_export {
             return Err(ErrorData::invalid_params(
@@ -161,25 +176,40 @@ impl FiresharkMcpServer {
         monitor_call(move || grant.grant.export(range)).await
     }
 
-    #[tool(description = "Read loss and monitoring state for the operator-selected directory.")]
-    async fn monitor_status(&self) -> McpResult<fireshark_monitor::Status> {
+    #[tool(
+        description = "Read loss and monitoring state for the operator-selected directory.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn monitor_status(&self) -> Result<Json<fireshark_monitor::Status>, ErrorData> {
         let grant = self.grant()?;
         monitor_call(move || fireshark_monitor::status(&grant.grant.directory)).await
     }
 
-    #[tool(description = "Stop the operator-authorized monitor and wait for its final counters.")]
-    async fn stop_monitor(&self) -> McpResult<fireshark_monitor::Status> {
+    #[tool(
+        description = "Stop the operator-authorized monitor and wait for its final counters.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn stop_monitor(&self) -> Result<Json<fireshark_monitor::Status>, ErrorData> {
         let grant = self.grant()?;
         monitor_call(move || fireshark_monitor::stop(&grant.grant.directory)).await
     }
 
     #[tool(
-        description = "Create a new private SQLite index for immutable offline segments in the supplied order. Requires an explicit new output path and never overwrites existing files."
+        description = "Create a new private SQLite index for immutable offline segments in the supplied order. Requires an explicit new output path and never overwrites existing files.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn build_index(
         &self,
         Parameters(r): Parameters<BuildIndex>,
-    ) -> McpResult<IndexDirectory> {
+    ) -> Result<Json<IndexDirectory>, ErrorData> {
         indexed(move || {
             Ok(IndexDirectory {
                 segments: Index::build(&r.index, &r.sources, false)?
@@ -190,11 +220,14 @@ impl FiresharkMcpServer {
         .await
     }
 
-    #[tool(description = "Verify a local index against the original SHA-256 of every segment.")]
+    #[tool(
+        description = "Verify a local index against the original SHA-256 of every segment.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
     async fn verify_index(
         &self,
         Parameters(r): Parameters<IndexPath>,
-    ) -> McpResult<IndexDirectory> {
+    ) -> Result<Json<IndexDirectory>, ErrorData> {
         indexed(move || {
             let db = Index::open(&r.index)?;
             db.verify()?;
@@ -206,12 +239,13 @@ impl FiresharkMcpServer {
     }
 
     #[tool(
-        description = "Seek and decode one indexed frame. Provide the original capture path, zero-based segment and one-based frame."
+        description = "Seek and decode one indexed frame. Provide the original capture path, zero-based segment and one-based frame.",
+        annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn index_packet(
         &self,
         Parameters(r): Parameters<IndexPacket>,
-    ) -> McpResult<PacketDetailView> {
+    ) -> Result<Json<PacketDetailView>, ErrorData> {
         indexed(move || {
             let (i, p) = Index::open(&r.index)?.decode(r.segment, r.frame, &r.source)?;
             Ok(PacketDetailView::from_frame(i, &p))
@@ -220,9 +254,13 @@ impl FiresharkMcpServer {
     }
 
     #[tool(
-        description = "Audit one indexed segment without an in-memory capture session. Offset defaults to 0 and limit to 100."
+        description = "Audit one indexed segment without an in-memory capture session. Offset defaults to 0 and limit to 100.",
+        annotations(read_only_hint = true, open_world_hint = false)
     )]
-    async fn audit_index(&self, Parameters(r): Parameters<IndexAudit>) -> McpResult<AuditPage> {
+    async fn audit_index(
+        &self,
+        Parameters(r): Parameters<IndexAudit>,
+    ) -> Result<Json<AuditPage>, ErrorData> {
         indexed(move || {
             Index::open(&r.index)?.audit_page(
                 r.segment,
@@ -234,20 +272,28 @@ impl FiresharkMcpServer {
         .await
     }
     #[tool(
-        description = "Search indexed segments for frames by time, application, process, DNS or TLS name and native stream. Use next_cursor as after with unchanged selectors. Inspect unavailable segments and time gaps."
+        description = "Search indexed segments for frames by time, application, process, DNS or TLS name and native stream. Use next_cursor as after with unchanged selectors. Inspect unavailable segments and time gaps.",
+        annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn query_index(
         &self,
         Parameters(r): Parameters<SearchIndex>,
-    ) -> McpResult<fireshark_backend::index::SearchPage> {
+    ) -> Result<Json<fireshark_backend::index::SearchPage>, ErrorData> {
         indexed(move || Index::open(&r.index)?.query(&r.query)).await
     }
 
-    #[tool(description = "Open a packet capture file and create an analysis session")]
+    #[tool(
+        description = "Open a packet capture file and create an analysis session",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
     async fn open_capture(
         &self,
         Parameters(request): Parameters<OpenCaptureRequest>,
-    ) -> McpResult<OpenCaptureResponse> {
+    ) -> Result<Json<OpenCaptureResponse>, ErrorData> {
         let backend = request.backend.as_deref().unwrap_or("native");
         if backend != "native" {
             return Err(ErrorData::invalid_params(
@@ -263,12 +309,13 @@ impl FiresharkMcpServer {
     }
 
     #[tool(
-        description = "Export an offline case manifest from the open snapshot. Returns metadata and findings without packet bytes or notes. No files are written."
+        description = "Export an offline case manifest from the open snapshot. Returns metadata and findings without packet bytes or notes. No files are written.",
+        annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn export_case(
         &self,
         Parameters(request): Parameters<ExportCaseRequest>,
-    ) -> McpResult<CaseManifest> {
+    ) -> Result<Json<CaseManifest>, ErrorData> {
         let capture = self
             .tools
             .acquire_capture(&request.session_id)
@@ -290,12 +337,13 @@ impl FiresharkMcpServer {
     }
 
     #[tool(
-        description = "Verify the source hash and replay a case against a session. Open the source in a fresh session to check the file currently on disk."
+        description = "Verify the source hash and replay a case against a session. Open the source in a fresh session to check the file currently on disk.",
+        annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn verify_case(
         &self,
         Parameters(request): Parameters<VerifyCaseRequest>,
-    ) -> McpResult<CaseVerification> {
+    ) -> Result<Json<CaseVerification>, ErrorData> {
         let capture = self
             .tools
             .acquire_capture(&request.session_id)
@@ -309,12 +357,13 @@ impl FiresharkMcpServer {
     }
 
     #[tool(
-        description = "Query offline app and process history with packet references, direction counts and visible metadata. App and DNS candidates are inferences. Coverage is for the full capture."
+        description = "Query offline app and process history with packet references, direction counts and visible metadata. App and DNS candidates are inferences. Coverage is for the full capture.",
+        annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn process_history(
         &self,
         Parameters(request): Parameters<HistoryRequest>,
-    ) -> McpResult<History> {
+    ) -> Result<Json<History>, ErrorData> {
         let capture = self
             .tools
             .acquire_capture(&request.session_id)
@@ -327,11 +376,14 @@ impl FiresharkMcpServer {
             .map_err(|e| ErrorData::invalid_params(e, None))
     }
 
-    #[tool(description = "Describe an existing analysis session")]
+    #[tool(
+        description = "Describe an existing analysis session",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
     async fn describe_capture(
         &self,
         Parameters(request): Parameters<SessionRequest>,
-    ) -> McpResult<CaptureDescriptionView> {
+    ) -> Result<Json<CaptureDescriptionView>, ErrorData> {
         self.tools
             .describe_capture(&request.session_id)
             .await
@@ -339,11 +391,18 @@ impl FiresharkMcpServer {
             .map_err(tool_error)
     }
 
-    #[tool(description = "Close an analysis session")]
+    #[tool(
+        description = "Close an analysis session",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = false
+        )
+    )]
     async fn close_capture(
         &self,
         Parameters(request): Parameters<SessionRequest>,
-    ) -> McpResult<CloseCaptureResponse> {
+    ) -> Result<Json<CloseCaptureResponse>, ErrorData> {
         self.tools
             .close_capture(&request.session_id)
             .await
@@ -351,11 +410,14 @@ impl FiresharkMcpServer {
             .map_err(tool_error)
     }
 
-    #[tool(description = "List packet summaries from a session")]
+    #[tool(
+        description = "List packet summaries from a session",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
     async fn list_packets(
         &self,
         Parameters(request): Parameters<ListPacketsRequest>,
-    ) -> McpResult<PacketListResponse> {
+    ) -> Result<Json<PacketListResponse>, ErrorData> {
         let filter_expr = parse_filter_opt(&request.filter)?;
         self.tools
             .list_packets(
@@ -371,11 +433,14 @@ impl FiresharkMcpServer {
             .map_err(tool_error)
     }
 
-    #[tool(description = "Get detailed layer and issue information for one packet")]
+    #[tool(
+        description = "Get detailed layer and issue information for one packet",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
     async fn get_packet(
         &self,
         Parameters(request): Parameters<GetPacketRequest>,
-    ) -> McpResult<PacketDetailView> {
+    ) -> Result<Json<PacketDetailView>, ErrorData> {
         self.tools
             .get_packet(&request.session_id, request.packet_index)
             .await
@@ -383,11 +448,14 @@ impl FiresharkMcpServer {
             .map_err(tool_error)
     }
 
-    #[tool(description = "List decode issues found in a capture session")]
+    #[tool(
+        description = "List decode issues found in a capture session",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
     async fn list_decode_issues(
         &self,
         Parameters(request): Parameters<ListDecodeIssuesRequest>,
-    ) -> McpResult<DecodeIssueListResponse> {
+    ) -> Result<Json<DecodeIssueListResponse>, ErrorData> {
         self.tools
             .list_decode_issues(
                 &request.session_id,
@@ -400,11 +468,14 @@ impl FiresharkMcpServer {
             .map_err(tool_error)
     }
 
-    #[tool(description = "Summarize packet counts by protocol")]
+    #[tool(
+        description = "Summarize packet counts by protocol",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
     async fn summarize_protocols(
         &self,
         Parameters(request): Parameters<SessionRequest>,
-    ) -> McpResult<ProtocolSummaryResponse> {
+    ) -> Result<Json<ProtocolSummaryResponse>, ErrorData> {
         self.tools
             .summarize_protocols(&request.session_id)
             .await
@@ -412,11 +483,14 @@ impl FiresharkMcpServer {
             .map_err(tool_error)
     }
 
-    #[tool(description = "Show the busiest endpoints in a capture session")]
+    #[tool(
+        description = "Show the busiest endpoints in a capture session",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
     async fn top_endpoints(
         &self,
         Parameters(request): Parameters<TopEndpointsRequest>,
-    ) -> McpResult<EndpointListResponse> {
+    ) -> Result<Json<EndpointListResponse>, ErrorData> {
         self.tools
             .top_endpoints(&request.session_id, request.limit.unwrap_or(10))
             .await
@@ -424,11 +498,14 @@ impl FiresharkMcpServer {
             .map_err(tool_error)
     }
 
-    #[tool(description = "Search packets by protocol, endpoint, port, free text, or issue state")]
+    #[tool(
+        description = "Search packets by protocol, endpoint, port, free text, or issue state",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
     async fn search_packets(
         &self,
         Parameters(request): Parameters<SearchPacketsRequest>,
-    ) -> McpResult<PacketListResponse> {
+    ) -> Result<Json<PacketListResponse>, ErrorData> {
         let filter_expr = parse_filter_opt(&request.filter)?;
         let search = PacketSearch {
             protocol: request.protocol.as_deref(),
@@ -452,11 +529,14 @@ impl FiresharkMcpServer {
             .map_err(tool_error)
     }
 
-    #[tool(description = "Run the heuristic audit engine for a capture session")]
+    #[tool(
+        description = "Run the heuristic audit engine for a capture session",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
     async fn audit_capture(
         &self,
         Parameters(request): Parameters<AuditCaptureRequest>,
-    ) -> McpResult<FindingListResponse> {
+    ) -> Result<Json<FindingListResponse>, ErrorData> {
         self.tools
             .audit_capture(&request.session_id, request.profile.as_deref())
             .await
@@ -464,11 +544,14 @@ impl FiresharkMcpServer {
             .map_err(tool_error)
     }
 
-    #[tool(description = "List audit findings, optionally filtered by severity or category")]
+    #[tool(
+        description = "List audit findings, optionally filtered by severity or category",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
     async fn list_findings(
         &self,
         Parameters(request): Parameters<ListFindingsRequest>,
-    ) -> McpResult<FindingListResponse> {
+    ) -> Result<Json<FindingListResponse>, ErrorData> {
         self.tools
             .list_findings(
                 &request.session_id,
@@ -480,11 +563,14 @@ impl FiresharkMcpServer {
             .map_err(tool_error)
     }
 
-    #[tool(description = "Return full details for a single audit finding")]
+    #[tool(
+        description = "Return full details for a single audit finding",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
     async fn explain_finding(
         &self,
         Parameters(request): Parameters<ExplainFindingRequest>,
-    ) -> McpResult<crate::model::FindingView> {
+    ) -> Result<Json<crate::model::FindingView>, ErrorData> {
         self.tools
             .explain_finding(&request.session_id, &request.finding_id)
             .await
@@ -492,11 +578,18 @@ impl FiresharkMcpServer {
             .map_err(tool_error)
     }
 
-    #[tool(description = "Escalate an audit finding with analyst notes")]
+    #[tool(
+        description = "Escalate an audit finding with analyst notes",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = false
+        )
+    )]
     async fn escalate_finding(
         &self,
         Parameters(request): Parameters<EscalateFindingRequest>,
-    ) -> McpResult<crate::model::FindingView> {
+    ) -> Result<Json<crate::model::FindingView>, ErrorData> {
         self.tools
             .escalate_finding(&request.session_id, &request.finding_id, &request.notes)
             .await
@@ -504,11 +597,14 @@ impl FiresharkMcpServer {
             .map_err(tool_error)
     }
 
-    #[tool(description = "List TCP/UDP conversation streams in a capture session")]
+    #[tool(
+        description = "List TCP/UDP conversation streams in a capture session",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
     async fn list_streams(
         &self,
         Parameters(request): Parameters<ListStreamsRequest>,
-    ) -> McpResult<StreamListResponse> {
+    ) -> Result<Json<StreamListResponse>, ErrorData> {
         self.tools
             .list_streams(
                 &request.session_id,
@@ -520,11 +616,14 @@ impl FiresharkMcpServer {
             .map_err(tool_error)
     }
 
-    #[tool(description = "Get a single stream with its packet summaries")]
+    #[tool(
+        description = "Get a single stream with its packet summaries",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
     async fn get_stream(
         &self,
         Parameters(request): Parameters<GetStreamRequest>,
-    ) -> McpResult<StreamPacketsResponse> {
+    ) -> Result<Json<StreamPacketsResponse>, ErrorData> {
         self.tools
             .get_stream(&request.session_id, request.stream_id)
             .await
@@ -533,12 +632,13 @@ impl FiresharkMcpServer {
     }
 
     #[tool(
-        description = "Get a one-shot summary of a capture: packets, streams, protocols, endpoints, findings"
+        description = "Get a one-shot summary of a capture: packets, streams, protocols, endpoints, findings",
+        annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn summarize_capture(
         &self,
         Parameters(request): Parameters<SessionRequest>,
-    ) -> McpResult<CaptureSummaryView> {
+    ) -> Result<Json<CaptureSummaryView>, ErrorData> {
         self.tools
             .summarize_capture(&request.session_id)
             .await
@@ -546,11 +646,14 @@ impl FiresharkMcpServer {
             .map_err(tool_error)
     }
 
-    #[tool(description = "Compare two capture sessions and identify differences")]
+    #[tool(
+        description = "Compare two capture sessions and identify differences",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
     async fn compare_captures(
         &self,
         Parameters(request): Parameters<CompareCapturesRequest>,
-    ) -> McpResult<CaptureComparisonView> {
+    ) -> Result<Json<CaptureComparisonView>, ErrorData> {
         self.tools
             .compare_captures(&request.session_id_a, &request.session_id_b)
             .await
@@ -558,11 +661,14 @@ impl FiresharkMcpServer {
             .map_err(tool_error)
     }
 
-    #[tool(description = "Get reassembled stream payload via tshark")]
+    #[tool(
+        description = "Get reassembled stream payload via tshark",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
     async fn get_stream_payload(
         &self,
         Parameters(request): Parameters<GetStreamPayloadRequest>,
-    ) -> McpResult<StreamPayloadView> {
+    ) -> Result<Json<StreamPayloadView>, ErrorData> {
         let mode = match request.mode.as_deref().unwrap_or("tcp") {
             "tcp" => fireshark_backend::FollowMode::Tcp,
             "http" => fireshark_backend::FollowMode::Http,
@@ -616,11 +722,14 @@ impl FiresharkMcpServer {
         }))
     }
 
-    #[tool(description = "Extract TLS certificate information from a capture")]
+    #[tool(
+        description = "Extract TLS certificate information from a capture",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
     async fn get_certificates(
         &self,
         Parameters(request): Parameters<SessionRequest>,
-    ) -> McpResult<CertificateListView> {
+    ) -> Result<Json<CertificateListView>, ErrorData> {
         let (tshark_path, _version) = fireshark_tshark::discover().map_err(|e| {
             ErrorData::internal_error(
                 format!("tshark required for certificate extraction: {e}"),
@@ -699,7 +808,7 @@ struct IndexDirectory {
 
 async fn indexed<T: Send + 'static>(
     f: impl FnOnce() -> fireshark_backend::index::Result<T> + Send + 'static,
-) -> McpResult<T> {
+) -> Result<Json<T>, ErrorData> {
     tokio::task::spawn_blocking(f)
         .await
         .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
@@ -713,7 +822,7 @@ pub async fn run_stdio() -> Result<(), Box<dyn std::error::Error>> {
 
 async fn monitor_call<T: Send + 'static>(
     f: impl FnOnce() -> fireshark_monitor::Result<T> + Send + 'static,
-) -> McpResult<T> {
+) -> Result<Json<T>, ErrorData> {
     tokio::task::spawn_blocking(f)
         .await
         .map_err(|e| ErrorData::internal_error(e.to_string(), None))?

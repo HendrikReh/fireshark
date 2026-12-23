@@ -129,6 +129,7 @@ On Apple silicon, run the Rust and Swift checks and inspect the packaged archive
 ```bash
 just check
 just viewer-test
+just mcp-swift-test
 bash scripts/package_macos.sh vX.Y.Z --local
 (cd target/dist && shasum -a 256 -c SHA256SUMS)
 ```
@@ -136,7 +137,7 @@ bash scripts/package_macos.sh vX.Y.Z --local
 To exercise the same packaging checks on a GitHub macOS runner, select the branch and pass the expected version. For example, run
 
 ```bash
-gh workflow run release.yml --ref master -f tag=v1.0.0-rc.1
+gh workflow run release.yml --ref master -f tag=v1.0.0-rc.2
 ```
 
 Manual runs verify the selected commit using the expected version and the
@@ -183,7 +184,7 @@ Fireshark follows a minimal-dependency philosophy. External crates are used only
 | `regex` | 1 | fireshark-filter | Regular expression matching for `matches` string operator |
 | `clap` | 4.6.0 | fireshark-cli | CLI argument parsing with derive |
 | `colored` | 3 | fireshark-cli | Terminal color output |
-| `rmcp` | 0.16 | fireshark-mcp | MCP protocol implementation |
+| `rmcp` | 3.16 | fireshark-mcp | MCP protocol implementation |
 | `schemars` | 1 | fireshark-mcp | JSON Schema generation for MCP tool parameters |
 | `serde` | 1 | fireshark-mcp | Serialization for MCP request/response types |
 | `serde_json` | 1 | fireshark-mcp | JSON serialization |
@@ -214,7 +215,8 @@ when building from source. Release users need no separate SQLite install.
 
 | Tool | Version | Required for | Notes |
 |------|---------|-------------|-------|
-| Rust toolchain | 1.85+ | Everything | Edition 2024 requires 1.85 minimum |
+| Rust toolchain | 1.89+ | Workspace | Required by the locked MCP dependencies |
+| Swift | 6.2.3+ | macOS 26+ viewer and MCP integration test | SwiftPM and Swift Testing |
 | `cargo` | (ships with Rust) | Everything | Build, test, clippy, fmt |
 | `just` | Any recent | Task running | Optional -- raw cargo commands work too |
 | `cargo-fuzz` | Any recent | Fuzz testing only | Requires nightly Rust toolchain |
@@ -263,4 +265,4 @@ fireshark/
 
 ---
 
-**Version:** 1.0.0-rc.1 | **Last updated:** 2026-12-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Version:** 1.0.0-rc.2 | **Last updated:** 2026-12-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>

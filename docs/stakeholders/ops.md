@@ -31,7 +31,7 @@ Copy the binary to the target host. No installer, no package manager, no runtime
 
 ### Build Requirements
 
-- Rust toolchain 1.85 or newer
+- Rust toolchain 1.89 or newer
 - `cargo` (ships with Rust)
 - A C compiler for bundled SQLite, supplied by the Command Line Tools on macOS
 
@@ -231,4 +231,4 @@ The file does not have a valid pcap or pcapng magic number. Ensure the file is n
 
 ---
 
-**Version:** 1.0.0-rc.1 | **Last updated:** 2026-12-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Version:** 1.0.0-rc.2 | **Last updated:** 2026-12-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
