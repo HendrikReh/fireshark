@@ -4,7 +4,7 @@ The SwiftUI viewer opens offline pcap and pcapng files on Apple silicon with mac
 
 ## Install Fireshark
 
-[Download Fireshark v1.0.0 for Apple silicon](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0/Fireshark-v1.0.0-macOS-arm64.zip). Unzip the file, move **Fireshark.app** to Applications and open it. The app and its bundled decoder are signed with Developer ID and notarized by Apple. See the [release notes](../../docs/releases/v1.0.0.md) for checksums and the separate command-line tools.
+[Download Fireshark v1.0.1 for Apple silicon](https://github.com/HendrikReh/fireshark/releases/download/v1.0.1/Fireshark-v1.0.1-macOS-arm64.zip). Unzip the file, move **Fireshark.app** to Applications and open it. The app and its bundled decoder are signed with Developer ID and notarized by Apple. See the [release notes](../../docs/releases/v1.0.1.md) for checksums and the separate command-line tools.
 
 The app requires macOS 26 or newer. On macOS 14 or 15, use [RC1](https://github.com/HendrikReh/fireshark/releases/tag/v1.0.0-rc.1). It has a packet list and a text filter, without the packet details, protocol chips and conversation view described below.
 

@@ -135,4 +135,4 @@ fireshark audit capture.pcap --json
 
 ---
 
-**Version:** 1.0.0 | **Last updated:** 2026-12-23 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Version:** 1.0.1 | **Last updated:** 2026-12-23 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
