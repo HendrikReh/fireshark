@@ -252,7 +252,8 @@ successful exit and the segment directory on stdout confirm completion.
 
 Detail seeks to one frame and supports `--json`. Supply the original capture
 path for that segment. An audit page includes a `next_offset` when more
-results exist. Pass it to `--offset`. The ordinary `audit` command now uses a
+results exist. Pass it to `--offset`. An index built by v1.0.1 or earlier can still
+rate a shortened capture as HIGH until you build it again with `--rebuild`. The ordinary `audit` command now uses a
 temporary index, cleaned up on exit, and keeps its `--max-packets` guard.
 
 An index contains sensitive metadata including paths, endpoints, process
@@ -370,8 +371,8 @@ retains decode issues. When present, pcapng capture filters retain their
 original encoding byte and data. Packet, interface and OS drop reports may
 overlap. A null `drop_reports` means loss is unknown.
 
-Fireshark exports schema 2. Verification also accepts schema 2 manifests from RC1 and RC2
-and schema 1 and 2 manifests from builds labeled `0.10.0` with the same rule version. Unknown producer
+Fireshark exports schema 2. Verification also accepts schema 2 manifests from v1.0.1, v1.0.0, RC1 and RC2
+and schema 1 and 2 manifests from builds labeled `0.10.0`. It replays them with the rules of that version. Unknown producer
 versions are rejected. Schema 2 records interface names, link types and Apple packet metadata.
 Fireshark verifies schema 1 Ethernet cases using the original capture-wide
 stream IDs and the UDP decoder that preceded QUIC support. Current analysis
@@ -1169,6 +1170,10 @@ fireshark audit --profile dns capture.pcap
 # Quality-focused audit only
 fireshark audit --profile quality capture.pcap
 ```
+
+The quality audit reports a HIGH finding when at least half of the packets have
+decode issues. Packets that are only missing bytes because the recording
+shortened them do not count. `fireshark issues` still lists them.
 
 ---
 

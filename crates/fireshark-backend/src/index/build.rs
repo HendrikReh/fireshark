@@ -1,5 +1,7 @@
 use super::*;
-use crate::audit::{DNS_TUNNEL_LONG_LABEL_LEN, NXDOMAIN_RCODE, destination_host, source_host};
+use crate::audit::{
+    DNS_TUNNEL_LONG_LABEL_LEN, DecodeIssueRule, NXDOMAIN_RCODE, destination_host, source_host,
+};
 use fireshark_core::{
     ActiveStream, FrameDecoder, Layer, StreamKey, StreamMetadata, StreamObservation,
 };
@@ -276,7 +278,7 @@ fn import(
                 src = source_host(p.layers());
                 dst = destination_host(p.layers());
                 port = p.transport_ports().map(|(_, port)| port);
-                issue = !p.issues().is_empty();
+                issue = DecodeIssueRule::Current.counts(&d);
                 unknown = d.summary().protocol.eq_ignore_ascii_case("unknown");
                 clear = p
                     .cleartext()

@@ -295,6 +295,9 @@ Returns: list of `FindingView`
 | DNS tunneling indicators | `dns_tunneling` | dns | high |
 | NXDOMAIN storm (DGA/malware) | `dns_anomaly` | dns | high |
 
+Decode issue concentration does not count packets that are only missing bytes
+because the recording shortened them. Up to v1.0.1 it did.
+
 The cleartext check considers complete lines in individual TCP segments.
 HTTP Basic and Bearer authorization headers, FTP or POP3 PASS commands and
 IMAP LOGIN commands produce high-severity findings. Values are omitted from

@@ -39,6 +39,7 @@ fn legacy_ethernet_replay_uses_original_fields_while_new_cases_check_apple_ident
     verify(&json, false);
     json["schema_version"] = 1.into();
     json["tool_version"] = "0.10.0".into();
+    json["rules_version"] = "native-audit-1".into();
     verify(&json, false);
 
     // This export predates interface-scoped streams. The two sections
@@ -128,7 +129,7 @@ fn replay_accepts_only_known_producer_versions_and_checks_their_evidence() {
         ("tool_version", serde_json::json!("0.10.1")),
         ("schema_version", serde_json::json!(1)),
         ("schema_version", serde_json::json!(3)),
-        ("rules_version", serde_json::json!("native-audit-2")),
+        ("rules_version", serde_json::json!("native-audit-3")),
     ] {
         let mut unknown = manifest.clone();
         unknown[key] = value;
@@ -136,9 +137,10 @@ fn replay_accepts_only_known_producer_versions_and_checks_their_evidence() {
             .failure()
             .stderr(contains("unsupported case"));
     }
-    for version in ["0.10.0", "1.0.0-rc.1", "1.0.0-rc.2", "1.0.0"] {
+    for version in ["0.10.0", "1.0.0-rc.1", "1.0.0-rc.2", "1.0.0", "1.0.1"] {
         let mut previous = manifest.clone();
         previous["tool_version"] = version.into();
+        previous["rules_version"] = "native-audit-1".into();
         verify(&previous).success();
         previous["frames"][0]["frame"]["process"]["pid"] = 999.into();
         verify(&previous).failure().stderr(contains("replay"));
@@ -283,6 +285,41 @@ fn replay_accepts_cases_with_the_old_checksum_reports() {
         current["frames"][8]["issues"][0]["kind"],
         "Checksum mismatch"
     );
+    verify(&current).success();
+}
+
+/// The manifest was exported by the published v1.0.1.
+#[test]
+fn replay_accepts_cases_that_rated_shortened_captures_as_high() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = support::repo_root().join("fixtures/smoke/shortened.pcap");
+    let file = dir.path().join("manifest.json");
+    let old: Value = serde_json::from_slice(include_bytes!(
+        "../../../fixtures/smoke/shortened-v1.0.1.json"
+    ))
+    .unwrap();
+    assert_eq!(old["findings"][0]["id"], "decode-issues");
+    let verify = |manifest: &Value| {
+        fs::write(&file, serde_json::to_vec(manifest).unwrap()).unwrap();
+        case().arg("verify").arg(&source).arg(&file).assert()
+    };
+    verify(&old).success();
+    let mut without = old.clone();
+    without["findings"].as_array_mut().unwrap().remove(0);
+    verify(&without).failure().stderr(contains("replay"));
+
+    let current = dir.path().join("current.json");
+    case()
+        .arg("export")
+        .arg(&source)
+        .arg(&current)
+        .assert()
+        .success();
+    let current: Value = serde_json::from_slice(&fs::read(&current).unwrap()).unwrap();
+    assert_eq!(current["rules_version"], "native-audit-2");
+    assert_eq!(current["findings"], without["findings"]);
+    // The packets themselves are still listed as truncated.
+    assert_eq!(current["frames"], old["frames"]);
     verify(&current).success();
 }
 
