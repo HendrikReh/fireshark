@@ -55,6 +55,7 @@ struct AboutView: View {
     static let id = "about"
 
     let cli: URL
+    @Environment(\.dismiss) private var dismiss
     @ViewState private var info = BuildInfo()
     @ViewState private var showingLicense = false
 
@@ -85,6 +86,7 @@ struct AboutView: View {
                 .help("Copy the version and technical details for a bug report")
                 Button("License…") { showingLicense = true }
                 Link("Project on GitHub", destination: BuildInfo.project).buttonStyle(.bordered)
+                Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
             }
             VStack(spacing: 2) {
                 Text(info.copyright)

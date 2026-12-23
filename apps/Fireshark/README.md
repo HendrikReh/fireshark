@@ -31,7 +31,7 @@ The first launch follows macOS. Click the **moon** to switch to dark mode or the
 
 ## Version and technical details
 
-Choose **Fireshark → About Fireshark** to see the version, Git commit, bundled decoder, processor and macOS version. **Copy Details** copies them with the full commit for a bug report. A build with uncommitted changes says **with local changes**. **License…** shows the full terms.
+Choose **Fireshark → About Fireshark** to see the version, Git commit, bundled decoder, processor and macOS version. **Copy Details** copies them with the full commit for a bug report. A build with uncommitted changes says **with local changes**. **License…** shows the full terms. Click **Close** or press **Esc** to close the window.
 
 ## Inspect a capture
 
