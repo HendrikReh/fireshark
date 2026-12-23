@@ -1,7 +1,7 @@
 use fireshark_core::{Frame, FrameDecoder, Layer, LayerSpan, Packet};
 
 use crate::hello::HelloJoiner;
-use crate::{DecodeError, DecodeProfile, decode_ethernet, network_packet, ppp, wifi};
+use crate::{DecodeError, DecodeProfile, decode_ethernet, network_packet, ppp, sll, wifi};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CaptureDecodeError {
@@ -103,6 +103,16 @@ fn decode_with_buffers(
                 spans,
                 profile,
             )?);
+        }
+        sll::LINK_TYPE | sll::V2_LINK_TYPE => {
+            let (layer, ether_type, len) = sll::parse(bytes, link == sll::V2_LINK_TYPE)?;
+            let (mut layers, mut spans) = (layers, spans);
+            layers.push(Layer::Sll(layer));
+            spans.push(LayerSpan { offset: 0, len });
+            return Ok(match ether_type {
+                Some(kind) => network_packet(&bytes[len..], kind, len, layers, spans, profile),
+                None => Packet::with_spans(layers, Vec::new(), spans),
+            });
         }
         ppp::LINK_TYPE | ppp::HDLC_LINK_TYPE => match ppp::parse(bytes)? {
             (Some(crate::ipv4::ETHER_TYPE), offset) => (4, offset),

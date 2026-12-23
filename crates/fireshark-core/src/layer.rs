@@ -69,6 +69,28 @@ pub struct WifiLayer {
     pub ether_type: Option<u16>,
 }
 
+/// A Linux "cooked" header, which stands in for the real link header.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SllLayer {
+    /// 0 to this host, 1 broadcast, 2 multicast, 3 to another host, 4 sent by
+    /// this host.
+    pub packet_type: u16,
+    /// Linux ARPHRD number of the interface.
+    pub device_type: u16,
+    /// Present when the sender has a MAC address. The header has no destination.
+    pub source: Option<[u8; 6]>,
+    /// EtherType, or a smaller Linux number for other payloads.
+    pub protocol: u16,
+    /// Only in version 2 of the header.
+    pub interface_index: Option<u32>,
+}
+
+impl SllLayer {
+    pub fn ether_type(&self) -> Option<u16> {
+        (self.protocol >= 0x0600).then_some(self.protocol)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArpLayer {
     pub operation: u16,
@@ -207,6 +229,7 @@ pub enum Layer {
     Unknown,
     Ethernet(EthernetLayer),
     Wifi(WifiLayer),
+    Sll(SllLayer),
     Arp(ArpLayer),
     Ipv4(Ipv4Layer),
     Ipv6(Ipv6Layer),
@@ -233,6 +256,7 @@ impl Layer {
             Self::Unknown => "Unknown",
             Self::Ethernet(_) => "Ethernet",
             Self::Wifi(_) => "802.11",
+            Self::Sll(_) => "SLL",
             Self::Arp(_) => "ARP",
             Self::Ipv4(_) => "IPv4",
             Self::Ipv6(_) => "IPv6",

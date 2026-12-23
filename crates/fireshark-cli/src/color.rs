@@ -20,6 +20,7 @@ pub fn protocol_color(protocol: &str) -> Color {
         || protocol.eq_ignore_ascii_case("ipv6")
         || protocol.eq_ignore_ascii_case("ethernet")
         || protocol == "802.11"
+        || protocol == "SLL"
     {
         Color::White
     } else {
@@ -34,7 +35,7 @@ pub fn protocol_color(protocol: &str) -> Color {
 /// - UDP → blue
 /// - ARP → yellow
 /// - ICMP → cyan
-/// - Ethernet/802.11/IPv4/IPv6 → white
+/// - Ethernet/802.11/SLL/IPv4/IPv6 → white
 /// - Unknown/other → red
 pub fn colorize(protocol: &str, line: &str) -> ColoredString {
     line.color(protocol_color(protocol))

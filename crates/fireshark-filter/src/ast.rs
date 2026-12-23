@@ -41,6 +41,7 @@ pub enum Protocol {
     Ipv6,
     Ethernet,
     Wifi,
+    Sll,
     Dns,
     Tls,
     Quic,

@@ -22,9 +22,10 @@ pub fn render_layer<W: Write>(w: &mut W, layer: &Layer) -> io::Result<()> {
             writeln!(w, "{}", "▸ Unknown".color(color::protocol_color("Unknown")))
         }
         Layer::Ethernet(l) => render_ethernet(w, l),
-        Layer::Wifi(l) => {
-            writeln!(w, "{}", "▸ 802.11".color(color::protocol_color("802.11")))?;
-            for field in crate::fields::wifi(l) {
+        Layer::Wifi(_) | Layer::Sll(_) => {
+            let title = format!("▸ {}", layer.name());
+            writeln!(w, "{}", title.color(color::protocol_color(layer.name())))?;
+            for field in crate::fields::layer_fields(layer) {
                 writeln!(
                     w,
                     "    {:<13}{}",

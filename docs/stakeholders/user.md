@@ -207,6 +207,7 @@ Simple packet blocks have no timestamp. Classic pcap uses section and interface 
 ### Mixed captures
 
 Native commands read Ethernet, Wi-Fi (802.11 with or without Radiotap), PPP,
+Linux cooked captures,
 NULL and LOOP loopback, raw IP, IPv4 and IPv6 records in capture order. The frame reference includes the interface name
 when available and the numeric link type. Unsupported records, including raw
 PKTAP, remain in the case map. Check `stats --json` for `skipped_frames`
@@ -231,6 +232,21 @@ For aggregated frames (A-MSDU), only the first packet is decoded. The detail
 view says so. Use tshark for decryption, network names and signal strength.
 
 An index built by an earlier version still lists these frames as unsupported.
+Run `index build` again with `--rebuild` to include them.
+
+### Linux captures from all interfaces
+
+`tcpdump -i any` on Linux replaces the link header with a "cooked" one. Fireshark
+reads both versions and shows them as `SLL`, as Wireshark does. The header says
+whether the computer sent or received the packet and gives the sender's MAC
+address, but no destination address. Version 2 adds the number of the interface.
+Select one with `sll.ifindex == 2`.
+
+A packet that crosses several interfaces, such as a container bridge and a network
+card, is recorded once on each. Fireshark lists every copy, and they count
+separately in statistics and streams.
+
+An index built by v1.0.1 or earlier still lists these packets as unsupported.
 Run `index build` again with `--rebuild` to include them.
 
 ### Index large captures
@@ -377,7 +393,7 @@ versions are rejected. Schema 2 records interface names, link types and Apple pa
 Fireshark verifies schema 1 Ethernet cases using the original capture-wide
 stream IDs and the UDP decoder that preceded QUIC support. Current analysis
 keeps streams separate by section and interface and checks QUIC long headers.
-Schema 2 cases that recorded Wi-Fi or PPP frames as unsupported are replayed
+Schema 2 cases that recorded Wi-Fi, PPP or Linux cooked frames as unsupported are replayed
 without them. It still checks the source hash, packet and stream mappings, query results
 and findings. New metadata cannot be verified against a case that omitted it.
 
@@ -704,6 +720,17 @@ index built before this was added needs `--rebuild` to find the extra names.
 | `wlan.ta`, `wlan.ra` | MAC | Transmitting and receiving radio |
 | `wlan.bssid` | MAC | Network identifier, usually the access point |
 
+**Linux cooked fields:**
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `sll` | protocol | Any packet with a Linux cooked header |
+| `sll.pkttype` | integer | 0=to this host, 1=broadcast, 2=multicast, 3=to another host, 4=sent by this host |
+| `sll.hatype` | integer | Linux device type (1=Ethernet, 772=loopback) |
+| `sll.ifindex` | integer | Interface number, only in version 2 |
+| `sll.src.eth` | MAC | Sender |
+| `sll.etype` | integer | EtherType |
+
 MAC addresses need no quotes: `wlan.sa == 02:00:00:00:00:02`. Use `contains`
 with a quoted string for part of an address.
 
@@ -742,7 +769,7 @@ Summary output is color-coded by the highest-layer protocol:
 | DNS | Magenta |
 | TLS | Bright Green |
 | HTTP | Bright Cyan |
-| Ethernet, 802.11, IPv4, IPv6 | White |
+| Ethernet, 802.11, SLL, IPv4, IPv6 | White |
 | Unknown / other | Red |
 
 Colors follow Wireshark conventions. The hex dump in the detail view colors each byte by its protocol layer, with a legend at the bottom.
@@ -764,6 +791,7 @@ Packet number, captured length, and UTC timestamp.
 Each decoded protocol layer is shown with all extracted fields:
 
 - **Ethernet** -- destination MAC, source MAC, EtherType
+- **SLL** (Linux cooked) -- direction, device type, interface number, source, protocol
 - **802.11** -- frame type, destination, source, BSSID, relaying radios, flags, EtherType
 - **ARP** -- operation, sender IP, target IP
 - **IPv4** -- source, destination, TTL, protocol, ID, flags (DF/MF), DSCP, ECN, checksum

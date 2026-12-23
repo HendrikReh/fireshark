@@ -302,6 +302,18 @@ pub enum LayerView {
         aggregated: bool,
         ether_type: Option<u16>,
     },
+    /// Linux cooked header from `tcpdump -i any`. It has no destination.
+    #[serde(rename = "SLL")]
+    Sll {
+        /// 0 to this host, 1 broadcast, 2 multicast, 3 to another host, 4 sent by this host.
+        packet_type: u16,
+        /// Linux ARPHRD number.
+        device_type: u16,
+        /// Null in version 1 of the header.
+        interface_index: Option<u32>,
+        source: Option<String>,
+        protocol: u16,
+    },
     #[serde(rename = "ARP")]
     Arp {
         operation: u16,
@@ -440,6 +452,13 @@ impl LayerView {
                 fragmented: layer.fragmented,
                 aggregated: layer.aggregated,
                 ether_type: layer.ether_type,
+            },
+            Layer::Sll(layer) => Self::Sll {
+                packet_type: layer.packet_type,
+                device_type: layer.device_type,
+                interface_index: layer.interface_index,
+                source: layer.source.map(format_mac),
+                protocol: layer.protocol,
             },
             Layer::Arp(layer) => Self::Arp {
                 operation: layer.operation,

@@ -265,3 +265,21 @@ fn icmpv6_messages_use_their_own_type_names() {
             .stdout(predicates::str::contains(expected));
     }
 }
+
+#[test]
+fn detail_shows_the_linux_cooked_header() {
+    let show = |json: bool| {
+        let mut cmd = Command::cargo_bin("fireshark").unwrap();
+        cmd.arg("detail")
+            .arg(support::repo_root().join("fixtures/smoke/linux-cooked.pcapng"))
+            .arg("8");
+        if json {
+            cmd.arg("--json");
+        }
+        cmd.assert().success()
+    };
+    show(false)
+        .stdout(contains("Direction:   Sent by this host (4)"))
+        .stdout(contains("Interface:   2"));
+    show(true).stdout(contains("Sent by this host (4)"));
+}

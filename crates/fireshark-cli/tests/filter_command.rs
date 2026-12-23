@@ -137,3 +137,30 @@ fn misspelled_filter_fields_are_rejected() {
             .stderr(contains("unknown field 'tcp.prot'"));
     }
 }
+
+#[test]
+fn linux_cooked_fields_match_like_in_wireshark() {
+    let fixture = support::repo_root().join("fixtures/smoke/linux-cooked.pcapng");
+    for (filter, expected) in [
+        ("sll", 10),
+        ("sll.pkttype == 4", 3),
+        ("sll.hatype == 772", 1),
+        ("sll.ifindex == 2", 3),
+        ("sll.src.eth == 02:00:00:00:00:03", 2),
+        ("sll.etype == 0x0806", 2),
+        ("sll.etype", 9),
+        ("not sll", 1),
+    ] {
+        let output = Command::cargo_bin("fireshark")
+            .unwrap()
+            .arg("summary")
+            .arg(&fixture)
+            .args(["-f", filter])
+            .assert()
+            .success();
+        let lines = String::from_utf8_lossy(&output.get_output().stdout)
+            .lines()
+            .count();
+        assert_eq!(lines, expected, "{filter}");
+    }
+}
