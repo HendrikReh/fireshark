@@ -175,6 +175,9 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
     let counters = Arc::new(Counters::default());
     let cancel = Arc::new(AtomicBool::new(false));
     let (mut send, mut recv) = input::channel(grant.queue_capacity, paced);
+    if child.is_some() {
+        send.wait_when_full();
+    }
     let mut owner = Owner::new(
         Decoder {
             status,

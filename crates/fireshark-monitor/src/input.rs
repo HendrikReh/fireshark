@@ -82,7 +82,11 @@ impl Peak {
 }
 
 pub(super) enum Input {
-    Direct(SyncSender<Sample>),
+    Direct {
+        send: SyncSender<Sample>,
+        /// Wait for space instead of dropping the frame.
+        wait: bool,
+    },
     Paced {
         ready: SyncSender<(Instant, Block)>,
         completed: Receiver<(usize, Block)>,
@@ -116,7 +120,13 @@ pub(super) enum Reader {
 pub(super) fn channel(capacity: usize, paced: bool) -> (Input, Reader) {
     if !paced {
         let (tx, rx) = mpsc::sync_channel(capacity);
-        return (Input::Direct(tx), Reader::Direct(rx));
+        return (
+            Input::Direct {
+                send: tx,
+                wait: false,
+            },
+            Reader::Direct(rx),
+        );
     }
     // Even single-frame groups must fit. Each outstanding frame owns one
     // credit through decoding, including the group still being assembled.
@@ -187,7 +197,13 @@ impl Input {
         stats: &Counters,
     ) -> bool {
         let (completed, current, free, recovered, expired, capacity, last_due, group) = match self {
-            Self::Direct(send) => return source::enqueue(send, frame, ts, stats),
+            Self::Direct { send, wait: false } => {
+                return source::enqueue(send, frame, ts, stats);
+            }
+            Self::Direct { send, wait: true } => {
+                stats.received.fetch_add(1, Relaxed);
+                return send.send((frame, ts)).is_ok();
+            }
             Self::Paced {
                 completed,
                 current,
@@ -244,6 +260,15 @@ impl Input {
         (current.len() < *group && *free > 0) || self.flush()
     }
 
+    /// libpcap delivers live frames in bursts of up to 250 ms, which can exceed
+    /// any queue. While the reader waits, the collector stops reading and the
+    /// kernel buffers new frames. It counts those that it has to drop.
+    pub fn wait_when_full(&mut self) {
+        if let Self::Direct { wait, .. } = self {
+            *wait = true;
+        }
+    }
+
     pub fn assist(&mut self, record: bool, run: Assist) {
         if let Self::Paced {
             group,
@@ -281,14 +306,14 @@ impl Input {
 
     pub fn expired(&self) -> u64 {
         match self {
-            Self::Direct(_) => 0,
+            Self::Direct { .. } => 0,
             Self::Paced { expired, .. } => *expired,
         }
     }
 
     pub fn recovered(&self) -> u64 {
         match self {
-            Self::Direct(_) => 0,
+            Self::Direct { .. } => 0,
             Self::Paced { recovered, .. } => *recovered,
         }
     }
@@ -445,6 +470,42 @@ mod tests {
 
     fn frame(i: u8) -> Frame {
         Frame::builder().data(vec![i; 64]).build().unwrap()
+    }
+
+    #[test]
+    fn live_bursts_larger_than_the_queue_are_kept_in_order() {
+        let (mut send, mut recv) = channel(4, false);
+        send.wait_when_full();
+        let counts = Counters::default();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let mut send = send;
+                for i in 0..200 {
+                    assert!(send.push(frame(i), None, None, &counts));
+                }
+            });
+            // Let the burst fill the queue before decoding starts.
+            std::thread::sleep(Duration::from_millis(20));
+            for i in 0..200 {
+                recv.visit(|f, _| assert_eq!(f.data(), [i; 64])).unwrap();
+            }
+        });
+        assert_eq!(counts.received.load(Relaxed), 200);
+        assert_eq!(counts.queue_loss.load(Relaxed), 0);
+    }
+
+    #[test]
+    fn waiting_live_reader_ends_when_the_decoder_is_gone() {
+        let (mut send, recv) = channel(1, false);
+        send.wait_when_full();
+        let counts = Counters::default();
+        assert!(send.push(frame(1), None, None, &counts));
+        std::thread::scope(|scope| {
+            let waiting = scope.spawn(|| send.push(frame(2), None, None, &counts));
+            std::thread::sleep(Duration::from_millis(20));
+            drop(recv);
+            assert!(!waiting.join().unwrap());
+        });
     }
 
     #[test]
