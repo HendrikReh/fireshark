@@ -392,11 +392,36 @@ fn write_json(dir: &Path, name: &str, v: &impl Serialize) -> Result<()> {
     Ok(())
 }
 
+/// Take the worker's exclusive lease. A status probe can hold a shared lock
+/// for one file read, so only a lock that outlasts `patience` means busy.
+fn claim(lock: &File, patience: Duration) -> Result<()> {
+    let start = Instant::now();
+    while lock.try_lock().is_err() {
+        if start.elapsed() >= patience {
+            return Err(Error::Invalid("monitor directory is busy"));
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    Ok(())
+}
+
+fn read_status(dir: &Path) -> Result<Status> {
+    Ok(serde_json::from_reader(
+        File::open(dir.join("status.json"))?.take(65536),
+    )?)
+}
+
 pub fn status(dir: &Path) -> Result<Status> {
     let lock = lease(dir, false)?;
-    let mut s: Status = serde_json::from_reader(File::open(dir.join("status.json"))?.take(65536))?;
-    if s.state == "running" && lock.try_lock().is_ok() {
-        s.state = "interrupted".into();
+    let mut s = read_status(dir)?;
+    // A shared probe cannot be mistaken for a worker by another status call.
+    if s.state == "running" && lock.try_lock_shared().is_ok() {
+        // The worker may have published its final status and exited since the
+        // first read. No worker can write while this lock is held.
+        s = read_status(dir)?;
+        if s.state == "running" {
+            s.state = "interrupted".into();
+        }
     }
     Ok(s)
 }
@@ -443,6 +468,91 @@ pub fn worker_entry() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A monitor directory and status snapshot without a worker behind it.
+    fn abandoned() -> (tempfile::TempDir, PathBuf, serde_json::Value) {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("monitor");
+        lease(&dir, true).unwrap();
+        let running = serde_json::json!({
+            "id":"1-1","state":"running","live":false,"started_ms":1,"elapsed_ms":0,
+            "received":0,"processed":0,"captured_bytes":0,"wire_bytes":0,"truncated":0,
+            "queue_loss":0,"decode_failures":0
+        });
+        write_json(&dir, "status.json", &running).unwrap();
+        (temp, dir, running)
+    }
+
+    // The first read of status.json is a FIFO, so the worker's final write and
+    // lock release always happen between that read and the lock probe.
+    #[cfg(unix)]
+    #[test]
+    fn worker_finishing_during_a_status_read_is_not_interrupted() {
+        use std::os::unix::ffi::OsStrExt;
+        let (_temp, dir, running) = abandoned();
+        let worker = lease(&dir, false).unwrap();
+        worker.try_lock().unwrap();
+        let path = dir.join("status.json");
+        std::fs::remove_file(&path).unwrap();
+        let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: name is a valid NUL-terminated path that outlives the call.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+
+        let reader = std::thread::spawn({
+            let dir = dir.clone();
+            move || status(&dir)
+        });
+        // Opening the write end waits until status() has opened the read end.
+        let mut stale = OpenOptions::new().write(true).open(&path).unwrap();
+        let mut last = running.clone();
+        last["state"] = "stopped".into();
+        last["received"] = 9.into();
+        write_json(&dir, "status.json", &last).unwrap();
+        drop(worker);
+        stale
+            .write_all(&serde_json::to_vec(&running).unwrap())
+            .unwrap();
+        drop(stale);
+
+        let seen = reader.join().unwrap().unwrap();
+        assert_eq!((seen.state.as_str(), seen.received), ("stopped", 9));
+    }
+
+    #[test]
+    fn dead_worker_is_interrupted_even_during_another_status_probe() {
+        let (_temp, dir, _) = abandoned();
+        let state = || status(&dir).unwrap().state;
+        assert_eq!(state(), "interrupted");
+        assert_eq!(stop(&dir).unwrap().state, "interrupted");
+        let probe = lease(&dir, false).unwrap();
+        probe.try_lock_shared().unwrap();
+        assert_eq!(state(), "interrupted");
+        drop(probe);
+        let worker = lease(&dir, false).unwrap();
+        worker.try_lock().unwrap();
+        assert_eq!(state(), "running");
+    }
+
+    #[test]
+    fn worker_waits_for_a_status_probe_but_not_for_another_worker() {
+        let (_temp, dir, _) = abandoned();
+        let probe = lease(&dir, false).unwrap();
+        probe.try_lock_shared().unwrap();
+        let worker = lease(&dir, false).unwrap();
+        assert!(claim(&worker, Duration::ZERO).is_err());
+        // The long limit keeps a loaded machine from failing this test.
+        let starting = std::thread::spawn(move || {
+            claim(&worker, Duration::from_secs(60)).unwrap();
+            worker
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!starting.is_finished());
+        drop(probe);
+        let _worker = starting.join().unwrap();
+        let second = lease(&dir, false).unwrap();
+        assert!(claim(&second, Duration::from_millis(20)).is_err());
+    }
+
     #[test]
     fn failed_checkpoint_serialization_preserves_the_published_file() {
         let dir = tempfile::tempdir().unwrap();
