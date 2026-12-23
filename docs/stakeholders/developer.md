@@ -109,7 +109,7 @@ fireshark/
   CLAUDE.md               # AI agent conventions
   crates/
     fireshark-core/       # Domain types: Layer, Packet, Frame, Pipeline, StreamTracker, TrackingPipeline, PacketSummary
-    fireshark-dissectors/  # Protocol decoders: Ethernet, 802.11, PPP, ARP, IPv4, IPv6, TCP, UDP, ICMP, DNS, TLS, HTTP, QUIC long headers
+    fireshark-dissectors/  # Protocol decoders: Ethernet, 802.11, PPP, Linux cooked, ARP, IPv4, IPv6, TCP, UDP, ICMP, DNS, TLS, HTTP, QUIC long headers
     fireshark-file/       # pcap and pcapng file ingestion (CaptureReader)
     fireshark-filter/     # Display filter parser and evaluator (including tcp.stream/udp.stream)
     fireshark-monitor/    # Bounded collection, metadata and encrypted packet storage
@@ -800,7 +800,7 @@ The `color` module in `fireshark-cli` maps protocol names to ANSI colors (Wiresh
 | DNS | Magenta |
 | TLS | BrightGreen |
 | HTTP | BrightCyan |
-| Ethernet, 802.11, IPv4, IPv6 | White |
+| Ethernet, 802.11, SLL, IPv4, IPv6 | White |
 | Unknown / other | Red |
 
 Two functions are exposed:

@@ -134,7 +134,7 @@ tshark --version   # must be >= 3.0.0
 - **Capture references** — original frame numbers, record offsets, section and interface IDs, exact capture clocks, captured and wire lengths
 - **[Monitoring](docs/monitoring.md)** — replay fixtures, inspect bounded flow history and opt into encrypted packet recording. [Offline trials](docs/benchmarks/monitor.md) cover worker loss and attribution. Live recording is experimental.
 - **[Offline cases](docs/stakeholders/user.md#export-and-verify-an-offline-case)** — verify a source by SHA-256 and replay saved packet filters and audit profiles with CLI or MCP
-- **Protocol dissection** — Ethernet, 802.11 (with or without Radiotap), PPP framing, ARP, IPv4, IPv6, TCP, UDP, ICMP, DNS, TLS (ClientHello + ServerHello), HTTP with full RFC field extraction
+- **Protocol dissection** — Ethernet, 802.11 (with or without Radiotap), PPP framing, Linux cooked captures (`tcpdump -i any`), ARP, IPv4, IPv6, TCP, UDP, ICMP, DNS, TLS (ClientHello + ServerHello), HTTP with full RFC field extraction
 - **Checksum validation** — IPv4 header, TCP, UDP, ICMP and ICMPv6 checksums verified; packets cut by the recording and checksums left to the network card are not reported; zero checksums skipped for NIC offload (IPv4) or flagged as invalid (IPv6 UDP per RFC 8200)
 - **IPv6 extension headers** — Hop-by-Hop, Routing, Fragment, and Destination Options headers are skipped to reach transport; AH/ESP stop the walk (IPsec not decoded)
 - **TLS handshake analysis** — heuristic dispatch on any TCP port, SNI extraction, cipher suites, ALPN, supported versions, signature algorithms, key share groups

@@ -224,26 +224,34 @@ fn before_joined_hellos<'a>(
     redecode(capture, |frame| decoder.decode_alone(frame)).map(Cow::Owned)
 }
 
-/// Link types that schema 2 builds recorded as unsupported before Wi-Fi and
-/// PPP decoding was added.
-const ADDED_LINKS: [u32; 4] = [9, 50, 105, 127];
+/// Link types that schema 2 builds recorded as unsupported before Wi-Fi, PPP
+/// and Linux cooked headers were decoded.
+const ADDED_LINKS: [u32; 6] = [9, 50, 105, 113, 127, 276];
 
 /// Reproduce that analysis for a manifest that says it skipped these records.
 fn before_added_links<'a>(
     capture: &'a AnalyzedCapture,
     frames: &[CaseFrame],
 ) -> Result<Cow<'a, AnalyzedCapture>, CaseError> {
-    let unsupported = |frame: &FrameReference| {
-        ADDED_LINKS
-            .contains(&frame.link_type)
-            .then(|| CaptureDecodeError::UnsupportedLinkType(frame.link_type).to_string())
-    };
-    if !frames
-        .iter()
-        .any(|row| row.decode_error.is_some() && row.decode_error == unsupported(&row.frame))
-    {
+    let error = |link| CaptureDecodeError::UnsupportedLinkType(link).to_string();
+    // Not all of them were added in the same version.
+    let skipped: Vec<_> = ADDED_LINKS
+        .into_iter()
+        .filter(|&link| {
+            let error = error(link);
+            frames
+                .iter()
+                .any(|row| row.frame.link_type == link && row.decode_error.as_ref() == Some(&error))
+        })
+        .collect();
+    if skipped.is_empty() {
         return Ok(Cow::Borrowed(capture));
     }
+    let unsupported = |frame: &FrameReference| {
+        skipped
+            .contains(&frame.link_type)
+            .then(|| error(frame.link_type))
+    };
     let mut failures = capture.decode_failures.clone();
     for (frame, error) in &mut failures {
         if let Some(old) = unsupported(frame) {

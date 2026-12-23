@@ -33,6 +33,7 @@ fn has_protocol(protocol: &Protocol, decoded: &DecodedFrame) -> bool {
             Protocol::Ipv6 => matches!(layer, Layer::Ipv6(_)),
             Protocol::Ethernet => matches!(layer, Layer::Ethernet(_)),
             Protocol::Wifi => matches!(layer, Layer::Wifi(_)),
+            Protocol::Sll => matches!(layer, Layer::Sll(_)),
             Protocol::Dns => matches!(layer, Layer::Dns(_)),
             Protocol::Tls => {
                 matches!(layer, Layer::TlsClientHello(_) | Layer::TlsServerHello(_))

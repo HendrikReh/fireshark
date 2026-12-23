@@ -9,7 +9,7 @@ Fireshark is a packet analyzer built for LLMs and humans, written in Rust. It is
 | Crate | Purpose |
 |---|---|
 | `fireshark-core` | Domain types (`Layer`, `Packet`, `Frame`, `Pipeline`, `StreamTracker`, `TrackingPipeline`), summaries, decode issues |
-| `fireshark-dissectors` | Protocol decoders: Ethernet, 802.11 (Radiotap or bare), PPP framing, ARP, IPv4, IPv6, TCP, UDP, ICMP, DNS, TLS ClientHello, TLS ServerHello, HTTP |
+| `fireshark-dissectors` | Protocol decoders: Ethernet, 802.11 (Radiotap or bare), PPP framing, Linux cooked (SLL, SLL2), ARP, IPv4, IPv6, TCP, UDP, ICMP, DNS, TLS ClientHello, TLS ServerHello, HTTP |
 | `fireshark-filter` | Display filter language: lexer, parser, evaluator (including `tcp.stream`/`udp.stream`, `contains`/`matches` string operators, `dns.qname`/`tls.sni` string-typed fields). Depends on `regex` crate |
 | `fireshark-file` | pcap and pcapng file ingestion |
 | `fireshark-cli` | Thin CLI binary (`fireshark`) with 7 commands: `summary`, `detail`, `stats`, `issues`, `audit`, `follow`, `diff`. Supports `--json` flag on `summary`, `detail`, `stats`, `issues`, `audit`. Audit supports `--profile security|dns|quality` |

@@ -189,6 +189,42 @@ fn replay_accepts_cases_that_skipped_link_types_added_later() {
     verify(&current).success();
 }
 
+/// The manifest was exported by the published v1.0.1, which decoded Wi-Fi but
+/// not Linux cooked headers.
+#[test]
+fn replay_skips_only_the_link_types_that_the_case_skipped() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = support::repo_root().join("fixtures/smoke/linux-cooked.pcapng");
+    let file = dir.path().join("manifest.json");
+    let mut old: Value = serde_json::from_slice(include_bytes!(
+        "../../../fixtures/smoke/linux-cooked-v1.0.1.json"
+    ))
+    .unwrap();
+    assert_eq!(
+        old["frames"][0]["decode_error"],
+        "unsupported capture link type 113"
+    );
+    assert_eq!(old["frames"][10]["packet_index"], 0);
+    let verify = |manifest: &Value| {
+        fs::write(&file, serde_json::to_vec(manifest).unwrap()).unwrap();
+        case().arg("verify").arg(&source).arg(&file).assert()
+    };
+    verify(&old).success();
+    old["frames"][0]["decode_error"] = Value::Null;
+    verify(&old).failure().stderr(contains("replay"));
+
+    let current = dir.path().join("current.json");
+    case()
+        .arg("export")
+        .arg(&source)
+        .arg(&current)
+        .assert()
+        .success();
+    let current: Value = serde_json::from_slice(&fs::read(&current).unwrap()).unwrap();
+    assert_eq!(current["frames"][10]["packet_index"], 10);
+    verify(&current).success();
+}
+
 /// The manifest was exported when each TCP segment was decoded on its own.
 #[test]
 fn replay_accepts_cases_that_reported_split_hellos_as_truncated() {

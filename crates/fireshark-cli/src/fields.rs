@@ -5,7 +5,7 @@
 
 use fireshark_core::{
     DnsAnswerData, DnsLayer, HelloPart, HttpLayer, IcmpDetail, IcmpLayer, Ipv4Layer, Layer, Packet,
-    TcpFlags, TlsClientHelloLayer, TlsServerHelloLayer, WifiLayer, cipher_suite_name,
+    SllLayer, TcpFlags, TlsClientHelloLayer, TlsServerHelloLayer, WifiLayer, cipher_suite_name,
     dns_qtype_name, dns_rcode_name, format_mac, named_group_name, sig_alg_name, tls_version_name,
     wifi_frame_name,
 };
@@ -64,6 +64,7 @@ pub fn layer_fields(layer: &Layer) -> Vec<Field> {
             ),
         ],
         Layer::Wifi(l) => wifi(l),
+        Layer::Sll(l) => sll(l),
         Layer::Arp(l) => vec![
             field(
                 "Operation",
@@ -120,7 +121,45 @@ pub fn layer_fields(layer: &Layer) -> Vec<Field> {
 }
 
 /// The text renderer uses these fields too, so both views stay the same.
-pub(crate) fn wifi(l: &WifiLayer) -> Vec<Field> {
+fn sll(l: &SllLayer) -> Vec<Field> {
+    let direction = match l.packet_type {
+        0 => "To this host",
+        1 => "Broadcast",
+        2 => "Multicast",
+        3 => "To another host",
+        4 => "Sent by this host",
+        _ => "Unknown",
+    };
+    let device = match l.device_type {
+        1 => "Ethernet",
+        772 => "Loopback",
+        65534 => "No link header",
+        _ => "Other",
+    };
+    let protocol = match l.protocol {
+        4 => "802.2 LLC",
+        other => ether_type_name(other),
+    };
+    [
+        Some(field(
+            "Direction",
+            format!("{direction} ({})", l.packet_type),
+        )),
+        Some(field(
+            "Device type",
+            format!("{device} ({})", l.device_type),
+        )),
+        optional("Interface", l.interface_index),
+        optional("Source", l.source.map(format_mac)),
+        Some(field("Protocol", named(protocol, l.protocol))),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// The text renderer uses these fields too, so both views stay the same.
+fn wifi(l: &WifiLayer) -> Vec<Field> {
     let mac = |name, address: Option<[u8; 6]>| optional(name, address.map(format_mac));
     let flags: Vec<_> = [
         (l.to_ds, "To DS"),

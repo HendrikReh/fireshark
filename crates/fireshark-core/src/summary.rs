@@ -35,7 +35,7 @@ impl PacketSummary {
             .iter()
             .rev()
             .find_map(|layer| match layer {
-                Layer::Unknown | Layer::Ethernet(_) => None,
+                Layer::Unknown | Layer::Ethernet(_) | Layer::Sll(_) => None,
                 other => Some(other.name()),
             })
             .unwrap_or("Unknown")
@@ -81,6 +81,12 @@ fn format_endpoints(packet: &Packet) -> (String, String) {
             }
             Layer::Ethernet(layer) => {
                 return (format_mac(layer.source), format_mac(layer.destination));
+            }
+            Layer::Sll(layer) => {
+                return (
+                    layer.source.map(format_mac).unwrap_or_default(),
+                    String::new(),
+                );
             }
             Layer::Wifi(layer) => {
                 let text = |mac: Option<[u8; 6]>| mac.map(format_mac).unwrap_or_default();

@@ -176,6 +176,21 @@ fn resolve_layer_field<'a>(field: &str, decoded: &'a DecodedFrame) -> Option<Fie
             ("wlan.sa", Layer::Wifi(l)) => return l.source.map(FieldValue::Mac),
             ("wlan.bssid", Layer::Wifi(l)) => return l.bssid.map(FieldValue::Mac),
 
+            // Linux cooked header, named as in Wireshark
+            ("sll.pkttype", Layer::Sll(l)) => {
+                return Some(FieldValue::Integer(u64::from(l.packet_type)));
+            }
+            ("sll.hatype", Layer::Sll(l)) => {
+                return Some(FieldValue::Integer(u64::from(l.device_type)));
+            }
+            ("sll.src.eth", Layer::Sll(l)) => return l.source.map(FieldValue::Mac),
+            ("sll.etype", Layer::Sll(l)) => {
+                return l.ether_type().map(|v| FieldValue::Integer(u64::from(v)));
+            }
+            ("sll.ifindex", Layer::Sll(l)) => {
+                return l.interface_index.map(|v| FieldValue::Integer(u64::from(v)));
+            }
+
             // DNS -- string fields
             ("dns.qname", Layer::Dns(l)) => {
                 return l.query_name.as_deref().map(FieldValue::Str);
@@ -316,6 +331,11 @@ pub(crate) const KNOWN_FIELDS: &[&str] = &[
     "wlan.da",
     "wlan.sa",
     "wlan.bssid",
+    "sll.pkttype",
+    "sll.hatype",
+    "sll.src.eth",
+    "sll.etype",
+    "sll.ifindex",
     "dns.qname",
     "dns.id",
     "dns.qr",
