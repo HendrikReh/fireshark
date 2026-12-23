@@ -49,7 +49,7 @@ pub struct SelectedStream {
 impl SelectedStream {
     pub fn open(path: &Path, id: u32) -> Result<Self, ReassemblyError> {
         let reader = CaptureReader::open(path)?;
-        let pipeline = TrackingPipeline::new(reader, CaptureDecoder);
+        let pipeline = TrackingPipeline::new(reader, CaptureDecoder::default());
         let frames = pipeline.filter_map(|result| match result {
             Ok(frame) => Some(Ok(frame)),
             Err(PipelineError::Decode(_)) => None,

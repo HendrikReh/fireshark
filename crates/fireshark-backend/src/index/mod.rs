@@ -4,8 +4,8 @@ mod build;
 mod query;
 pub use query::{ConnectionSummary, Gap, Hit, IndexQuery, SearchPage, Unavailable};
 
-use fireshark_core::{DecodedFrame, Frame, FrameOrigin};
-use fireshark_dissectors::decode_frame;
+use fireshark_core::{DecodedFrame, Frame, FrameDecoder, FrameOrigin, Layer};
+use fireshark_dissectors::CaptureDecoder;
 use rusqlite::{Connection, OpenFlags};
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -20,6 +20,8 @@ const MAGIC: i64 = 0x4653484b;
 const CACHE: &str = "PRAGMA trusted_schema=OFF; PRAGMA temp_store=FILE; PRAGMA cache_size=-16384; PRAGMA mmap_size=0;";
 const MAX_SEGMENTS: usize = 1024;
 const MAX_FRAME: usize = 16 * 1024 * 1024;
+/// Earlier packets of a stream to read for a TLS hello that ends in this one.
+const HELLO_LOOKBACK: usize = 64;
 
 #[derive(Debug, Error)]
 pub enum IndexError {
@@ -266,10 +268,59 @@ impl Index {
                 "source does not match the selected segment",
             ));
         }
+        let mut file = File::open(source)?;
+        if stamp(&file.metadata()?) != s.stamp {
+            return Err(IndexError::Stale(segment));
+        }
+        let (packet, stream, frame) = self.read_frame(s, number, &mut file)?;
+        let mut decoder = CaptureDecoder::default();
+        let mut decoded = decoder
+            .decode(&frame)
+            .map_err(|_| IndexError::Invalid("frame no longer decodes"))?;
+        // A segment without a protocol of its own may complete a split hello,
+        // and so may its start if the segments were recorded out of order.
+        if decoded.tcp_payload().is_some()
+            && (decoded.hello_part().is_some()
+                || matches!(decoded.layers().last(), Some(Layer::Tcp(_))))
+        {
+            let mut earlier = self
+                .db
+                .prepare(
+                    "SELECT number FROM frames WHERE seg=? AND stream=? AND number<?
+                     ORDER BY number DESC LIMIT ?",
+                )?
+                .query_map(
+                    rusqlite::params![segment, stream, number, HELLO_LOOKBACK],
+                    |r| r.get::<_, u64>(0),
+                )?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            earlier.reverse();
+            let mut decoder = CaptureDecoder::default();
+            for number in earlier {
+                let (_, _, frame) = self.read_frame(s, number, &mut file)?;
+                let _ = decoder.decode(&frame);
+            }
+            decoded = decoder
+                .decode(&frame)
+                .map_err(|_| IndexError::Invalid("frame no longer decodes"))?;
+        }
+        s.check()?;
+        Ok((
+            packet,
+            DecodedFrame::new(frame, decoded).with_stream_id(stream),
+        ))
+    }
+
+    fn read_frame(
+        &self,
+        s: &Segment,
+        number: u64,
+        file: &mut File,
+    ) -> Result<(usize, Option<u32>, Frame)> {
         let row = self.db.query_row(
             "SELECT f.packet,f.stream,f.record,f.head,f.cap,f.wire,f.ticks,c.origin
              FROM frames f JOIN contexts c ON f.context=c.id WHERE f.seg=?1 AND f.number=?2",
-            [u64::from(segment), number],
+            [u64::from(s.segment), number],
             |r| {
                 Ok((
                     r.get::<_, Option<usize>>(0)?,
@@ -295,14 +346,9 @@ impl Index {
         {
             return Err(IndexError::Invalid("invalid frame extent"));
         }
-        let mut f = File::open(source)?;
-        if stamp(&f.metadata()?) != s.stamp {
-            return Err(IndexError::Stale(segment));
-        }
-        f.seek(SeekFrom::Start(offset))?;
+        file.seek(SeekFrom::Start(offset))?;
         let mut data = vec![0; cap];
-        f.read_exact(&mut data)?;
-        s.check()?;
+        file.read_exact(&mut data)?;
         let mut origin: FrameOrigin = serde_json::from_str(&context)?;
         origin.frame_number = number;
         origin.record_offset = record;
@@ -317,12 +363,7 @@ impl Index {
             .origin(origin)
             .build()
             .map_err(|_| IndexError::Invalid("invalid frame lengths"))?;
-        let decoded =
-            decode_frame(&frame).map_err(|_| IndexError::Invalid("frame no longer decodes"))?;
-        Ok((
-            packet,
-            DecodedFrame::new(frame, decoded).with_stream_id(stream),
-        ))
+        Ok((packet, stream, frame))
     }
 
     pub fn detail(&self, segment: u32, number: u64, source: &Path) -> Result<PacketDetail> {

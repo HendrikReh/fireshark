@@ -2,7 +2,7 @@
 
 use std::net::{IpAddr, SocketAddr};
 
-use crate::{DecodeIssue, Layer};
+use crate::{DecodeIssue, DecodeIssueKind, Layer};
 
 /// A recognized application message. Never copy credential values into metadata.
 #[derive(
@@ -24,6 +24,16 @@ pub struct LayerSpan {
     pub len: usize,
 }
 
+/// The role of a packet in a TLS hello that spans several TCP segments.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HelloPart {
+    /// Starts the hello. Its TLS layer has only the fields in this packet.
+    Start,
+    /// Completes the hello. Its TLS layer describes all of it, although its
+    /// span covers only the bytes in this packet.
+    End,
+}
+
 /// A fully decoded packet composed of protocol layers.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Packet {
@@ -31,6 +41,8 @@ pub struct Packet {
     issues: Vec<DecodeIssue>,
     spans: Vec<LayerSpan>,
     cleartext: Option<CleartextObservation>,
+    tcp_payload: Option<LayerSpan>,
+    hello_part: Option<HelloPart>,
 }
 
 impl Packet {
@@ -66,6 +78,8 @@ impl Packet {
             issues,
             spans,
             cleartext: None,
+            tcp_payload: None,
+            hello_part: None,
         }
     }
 
@@ -76,6 +90,48 @@ impl Packet {
 
     pub fn cleartext(&self) -> Option<CleartextObservation> {
         self.cleartext
+    }
+
+    pub fn with_tcp_payload(mut self, span: Option<LayerSpan>) -> Self {
+        self.tcp_payload = span;
+        self
+    }
+
+    /// Payload bytes of an unfragmented TCP segment, without link padding.
+    pub fn tcp_payload(&self) -> Option<LayerSpan> {
+        self.tcp_payload
+    }
+
+    /// Set when a TLS hello was split across segments.
+    pub fn hello_part(&self) -> Option<HelloPart> {
+        self.hello_part
+    }
+
+    /// Record that the TLS hello continues in a later segment, so its end is
+    /// not a truncation. Returns `false` if other data is missing as well.
+    pub fn start_split_hello(&mut self) -> bool {
+        let truncated = |issue: &DecodeIssue| *issue.kind() == DecodeIssueKind::Truncated;
+        if self.issues.iter().filter(|i| truncated(i)).count() != 1 {
+            return false;
+        }
+        self.issues.retain(|issue| !truncated(issue));
+        self.hello_part = Some(HelloPart::Start);
+        true
+    }
+
+    /// Attach the hello that this segment completes in place of whatever its
+    /// own bytes looked like.
+    pub fn finish_split_hello(&mut self, layer: Layer, span: LayerSpan) {
+        let tcp = |layer: &Layer| matches!(layer, Layer::Tcp(_));
+        if let Some(i) = self.layers.iter().rposition(tcp)
+            && self.spans.len() == self.layers.len()
+        {
+            self.layers.truncate(i + 1);
+            self.spans.truncate(i + 1);
+            self.layers.push(layer);
+            self.spans.push(span);
+            self.hello_part = Some(HelloPart::End);
+        }
     }
 
     /// Protocol layers in parse order.

@@ -140,3 +140,32 @@ fn flow_eviction_preserves_retransmissions_and_connection_boundaries() {
         );
     }
 }
+
+/// Single-frame reads see less of the capture than the import did.
+#[test]
+fn reading_one_frame_matches_the_full_analysis() {
+    let dir = tempfile::tempdir().unwrap();
+    for (i, name) in [
+        "split-tls.pcapng",
+        "apple-history.pcapng",
+        "wifi-ppp.pcapng",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let path = fixtures().join(name);
+        let direct = AnalyzedCapture::open(&path).unwrap();
+        let db = Index::build(
+            &dir.path().join(i.to_string()),
+            std::slice::from_ref(&path),
+            false,
+        )
+        .unwrap();
+        for (index, expected) in direct.packets().iter().enumerate() {
+            let number = expected.frame().origin().unwrap().frame_number;
+            let (position, decoded) = db.decode(0, number, &path).unwrap();
+            assert_eq!(position, index);
+            assert_eq!(&decoded, expected, "{name} frame {number}");
+        }
+    }
+}

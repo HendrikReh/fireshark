@@ -135,7 +135,7 @@ fn run_native(path: &Path, json: bool) -> Result<(), Box<dyn std::error::Error>>
     let mut protocol_counts: BTreeMap<String, usize> = BTreeMap::new();
     let mut endpoint_counts: BTreeMap<String, usize> = BTreeMap::new();
 
-    let mut pipeline = TrackingPipeline::new(reader, CaptureDecoder);
+    let mut pipeline = TrackingPipeline::new(reader, CaptureDecoder::default());
 
     for result in pipeline.by_ref() {
         frame_count += 1;

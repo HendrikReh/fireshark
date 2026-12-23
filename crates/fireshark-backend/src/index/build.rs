@@ -1,6 +1,9 @@
 use super::*;
 use crate::audit::{DNS_TUNNEL_LONG_LABEL_LEN, NXDOMAIN_RCODE, destination_host, source_host};
-use fireshark_core::{ActiveStream, Layer, StreamKey, StreamMetadata, StreamObservation};
+use fireshark_core::{
+    ActiveStream, FrameDecoder, Layer, StreamKey, StreamMetadata, StreamObservation,
+};
+use fireshark_dissectors::CaptureDecoder;
 use fireshark_file::CaptureReader;
 use rusqlite::{OptionalExtension, params};
 use std::collections::{HashMap, HashSet};
@@ -208,6 +211,7 @@ fn import(
 ) -> Result<()> {
     let mut reader = CaptureReader::open_for_analysis(path)?;
     let mut flows = Flows::default();
+    let mut decoder = CaptureDecoder::default();
     let mut contexts = HashMap::new();
     let (mut frames, mut decoded) = (0u64, 0u64);
     let (mut first, mut last) = (None::<i64>, None::<i64>);
@@ -257,7 +261,7 @@ fn import(
         let mut long_label = None;
         let mut txt = false;
         let mut nx = false;
-        match decode_frame(&frame) {
+        match decoder.decode(&frame) {
             Ok(p) => {
                 let d = DecodedFrame::new(frame, p);
                 stream = flows.assign(db, seg, &d, &origin)?;

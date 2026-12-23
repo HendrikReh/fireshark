@@ -11,7 +11,7 @@ use crate::color;
 
 pub fn run(path: &Path, stream_id: u32) -> Result<(), Box<dyn std::error::Error>> {
     let reader = CaptureReader::open(path)?;
-    let mut pipeline = TrackingPipeline::new(reader, CaptureDecoder);
+    let mut pipeline = TrackingPipeline::new(reader, CaptureDecoder::default());
 
     // Collect all decoded frames, skipping errors with a warning.
     let mut frames = Vec::new();

@@ -206,6 +206,10 @@ List decode issues across the capture.
 
 Returns: list of `DecodeIssueEntryView` (packet_index, kind, offset)
 
+A TLS hello that continues in a later packet is not an issue. `get_packet`
+returns `hello_part` for such packets: `"start"` has only the fields in that
+packet, `"end"` completes the hello and has all of them.
+
 #### `summarize_protocols`
 
 Protocol distribution across the capture.

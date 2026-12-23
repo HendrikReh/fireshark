@@ -1,5 +1,6 @@
 //! Deterministic, offline case handoff. No paths or commands are read from a case.
 use std::borrow::Cow;
+use std::collections::HashMap;
 
 use fireshark_core::{DecodedFrame, Layer, StreamTracker};
 use schemars::JsonSchema;
@@ -125,8 +126,8 @@ pub struct CaseVerification {
     pub findings: Vec<CaseFinding>,
 }
 
-/// Rebuild the old analysis from retained bytes only if interface scoping or
-/// QUIC dissection could have changed the results. Always leave the active
+/// Rebuild the old analysis from retained bytes only if interface scoping, QUIC
+/// dissection or joined TLS hellos could have changed the results. Always leave the active
 /// analysis intact, including for a long-lived MCP session.
 fn legacy_input(capture: &AnalyzedCapture) -> Result<Cow<'_, AnalyzedCapture>, CaseError> {
     let needs_replay = capture.packets().iter().any(|decoded| {
@@ -135,6 +136,7 @@ fn legacy_input(capture: &AnalyzedCapture) -> Result<Cow<'_, AnalyzedCapture>, C
             .frame()
             .origin()
             .is_some_and(|o| o.section_id != 0 || o.interface_id != 0)
+            || packet.hello_part().is_some()
             || match packet.layers().last() {
                 Some(Layer::Quic(_)) => true,
                 // A failed QUIC decode leaves the UDP layer and a decode issue.
@@ -159,6 +161,41 @@ fn legacy_input(capture: &AnalyzedCapture) -> Result<Cow<'_, AnalyzedCapture>, C
         packets.push(legacy.with_stream_id(id));
     }
     let mut result = AnalyzedCapture::from_packets_with_tracker(packets, tracker);
+    result.source.clone_from(&capture.source);
+    result.decode_failures.clone_from(&capture.decode_failures);
+    Ok(Cow::Owned(result))
+}
+
+/// Reproduce the analysis of schema 2 builds that decoded each segment on its
+/// own, for a manifest that reports the start of a split TLS hello as truncated.
+fn before_joined_hellos<'a>(
+    capture: &'a AnalyzedCapture,
+    frames: &[CaseFrame],
+) -> Result<Cow<'a, AnalyzedCapture>, CaseError> {
+    let split: HashMap<_, _> = capture
+        .packets()
+        .iter()
+        .filter(|p| p.packet().hello_part().is_some())
+        .filter_map(|p| Some((p.frame().origin()?.frame_number, p.packet().issues().len())))
+        .collect();
+    if !frames.iter().any(|row| {
+        split
+            .get(&row.frame.frame_number)
+            .is_some_and(|&issues| row.issues.len() > issues)
+    }) {
+        return Ok(Cow::Borrowed(capture));
+    }
+    let packets = capture
+        .packets()
+        .iter()
+        .map(|decoded| {
+            let packet = fireshark_dissectors::decode_frame(decoded.frame())
+                .map_err(|_| CaseError::Replay)?;
+            Ok(DecodedFrame::new(decoded.frame().clone(), packet)
+                .with_stream_id(decoded.stream_id()))
+        })
+        .collect::<Result<_, CaseError>>()?;
+    let mut result = AnalyzedCapture::from_packets_with_tracker(packets, capture.tracker().clone());
     result.source.clone_from(&capture.source);
     result.decode_failures.clone_from(&capture.decode_failures);
     Ok(Cow::Owned(result))
@@ -328,10 +365,12 @@ impl CaseManifest {
         if source.sha256 != self.source_sha256 || source.bytes != self.source_bytes {
             return Err(CaseError::SourceChanged);
         }
+        let separate;
         let input = if self.schema_version == ETHERNET_SCHEMA {
             legacy_input(capture)?
         } else {
-            before_added_links(capture, &self.frames)?
+            separate = before_joined_hellos(capture, &self.frames)?;
+            before_added_links(&separate, &self.frames)?
         };
         let mut replay = Self::export(&input, self.query.clone())?;
         // Compare with the validated producer label while recomputing

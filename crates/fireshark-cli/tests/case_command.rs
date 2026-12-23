@@ -179,6 +179,50 @@ fn replay_accepts_cases_that_skipped_link_types_added_later() {
     verify(&current).success();
 }
 
+/// The manifest was exported when each TCP segment was decoded on its own.
+#[test]
+fn replay_accepts_cases_that_reported_split_hellos_as_truncated() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = support::repo_root().join("fixtures/smoke/split-tls.pcapng");
+    let file = dir.path().join("manifest.json");
+    let old: Value =
+        serde_json::from_slice(include_bytes!("../../../fixtures/smoke/split-tls-rc1.json"))
+            .unwrap();
+    assert_eq!(old["frames"][1]["issues"][0]["kind"], "Truncated");
+    assert_eq!(old["frames"][2]["matches_filter"], false);
+    let verify = |manifest: &Value| {
+        fs::write(&file, serde_json::to_vec(manifest).unwrap()).unwrap();
+        case().arg("verify").arg(&source).arg(&file).assert()
+    };
+    verify(&old).success();
+    // Every split hello must be reported the same way.
+    let mut mixed = old.clone();
+    mixed["frames"][1]["issues"] = serde_json::json!([]);
+    verify(&mixed).failure().stderr(contains("replay"));
+
+    // Schema 1 saved the same decode result without interface metadata.
+    let mut first = old.clone();
+    first["schema_version"] = 1.into();
+    first["tool_version"] = "0.10.0".into();
+    for row in first["frames"].as_array_mut().unwrap() {
+        row["frame"]["interface_name"] = Value::Null;
+    }
+    verify(&first).success();
+
+    let current = dir.path().join("current.json");
+    case()
+        .arg("export")
+        .arg(&source)
+        .arg(&current)
+        .args(["--filter", "tls.sni contains \".\""])
+        .assert()
+        .success();
+    let current: Value = serde_json::from_slice(&fs::read(&current).unwrap()).unwrap();
+    assert_eq!(current["frames"][1]["issues"], serde_json::json!([]));
+    assert_eq!(current["frames"][2]["matches_filter"], true);
+    verify(&current).success();
+}
+
 #[test]
 fn round_trip_is_reproducible_and_never_overwrites_sources() {
     let temp = tempfile::tempdir().unwrap();

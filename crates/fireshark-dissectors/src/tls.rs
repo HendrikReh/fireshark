@@ -16,6 +16,17 @@ const MAX_CIPHER_SUITES: usize = 200;
 /// Maximum number of extensions to parse.
 const MAX_EXTENSIONS: usize = 50;
 
+/// A record header and the largest plaintext record (RFC 8446 section 5.1).
+pub(crate) const MAX_HELLO_LEN: usize = 5 + (1 << 14);
+
+/// Length of a hello in a single record that continues past `bytes`.
+pub(crate) fn split_hello_len(bytes: &[u8]) -> Option<usize> {
+    let header = bytes.first_chunk::<MIN_RECORD_LEN>()?;
+    let record = 5 + usize::from(u16::from_be_bytes([header[3], header[4]]));
+    let need = 9 + u32::from_be_bytes([0, header[6], header[7], header[8]]) as usize;
+    (bytes.len() < need && need <= record.min(MAX_HELLO_LEN)).then_some(need)
+}
+
 /// Parse a TLS ClientHello or ServerHello from a TCP payload.
 ///
 /// `bytes` is the application payload (starting at the TLS record header).

@@ -88,3 +88,24 @@ fn labeled_process_precision_and_coverage() {
         (18, 11, 6, 13, 0)
     );
 }
+
+#[test]
+fn a_split_hello_is_listed_once_with_its_server_name() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/smoke/split-tls.pcapng");
+    let capture = AnalyzedCapture::open(path).unwrap();
+    let report = history(&capture, &HistoryQuery::default()).unwrap();
+    let rows = |i: usize| -> Vec<_> {
+        let tls = &report.connections[i].tls;
+        tls.iter()
+            .map(|t| (t.frame_number, t.hello, t.sni.as_deref()))
+            .collect()
+    };
+    assert_eq!(
+        rows(0),
+        [(3, "client", Some("in-order.example")), (5, "server", None)]
+    );
+    assert_eq!(rows(1), [(8, "client", Some("reordered.example"))]);
+    // The rest of this hello was never recorded.
+    assert_eq!(rows(3), [(15, "client", None)]);
+}

@@ -16,7 +16,7 @@ pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn std::error::Error>> {
     let mut decoded_packet_count: usize = 0;
     let mut issues = Vec::new();
 
-    for result in Pipeline::new(reader, CaptureDecoder) {
+    for result in Pipeline::new(reader, CaptureDecoder::default()) {
         frame_index += 1;
         let decoded = match result {
             Ok(d) => d,

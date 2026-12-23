@@ -11,7 +11,7 @@ use crate::capture::{
 
 pub fn open(path: impl AsRef<Path>) -> Result<BackendCapture, BackendError> {
     let reader = CaptureReader::open(path).map_err(|e| BackendError::Open(e.to_string()))?;
-    let mut pipeline = TrackingPipeline::new(reader, CaptureDecoder);
+    let mut pipeline = TrackingPipeline::new(reader, CaptureDecoder::default());
 
     let mut packets = Vec::new();
 
