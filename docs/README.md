@@ -1,6 +1,6 @@
 # Fireshark Documentation
 
-The [v1.0.0-rc.2 release notes](releases/v1.0.0-rc.2.md) include Apple silicon downloads, changes since RC1 and known limits. See the [SwiftUI viewer guide](../apps/Fireshark/README.md) for installation, the sample capture and theme controls.
+The [v1.0.0 release notes](releases/v1.0.0.md) include Apple silicon downloads, changes since v0.9.0 and known limits. See the [SwiftUI viewer guide](../apps/Fireshark/README.md) for installation, the sample capture and theme controls.
 
 ## Stakeholder Guides
 
@@ -34,4 +34,4 @@ Audience-specific guides covering the same product from different perspectives.
 
 ---
 
-**Version:** 1.0.0-rc.2 | **Last updated:** 2026-12-23 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Version:** 1.0.0 | **Last updated:** 2026-12-23 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>

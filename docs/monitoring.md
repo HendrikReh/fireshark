@@ -1,5 +1,7 @@
 # Monitoring on Apple silicon
 
+**Live recording is experimental.** Its recording, retention and export steps were tested with replayed captures. Recording from a live interface, long sessions, and sleep and wake have not been verified. Don't rely on it as your only record of an incident.
+
 Monitoring is opt-in. Save a JSON grant in a trusted, private location. Choose an absolute path for a new worker directory under an existing private parent. An existing worker directory must belong to you with mode 0700. Use a separate directory for each trust boundary.
 
 ```json
@@ -46,7 +48,7 @@ The MCP server accepts `--monitor-grant grant.json` at startup. The operator fix
 
 ## Capture boundary
 
-A live source requires a named macOS interface and a nonempty BPF expression in the grant plus explicit `--allow-live` on the CLI start or MCP server. The sibling `fireshark-collector` executable alone opens libpcap, with promiscuous mode disabled. It requires existing access and refuses root and set-ID execution. Fireshark does not install a privileged service or change device permissions. The helper exits on supervisor pipe closure. Supported link types include Ethernet, raw IP and BSD null/loopback. Live operation remains unverified.
+A live source requires a named macOS interface and a nonempty BPF expression in the grant plus explicit `--allow-live` on the CLI start or MCP server. The sibling `fireshark-collector` executable alone opens libpcap, with promiscuous mode disabled. It requires existing access and refuses root and set-ID execution. Fireshark does not install a privileged service or change device permissions. The helper exits on supervisor pipe closure. Supported link types include Ethernet, raw IP and BSD null/loopback. Live recording is experimental.
 
 Inspect received, processed, queue_loss, decode_failures and truncated separately. After a successful stop, received equals processed plus queue_loss. Truncation includes short input snapshots. Kernel statistics are null on replay or if unavailable. [libpcap counter meanings](https://www.tcpdump.org/manpages/pcap_stats.3pcap.html) vary by platform and can include packets outside the filter. Avoid adding these to application losses.
 

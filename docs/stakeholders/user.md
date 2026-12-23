@@ -14,9 +14,9 @@
 
 ### Apple silicon downloads
 
-[Download the Mac app](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.2/Fireshark-v1.0.0-rc.2-macOS-arm64.zip) for macOS 26 or newer. On macOS 14 or 15, use [RC1](https://github.com/HendrikReh/fireshark/releases/tag/v1.0.0-rc.1). Unzip the download and move **Fireshark.app** to Applications. Use **Try Sample** to inspect a synthetic capture, **⌘O** to open a file, and the moon or sun icon to change appearance. The app and its bundled decoder are signed with Developer ID and notarized by Apple. See the [viewer guide](../../apps/Fireshark/README.md) for local build instructions.
+[Download the Mac app](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0/Fireshark-v1.0.0-macOS-arm64.zip) for macOS 26 or newer. On macOS 14 or 15, use [RC1](https://github.com/HendrikReh/fireshark/releases/tag/v1.0.0-rc.1). Unzip the download and move **Fireshark.app** to Applications. Use **Try Sample** to inspect a synthetic capture, **⌘O** to open a file, and the moon or sun icon to change appearance. The app and its bundled decoder are signed with Developer ID and notarized by Apple. See the [viewer guide](../../apps/Fireshark/README.md) for local build instructions.
 
-The [tools archive](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.2/fireshark-v1.0.0-rc.2-aarch64-apple-darwin.zip) includes `fireshark`, `fireshark-mcp` and `fireshark-collector`. Keep them together on your PATH. Run `fireshark --version` to check for `1.0.0-rc.2`. See [release notes and checksums](../releases/v1.0.0-rc.2.md) and [monitoring limits](../monitoring.md).
+The [tools archive](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0/fireshark-v1.0.0-aarch64-apple-darwin.zip) includes `fireshark`, `fireshark-mcp` and `fireshark-collector`. Keep them together on your PATH. Run `fireshark --version` to check for `1.0.0`. See [release notes and checksums](../releases/v1.0.0.md) and [monitoring limits](../monitoring.md).
 
 ### Prerequisites
 
@@ -24,10 +24,10 @@ The downloads need none of these. To build the Mac viewer yourself, use macOS 26
 
 - [Rust](https://www.rust-lang.org/tools/install) 1.89 or newer (includes `cargo`)
 
-### Build the published RC2 tools
+### Build the published tools
 
 ```bash
-git clone --branch v1.0.0-rc.2 --depth 1 https://github.com/HendrikReh/fireshark.git
+git clone --branch v1.0.0 --depth 1 https://github.com/HendrikReh/fireshark.git
 cd fireshark
 cargo build --locked --workspace --release
 ```
@@ -370,7 +370,7 @@ retains decode issues. When present, pcapng capture filters retain their
 original encoding byte and data. Packet, interface and OS drop reports may
 overlap. A null `drop_reports` means loss is unknown.
 
-RC2 exports schema 2. Verification also accepts schema 2 manifests from RC1
+Fireshark exports schema 2. Verification also accepts schema 2 manifests from RC1 and RC2
 and schema 1 and 2 manifests from builds labeled `0.10.0` with the same rule version. Unknown producer
 versions are rejected. Schema 2 records interface names, link types and Apple packet metadata.
 Fireshark verifies schema 1 Ethernet cases using the original capture-wide
@@ -943,7 +943,7 @@ Server: { status: "closed" }
 ### Constraints
 
 - Stdio transport only -- no HTTP or WebSocket
-- [Monitoring](../monitoring.md) requires an explicit grant. The macOS collector still needs live validation.
+- [Monitoring](../monitoring.md) requires an explicit grant. Live recording is experimental.
 - Default packet limit: 100,000 (configurable via `max_packets` parameter in `open_capture`, capped at 1,000,000)
 - Maximum 8 concurrent sessions
 - Sessions expire after 15 minutes of inactivity
@@ -1165,4 +1165,4 @@ fireshark audit --profile quality capture.pcap
 
 ---
 
-**Version:** 1.0.0-rc.2 | **Last updated:** 2026-12-23 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Version:** 1.0.0 | **Last updated:** 2026-12-23 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>

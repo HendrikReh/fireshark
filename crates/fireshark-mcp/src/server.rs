@@ -96,7 +96,7 @@ impl Default for FiresharkMcpServer {
 #[tool_router(router = tool_router)]
 impl FiresharkMcpServer {
     #[tool(
-        description = "Start the one monitor pre-authorized by the server operator. No source overrides are accepted.",
+        description = "Start the one monitor pre-authorized by the server operator. No source overrides are accepted. Live recording is experimental.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,

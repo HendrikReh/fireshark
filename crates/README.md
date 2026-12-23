@@ -41,4 +41,4 @@ Fireshark is organized as a Cargo workspace with 10 crates. The [SwiftUI viewer]
 
 ---
 
-**Version:** 1.0.0-rc.2 | **Last updated:** 2026-12-18
+**Version:** 1.0.0 | **Last updated:** 2026-12-23

@@ -73,7 +73,7 @@ Add to your Codex MCP configuration:
 
 ### Generic MCP Clients
 
-Launch `fireshark-mcp` as a local subprocess with separate stdin and stdout pipes. RC2 reports `fireshark-mcp` and the workspace version. Use the SDK's `server/discover` negotiation for 2026-07-28. Older clients use `initialize` and `notifications/initialized`. The stdio tests cover 2025-03-26 and 2025-11-25 as well as discovery. Keep the subprocess alive until you close your capture sessions.
+Launch `fireshark-mcp` as a local subprocess with separate stdin and stdout pipes. The server reports `fireshark-mcp` and the workspace version. Use the SDK's `server/discover` negotiation for 2026-07-28. Older clients use `initialize` and `notifications/initialized`. The stdio tests cover 2025-03-26 and 2025-11-25 as well as discovery. Keep the subprocess alive until you close your capture sessions.
 
 All 34 tools advertise an `outputSchema` for their structured JSON results. Annotations describe side effects. Opening and closing sessions, escalating findings, building indexes, starting or stopping recording, pinning and exporting incidents change state. Only `start_monitor` can start collecting from a live source. `export_case` returns the manifest in memory. A read-only tool can still expose sensitive data. Hints never grant access or replace the server's checks.
 
@@ -454,7 +454,7 @@ A typical LLM analysis session:
 
 ---
 
-**Version:** 1.0.0-rc.2 | **Last updated:** 2026-12-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Version:** 1.0.0 | **Last updated:** 2026-12-23 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
 
 ## Disk-backed captures
 

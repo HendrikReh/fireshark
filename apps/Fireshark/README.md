@@ -2,11 +2,11 @@
 
 The SwiftUI viewer opens offline pcap and pcapng files on Apple silicon with macOS 26 or newer. It includes a synthetic capture. The packaged Rust helper runs `fireshark summary --json` on the selected file and `fireshark detail --json` on the selected packet. The viewer has no recording controls and needs no capture privileges.
 
-## Install the RC2 prerelease
+## Install Fireshark
 
-[Download Fireshark v1.0.0-rc.2 for Apple silicon](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.2/Fireshark-v1.0.0-rc.2-macOS-arm64.zip). Unzip the file, move **Fireshark.app** to Applications and open it. The app and its bundled decoder are signed with Developer ID and notarized by Apple. See the [release notes](../../docs/releases/v1.0.0-rc.2.md) for checksums and the separate command-line tools.
+[Download Fireshark v1.0.0 for Apple silicon](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0/Fireshark-v1.0.0-macOS-arm64.zip). Unzip the file, move **Fireshark.app** to Applications and open it. The app and its bundled decoder are signed with Developer ID and notarized by Apple. See the [release notes](../../docs/releases/v1.0.0.md) for checksums and the separate command-line tools.
 
-RC2 requires macOS 26 or newer. On macOS 14 or 15, use [RC1](https://github.com/HendrikReh/fireshark/releases/tag/v1.0.0-rc.1). It has a packet list and a text filter, without the packet details, protocol chips and conversation view described below.
+The app requires macOS 26 or newer. On macOS 14 or 15, use [RC1](https://github.com/HendrikReh/fireshark/releases/tag/v1.0.0-rc.1). It has a packet list and a text filter, without the packet details, protocol chips and conversation view described below.
 
 ## Build and open
 
