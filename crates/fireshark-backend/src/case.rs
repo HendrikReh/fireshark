@@ -8,18 +8,22 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::audit::DecodeIssueRule;
 use crate::{AnalyzedCapture, AuditEngine, FrameReference, VALID_PROFILES};
 
 const SCHEMA_VERSION: u32 = 2;
 const ETHERNET_SCHEMA: u32 = 1;
 // Bump whenever rule semantics or thresholds change, including between releases.
-const RULES_VERSION: &str = "native-audit-1";
+const RULES_VERSION: &str = "native-audit-2";
+/// Counted packets shortened by the recording as decode issues.
+const RULES_V1: &str = "native-audit-1";
 // Both the original Ethernet exporter and the first schema 2 builds
 // carried this workspace version.
 const PRE_RC_TOOL: &str = "0.10.0";
 const RC1_TOOL: &str = "1.0.0-rc.1";
 const RC2_TOOL: &str = "1.0.0-rc.2";
 const V1_0_TOOL: &str = "1.0.0";
+const V1_0_1_TOOL: &str = "1.0.1";
 const TOOL_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Versions that also reported checksums of cut and offloaded packets, and
 /// never those of ICMP.
@@ -268,11 +272,15 @@ impl CaseManifest {
         if let Some(filter) = &query.filter {
             fireshark_filter::compile_known(filter)?;
         }
-        Self::build(capture, query)
+        Self::build(capture, query, RULES_VERSION)
     }
 
     /// Verification also accepts the unknown filter fields that older versions saved.
-    fn build(capture: &AnalyzedCapture, query: CaseQuery) -> Result<Self, CaseError> {
+    fn build(
+        capture: &AnalyzedCapture,
+        query: CaseQuery,
+        rules_version: &str,
+    ) -> Result<Self, CaseError> {
         let source = capture.source.as_ref().ok_or(CaseError::MissingSource)?;
         if let Some(profile) = &query.profile
             && !VALID_PROFILES.contains(&profile.as_str())
@@ -322,7 +330,12 @@ impl CaseManifest {
         if !capture.decode_failures.is_empty() {
             frames.sort_unstable_by_key(|row| row.frame.frame_number);
         }
-        let (findings, rules) = AuditEngine::run_with_rules(capture, query.profile.as_deref());
+        let decode_issues = match rules_version {
+            RULES_V1 => DecodeIssueRule::V1_0_1,
+            _ => DecodeIssueRule::Current,
+        };
+        let (findings, rules) =
+            AuditEngine::run_with_rules(capture, query.profile.as_deref(), decode_issues);
         let findings = findings
             .into_iter()
             .map(|finding| CaseFinding {
@@ -367,7 +380,7 @@ impl CaseManifest {
         Ok(Self {
             schema_version: SCHEMA_VERSION,
             tool_version: TOOL_VERSION.into(),
-            rules_version: RULES_VERSION.into(),
+            rules_version: rules_version.into(),
             rules: rules.into_iter().map(String::from).collect(),
             source_sha256: source.sha256.clone(),
             source_bytes: source.bytes,
@@ -382,12 +395,13 @@ impl CaseManifest {
     pub fn verify(&self, capture: &AnalyzedCapture) -> Result<CaseVerification, CaseError> {
         let tool = self.tool_version.as_str();
         let old_checksums = OLD_CHECKSUM_TOOLS.contains(&tool);
-        let supported = match self.schema_version {
-            ETHERNET_SCHEMA => tool == PRE_RC_TOOL,
-            SCHEMA_VERSION => old_checksums || tool == TOOL_VERSION,
+        let supported = match (self.schema_version, self.rules_version.as_str()) {
+            (ETHERNET_SCHEMA, RULES_V1) => tool == PRE_RC_TOOL,
+            (SCHEMA_VERSION, RULES_V1) => old_checksums || tool == V1_0_1_TOOL,
+            (SCHEMA_VERSION, RULES_VERSION) => tool == TOOL_VERSION,
             _ => false,
         };
-        if !supported || self.rules_version != RULES_VERSION {
+        if !supported {
             return Err(CaseError::Version);
         }
         let source = capture.source.as_ref().ok_or(CaseError::MissingSource)?;
@@ -408,7 +422,7 @@ impl CaseManifest {
             separate = before_joined_hellos(&checksums, &self.frames, &decoder)?;
             before_added_links(&separate, &self.frames)?
         };
-        let mut replay = Self::build(&input, self.query.clone())?;
+        let mut replay = Self::build(&input, self.query.clone(), &self.rules_version)?;
         // Compare with the validated producer label while recomputing
         // all evidence, including the original rule set and source digest.
         replay.tool_version.clone_from(&self.tool_version);

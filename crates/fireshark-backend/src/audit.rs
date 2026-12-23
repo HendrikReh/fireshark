@@ -2,7 +2,7 @@ mod indexed;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use fireshark_core::Layer;
+use fireshark_core::{DecodeIssueKind, DecodedFrame, Layer};
 
 use crate::analysis::AnalyzedCapture;
 
@@ -57,12 +57,13 @@ impl AuditEngine {
     }
 
     pub fn audit_with_profile(capture: &AnalyzedCapture, profile: Option<&str>) -> Vec<Finding> {
-        Self::run_with_rules(capture, profile).0
+        Self::run_with_rules(capture, profile, DecodeIssueRule::Current).0
     }
 
     pub(crate) fn run_with_rules(
         capture: &AnalyzedCapture,
         profile: Option<&str>,
+        decode_issues: DecodeIssueRule,
     ) -> (Vec<Finding>, Vec<&'static str>) {
         let mut findings = Vec::new();
         let mut rules = Vec::new();
@@ -73,7 +74,7 @@ impl AuditEngine {
         // Quality profile: decode issues, unknown traffic
         if run_all || p == "quality" {
             rules.extend(["decode-issues", "unknown-traffic"]);
-            if let Some(finding) = audit_decode_issues(capture) {
+            if let Some(finding) = audit_decode_issues(capture, decode_issues) {
                 findings.push(finding);
             }
             if let Some(finding) = audit_unknown_traffic(capture) {
@@ -108,12 +109,34 @@ impl AuditEngine {
     }
 }
 
-fn audit_decode_issues(capture: &AnalyzedCapture) -> Option<Finding> {
+/// Which packets the decode-issues rule counts.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DecodeIssueRule {
+    Current,
+    /// Up to v1.0.1 packets shortened by the recording counted too. Used only
+    /// when verifying cases exported by those versions.
+    V1_0_1,
+}
+
+impl DecodeIssueRule {
+    /// Missing bytes are expected when the recording shortened the packet, but
+    /// not other issues.
+    pub(crate) fn counts(self, decoded: &DecodedFrame) -> bool {
+        let frame = decoded.frame();
+        let shortened = frame.captured_len() < frame.original_len();
+        let mut issues = decoded.packet().issues().iter();
+        issues.any(|issue| {
+            self == Self::V1_0_1 || !shortened || *issue.kind() != DecodeIssueKind::Truncated
+        })
+    }
+}
+
+fn audit_decode_issues(capture: &AnalyzedCapture, rule: DecodeIssueRule) -> Option<Finding> {
     let all_affected = capture
         .packets()
         .iter()
         .enumerate()
-        .filter_map(|(index, packet)| (!packet.packet().issues().is_empty()).then_some(index));
+        .filter_map(|(index, packet)| rule.counts(packet).then_some(index));
 
     let affected_count = all_affected.clone().count();
 

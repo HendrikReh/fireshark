@@ -26,6 +26,27 @@ fn audit_flags_decode_issue_heavy_capture() {
 }
 
 #[test]
+fn audit_expects_missing_bytes_in_shortened_packets() {
+    let findings = |issue: fn(usize) -> DecodeIssue, original_len| {
+        let frame = Frame::builder()
+            .data(vec![0; 60])
+            .original_len(original_len)
+            .build()
+            .unwrap();
+        let packet = Packet::new(vec![ethernet_layer()], vec![issue(60)]);
+        let capture = AnalyzedCapture::from_packets(vec![DecodedFrame::new(frame, packet)]);
+        AuditEngine::audit(&capture)
+            .iter()
+            .filter(|finding| finding.category == "decode_issues")
+            .count()
+    };
+    assert_eq!(findings(DecodeIssue::truncated, 1500), 0);
+    assert_eq!(findings(DecodeIssue::truncated, 60), 1);
+    assert_eq!(findings(DecodeIssue::malformed, 1500), 1);
+    assert_eq!(findings(DecodeIssue::checksum_mismatch, 1500), 1);
+}
+
+#[test]
 fn audit_flags_unknown_traffic_concentration() {
     let capture = AnalyzedCapture::from_packets(vec![
         unknown_packet(Vec::new()),

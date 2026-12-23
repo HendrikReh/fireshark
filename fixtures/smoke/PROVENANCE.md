@@ -173,3 +173,11 @@ tcp.check_checksum:TRUE -o udp.check_checksum:TRUE`.
 `checksums-v1.0.0.json` is the unmodified output of `fireshark case export` from
 the published v1.0.0, which reported offloaded and cut packets as mismatches and
 did not check ICMP.
+
+## shortened.pcap
+
+The synthetic `cleartext-observations.pcap` cut to 60 bytes per packet with
+`editcap -F pcap -s 60`, as a recording with a short snapshot length would.
+
+`shortened-v1.0.1.json` is the unmodified output of `fireshark case export` from
+the published v1.0.1, which rated any capture with many cut packets as HIGH.
