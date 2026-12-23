@@ -6,7 +6,7 @@
 
 Give people and assistants the same way to answer that question. An analyst should be able to select a time window, compare an app's behavior with a previous version, examine individual connections and hand a second analyst a reproducible case. A trace from another machine may support only host-level conclusions. Show what was recorded, what was inferred and where coverage ends.
 
-[Fireshark v1.0.0](releases/v1.0.0.md) is the first stable release. It has a [native offline viewer](../apps/Fireshark/README.md), indexed history and case verification. Live recording is included as an experimental feature. Its [validation](#after-v10--validated-live-recording) remains open. The following releases describe intended outcomes. Beads tracks work that has started or been reported. Use `bd ready` to list what is open. The planned releases below have no Beads issues yet.
+[Fireshark v1.0.1](releases/v1.0.1.md) is the current stable release. It has a [native offline viewer](../apps/Fireshark/README.md), indexed history and case verification. Live recording is included as an experimental feature. Its [validation](#after-v10--validated-live-recording) remains open. The following releases describe intended outcomes. Beads tracks work that has started or been reported. Use `bd ready` to list what is open. The planned releases below have no Beads issues yet.
 
 | Release | Outcome | Priority |
 |---|---|---|

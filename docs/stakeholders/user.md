@@ -14,9 +14,9 @@
 
 ### Apple silicon downloads
 
-[Download the Mac app](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0/Fireshark-v1.0.0-macOS-arm64.zip) for macOS 26 or newer. On macOS 14 or 15, use [RC1](https://github.com/HendrikReh/fireshark/releases/tag/v1.0.0-rc.1). Unzip the download and move **Fireshark.app** to Applications. Use **Try Sample** to inspect a synthetic capture, **⌘O** to open a file, and the moon or sun icon to change appearance. The app and its bundled decoder are signed with Developer ID and notarized by Apple. See the [viewer guide](../../apps/Fireshark/README.md) for local build instructions.
+[Download the Mac app](https://github.com/HendrikReh/fireshark/releases/download/v1.0.1/Fireshark-v1.0.1-macOS-arm64.zip) for macOS 26 or newer. On macOS 14 or 15, use [RC1](https://github.com/HendrikReh/fireshark/releases/tag/v1.0.0-rc.1). Unzip the download and move **Fireshark.app** to Applications. Use **Try Sample** to inspect a synthetic capture, **⌘O** to open a file, and the moon or sun icon to change appearance. The app and its bundled decoder are signed with Developer ID and notarized by Apple. See the [viewer guide](../../apps/Fireshark/README.md) for local build instructions.
 
-The [tools archive](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0/fireshark-v1.0.0-aarch64-apple-darwin.zip) includes `fireshark`, `fireshark-mcp` and `fireshark-collector`. Keep them together on your PATH. Run `fireshark --version` to check for `1.0.0`. See [release notes and checksums](../releases/v1.0.0.md) and [monitoring limits](../monitoring.md).
+The [tools archive](https://github.com/HendrikReh/fireshark/releases/download/v1.0.1/fireshark-v1.0.1-aarch64-apple-darwin.zip) includes `fireshark`, `fireshark-mcp` and `fireshark-collector`. Keep them together on your PATH. Run `fireshark --version` to check for `1.0.1`. See [release notes and checksums](../releases/v1.0.1.md) and [monitoring limits](../monitoring.md).
 
 ### Prerequisites
 
@@ -27,7 +27,7 @@ The downloads need none of these. To build the Mac viewer yourself, use macOS 26
 ### Build the published tools
 
 ```bash
-git clone --branch v1.0.0 --depth 1 https://github.com/HendrikReh/fireshark.git
+git clone --branch v1.0.1 --depth 1 https://github.com/HendrikReh/fireshark.git
 cd fireshark
 cargo build --locked --workspace --release
 ```
@@ -400,7 +400,7 @@ Two more cases are not reported, because the capture cannot show whether the che
 - The recording cut the packet short. It gets a `Truncated` issue instead.
 - The recording computer sent the packet and left the checksum to its network card. Such packets hold only the sum of the addresses, protocol and length.
 
-Versions up to 1.0.0 reported both as mismatches and did not check ICMP. Cases exported by those versions still verify.
+Versions up to 1.0.0 reported both as mismatches and did not check ICMP. Cases exported by those versions still verify. An index built by them keeps the old warnings until you build it again with `--rebuild`.
 
 Checksum issues appear in the `issues` command output and in `detail` view decode issue indicators.
 
@@ -1172,4 +1172,4 @@ fireshark audit --profile quality capture.pcap
 
 ---
 
-**Version:** 1.0.0 | **Last updated:** 2026-12-23 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Version:** 1.0.1 | **Last updated:** 2026-12-23 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
