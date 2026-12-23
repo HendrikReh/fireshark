@@ -14,20 +14,20 @@
 
 ### Apple silicon downloads
 
-[Download the Mac app](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.1/Fireshark-v1.0.0-rc.1-macOS-arm64.zip) for macOS 14 or newer. Unzip it and move **Fireshark.app** to Applications. Use **Try Sample** to inspect a synthetic capture, **⌘O** to open a file, and the moon or sun icon to change appearance. The app and its bundled decoder are signed with Developer ID and notarized by Apple. See the [viewer guide](../../apps/Fireshark/README.md) for local build instructions.
+[Download the Mac app](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.2/Fireshark-v1.0.0-rc.2-macOS-arm64.zip) for macOS 26 or newer. On macOS 14 or 15, use [RC1](https://github.com/HendrikReh/fireshark/releases/tag/v1.0.0-rc.1). Unzip the download and move **Fireshark.app** to Applications. Use **Try Sample** to inspect a synthetic capture, **⌘O** to open a file, and the moon or sun icon to change appearance. The app and its bundled decoder are signed with Developer ID and notarized by Apple. See the [viewer guide](../../apps/Fireshark/README.md) for local build instructions.
 
-The [tools archive](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.1/fireshark-v1.0.0-rc.1-aarch64-apple-darwin.zip) includes `fireshark`, `fireshark-mcp` and `fireshark-collector`. Keep them together on your PATH. Run `fireshark --version` to check for `1.0.0-rc.1`. See [release notes and checksums](../releases/v1.0.0-rc.1.md) and [monitoring limits](../monitoring.md).
+The [tools archive](https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.2/fireshark-v1.0.0-rc.2-aarch64-apple-darwin.zip) includes `fireshark`, `fireshark-mcp` and `fireshark-collector`. Keep them together on your PATH. Run `fireshark --version` to check for `1.0.0-rc.2`. See [release notes and checksums](../releases/v1.0.0-rc.2.md) and [monitoring limits](../monitoring.md).
 
 ### Prerequisites
 
-The RC2 source targets macOS 26 on Apple silicon for the viewer. Use Swift 6.2.3 or later for native builds. The download links above refer to RC1.
+The downloads need none of these. To build the Mac viewer yourself, use macOS 26 or newer on Apple silicon with Swift 6.2.3 or later.
 
 - [Rust](https://www.rust-lang.org/tools/install) 1.89 or newer (includes `cargo`)
 
-### Build the published RC1 tools
+### Build the published RC2 tools
 
 ```bash
-git clone --branch v1.0.0-rc.1 --depth 1 https://github.com/HendrikReh/fireshark.git
+git clone --branch v1.0.0-rc.2 --depth 1 https://github.com/HendrikReh/fireshark.git
 cd fireshark
 cargo build --locked --workspace --release
 ```
@@ -1165,4 +1165,4 @@ fireshark audit --profile quality capture.pcap
 
 ---
 
-**Version:** 1.0.0-rc.2 | **Last updated:** 2026-12-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Version:** 1.0.0-rc.2 | **Last updated:** 2026-12-23 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
