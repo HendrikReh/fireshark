@@ -45,14 +45,14 @@
     <div class="front">
       <section class="frame intro-grid" aria-labelledby="headline">
         <div class="pitch">
-          <a class="tag" href="https://github.com/HendrikReh/fireshark/releases/tag/v1.0.0-rc.2">v1.0.0-rc.2<span>Prerelease</span></a>
+          <a class="tag" href="https://github.com/HendrikReh/fireshark/releases/tag/v1.0.0">v1.0.0<span>Stable</span></a>
           <h1 id="headline">Make sense of<br> <span>a packet trace<svg viewBox="0 0 310 20" preserveAspectRatio="none" aria-hidden="true">
             <path fill="currentColor" d="M1 14Q122-5 271 4q26 2 38 7l-6 2 4 3C212 4 81 10 8 19l-7-2 5-2Z"/>
             <path fill="none" stroke="currentColor" stroke-width="2" d="M25 19Q147 2 277 11"/>
           </svg></span>.</h1>
           <p>Open a capture in the Mac app. Follow a conversation in the terminal or use a local MCP server to trace a finding back to the packets.</p>
           <div class="buttons">
-            <a class="cta main-action" href="https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.2/Fireshark-v1.0.0-rc.2-macOS-arm64.zip">Download for Mac <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+            <a class="cta main-action" href="https://github.com/HendrikReh/fireshark/releases/download/v1.0.0/Fireshark-v1.0.0-macOS-arm64.zip">Download for Mac <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
             <a class="cta" href="#quick-start"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 7 7-7 7m9-1h6"/></svg> CLI &amp; MCP</a>
           </div>
           <div class="hint"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 7 7-7 7m9-1h6"/></svg> <span>Apple silicon · macOS 26+ · ZIP</span></div>
@@ -88,7 +88,7 @@
         <h2 id="viewer-title">Start with nine packets</h2>
         <p>Choose <strong>Try Sample</strong> in Fireshark, then enter <code>Resolver</code> in the filter to find two DNS replies. Press <kbd>⌘O</kbd> to open your own pcap or pcapng file.</p>
         <p>The moon and sun button switches between dark and light mode. The app remembers your choice.</p>
-        <a class="more" href="https://github.com/HendrikReh/fireshark/blob/master/apps/Fireshark/README.md">Viewer guide <svg class="icon" aria-hidden="true"><use href="#external"/></svg></a>
+        <a class="more" href="https://github.com/HendrikReh/fireshark/blob/v1.0.0/apps/Fireshark/README.md">Viewer guide <svg class="icon" aria-hidden="true"><use href="#external"/></svg></a>
       </div>
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="assets/fireshark-viewer-dark.png">
@@ -100,7 +100,7 @@
     <section class="wrap" id="examples" aria-labelledby="example-title">
       <p class="label">CLI examples</p>
       <h2 id="example-title">Explore a TCP handshake</h2>
-      <p>Try these commands from the <a href="https://github.com/HendrikReh/fireshark/tree/v1.0.0-rc.2/fixtures/smoke">sample captures directory</a> after installing the CLI.</p>
+      <p>Try these commands from the <a href="https://github.com/HendrikReh/fireshark/tree/v1.0.0/fixtures/smoke">sample captures directory</a> after installing the CLI.</p>
       <div class="examples">
         <article>
           <h3>Summary</h3>
@@ -147,17 +147,17 @@ No findings.</pre>
       <div>
         <p class="label">Quick start</p>
         <h2 id="start-title">Get Fireshark</h2>
-        <p><strong>v1.0.0-rc.2 · Apple silicon prerelease</strong></p>
-        <p><a href="https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.2/Fireshark-v1.0.0-rc.2-macOS-arm64.zip">Download the Mac app</a>, unzip it and move <strong>Fireshark.app</strong> to Applications. Requires macOS 26 or newer. On macOS 14 or 15, use <a href="https://github.com/HendrikReh/fireshark/releases/tag/v1.0.0-rc.1">RC1</a>. The Mac app and all three command-line tools are signed with Developer ID and notarized by Apple.</p>
-        <p><a href="https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.2/fireshark-v1.0.0-rc.2-aarch64-apple-darwin.zip">Download the CLI and MCP tools</a> and unpack the ZIP. Keep <code>fireshark</code>, <code>fireshark-mcp</code> and <code>fireshark-collector</code> together on your <code>PATH</code>.</p>
-        <p><a href="https://github.com/HendrikReh/fireshark/releases/download/v1.0.0-rc.2/SHA256SUMS">Checksums</a> · <a href="https://github.com/HendrikReh/fireshark/releases/tag/v1.0.0-rc.2">Release notes</a> · <a href="https://github.com/HendrikReh/fireshark/releases/latest">Latest stable</a></p>
-        <p>Only offline fixtures were tested. <a href="https://github.com/HendrikReh/fireshark/blob/v1.0.0-rc.2/docs/monitoring.md">Live monitoring</a> remains experimental.</p>
+        <p><strong>v1.0.0 · Apple silicon</strong></p>
+        <p><a href="https://github.com/HendrikReh/fireshark/releases/download/v1.0.0/Fireshark-v1.0.0-macOS-arm64.zip">Download the Mac app</a>, unzip it and move <strong>Fireshark.app</strong> to Applications. Requires macOS 26 or newer. On macOS 14 or 15, use <a href="https://github.com/HendrikReh/fireshark/releases/tag/v1.0.0-rc.1">RC1</a>. The Mac app and all three command-line tools are signed with Developer ID and notarized by Apple.</p>
+        <p><a href="https://github.com/HendrikReh/fireshark/releases/download/v1.0.0/fireshark-v1.0.0-aarch64-apple-darwin.zip">Download the CLI and MCP tools</a> and unpack the ZIP. Keep <code>fireshark</code>, <code>fireshark-mcp</code> and <code>fireshark-collector</code> together on your <code>PATH</code>.</p>
+        <p><a href="https://github.com/HendrikReh/fireshark/releases/download/v1.0.0/SHA256SUMS">Checksums</a> · <a href="https://github.com/HendrikReh/fireshark/releases/tag/v1.0.0">Release notes</a></p>
+        <p><a href="https://github.com/HendrikReh/fireshark/blob/v1.0.0/docs/monitoring.md">Live recording</a> is experimental. It was tested with replayed captures, not on a live network.</p>
         <p>The native decoder runs offline. Install <a href="https://www.wireshark.org/">tshark</a> for TCP payload reassembly and TLS certificate extraction.</p>
       </div>
       <div>
         <h3>Build from source</h3>
         <p>Install Git, <a href="https://www.rust-lang.org/tools/install">Rust</a> and the macOS Command Line Tools. The viewer also needs macOS 26, Swift 6.2.3 or later and <code>just</code>.</p>
-        <div class="console"><code>git clone --branch v1.0.0-rc.2 --depth 1 https://github.com/HendrikReh/fireshark.git
+        <div class="console"><code>git clone --branch v1.0.0 --depth 1 https://github.com/HendrikReh/fireshark.git
 cd fireshark
 just viewer
 open target/Fireshark.app
@@ -167,16 +167,16 @@ cd fixtures/smoke
 fireshark summary ppa-tcp-handshake.pcapng</code></div>
         <h3>Connect an AI assistant</h3>
         <p>Set your MCP client’s stdio command to the absolute path of <code>fireshark-mcp</code>. Give your assistant the path to the sample capture and ask it to list the streams and summarize stream 0.</p>
-        <a class="more" href="https://github.com/HendrikReh/fireshark/blob/v1.0.0-rc.2/docs/references/mcp-server.md">MCP setup guide <svg class="icon" aria-hidden="true"><use href="#external"/></svg></a>
+        <a class="more" href="https://github.com/HendrikReh/fireshark/blob/v1.0.0/docs/references/mcp-server.md">MCP setup guide <svg class="icon" aria-hidden="true"><use href="#external"/></svg></a>
       </div>
     </section>
 
     <section class="wrap" id="docs" aria-labelledby="docs-title">
       <h2 id="docs-title">Documentation</h2>
       <div class="guides">
-        <a href="https://github.com/HendrikReh/fireshark/blob/master/docs/stakeholders/user.md">User guide <svg class="icon" aria-hidden="true"><use href="#external"/></svg><span>Commands, filters, and packet detail</span></a>
-        <a href="https://github.com/HendrikReh/fireshark/blob/v1.0.0-rc.2/docs/references/mcp-server.md">MCP reference <svg class="icon" aria-hidden="true"><use href="#external"/></svg><span>Sessions, tools, and example requests</span></a>
-        <a href="https://github.com/HendrikReh/fireshark/blob/v1.0.0-rc.2/docs/stakeholders/developer.md">Developer guide <svg class="icon" aria-hidden="true"><use href="#external"/></svg><span>Rust crates, dissectors, and tests</span></a>
+        <a href="https://github.com/HendrikReh/fireshark/blob/v1.0.0/docs/stakeholders/user.md">User guide <svg class="icon" aria-hidden="true"><use href="#external"/></svg><span>Commands, filters, and packet detail</span></a>
+        <a href="https://github.com/HendrikReh/fireshark/blob/v1.0.0/docs/references/mcp-server.md">MCP reference <svg class="icon" aria-hidden="true"><use href="#external"/></svg><span>Sessions, tools, and example requests</span></a>
+        <a href="https://github.com/HendrikReh/fireshark/blob/v1.0.0/docs/stakeholders/developer.md">Developer guide <svg class="icon" aria-hidden="true"><use href="#external"/></svg><span>Rust crates, dissectors, and tests</span></a>
       </div>
     </section>
   </main>
@@ -184,7 +184,7 @@ fireshark summary ppa-tcp-handshake.pcapng</code></div>
   <footer>
     <div class="wrap">
       <a class="brand" href="#overview"><img src="assets/fireshark-logo.svg" alt="" width="36" height="36">Fireshark</a>
-      <a href="https://github.com/HendrikReh/fireshark/blob/v1.0.0-rc.2/LICENSE">Noncommercial license</a>
+      <a href="https://github.com/HendrikReh/fireshark/blob/v1.0.0/LICENSE">Noncommercial license</a>
       <a href="https://github.com/HendrikReh/fireshark/issues">Issues</a>
       <a href="https://github.com/HendrikReh/fireshark/releases">Releases</a>
     </div>
