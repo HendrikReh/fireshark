@@ -2,8 +2,8 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use std::time::Duration;
 
 use fireshark_core::{
-    ArpLayer, DnsLayer, Frame, HttpLayer, Ipv4Layer, Ipv6Layer, Layer, Packet, PacketSummary,
-    TcpFlags, TcpLayer, TlsClientHelloLayer, UdpLayer,
+    ArpLayer, DnsLayer, EthernetLayer, Frame, HttpLayer, Ipv4Layer, Ipv6Layer, Layer, Packet,
+    PacketSummary, TcpFlags, TcpLayer, TlsClientHelloLayer, UdpLayer,
 };
 
 #[test]
@@ -81,6 +81,36 @@ fn summary_renders_arp_endpoints() {
     assert_eq!(summary.source, "192.168.1.1");
     assert_eq!(summary.destination, "192.168.1.2");
     assert_eq!(summary.protocol, "ARP");
+}
+
+#[test]
+fn summary_uses_ethernet_addresses_only_without_a_network_layer() {
+    let ethernet = |ether_type| {
+        Layer::Ethernet(EthernetLayer {
+            destination: [0xFF; 6],
+            source: [2, 0, 0, 0, 0, 0x10],
+            ether_type,
+        })
+    };
+    let arp = Layer::Arp(ArpLayer {
+        operation: 1,
+        sender_protocol_addr: Ipv4Addr::new(192, 168, 1, 1),
+        target_protocol_addr: Ipv4Addr::new(192, 168, 1, 2),
+    });
+    let frame = Frame::builder().captured_len(60).build().unwrap();
+    let endpoints = |layers| {
+        let summary = PacketSummary::from_packet(&Packet::new(layers, vec![]), &frame);
+        (summary.protocol, summary.source, summary.destination)
+    };
+    let row = |a: &str, b: &str, c: &str| (a.to_string(), b.to_string(), c.to_string());
+    assert_eq!(
+        endpoints(vec![ethernet(0x88E1)]),
+        row("Unknown", "02:00:00:00:00:10", "ff:ff:ff:ff:ff:ff")
+    );
+    assert_eq!(
+        endpoints(vec![ethernet(0x0806), arp]),
+        row("ARP", "192.168.1.1", "192.168.1.2")
+    );
 }
 
 #[test]
