@@ -7,7 +7,7 @@ pub enum Monitor {
     /// Start a bounded worker from an explicit local grant
     Start {
         grant: PathBuf,
-        /// Allow the grant to open a live interface
+        /// Allow the grant to open a live interface (experimental)
         #[arg(long)]
         allow_live: bool,
         /// Separately authorize the configured encrypted packet ring

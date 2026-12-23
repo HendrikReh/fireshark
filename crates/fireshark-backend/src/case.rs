@@ -17,6 +17,7 @@ const RULES_VERSION: &str = "native-audit-1";
 // carried this workspace version.
 const PRE_RC_TOOL: &str = "0.10.0";
 const RC1_TOOL: &str = "1.0.0-rc.1";
+const RC2_TOOL: &str = "1.0.0-rc.2";
 const TOOL_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Debug, Error)]
@@ -358,7 +359,10 @@ impl CaseManifest {
         let supported = matches!(
             (self.schema_version, self.tool_version.as_str()),
             (ETHERNET_SCHEMA, PRE_RC_TOOL)
-                | (SCHEMA_VERSION, PRE_RC_TOOL | RC1_TOOL | TOOL_VERSION)
+                | (
+                    SCHEMA_VERSION,
+                    PRE_RC_TOOL | RC1_TOOL | RC2_TOOL | TOOL_VERSION
+                )
         );
         if !supported || self.rules_version != RULES_VERSION {
             return Err(CaseError::Version);

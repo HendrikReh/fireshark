@@ -137,7 +137,7 @@ bash scripts/package_macos.sh vX.Y.Z --local
 To exercise the same packaging checks on a GitHub macOS runner, select the branch and pass the expected version. For example, run
 
 ```bash
-gh workflow run release.yml --ref master -f tag=v1.0.0-rc.2
+gh workflow run release.yml --ref master -f tag=vX.Y.Z
 ```
 
 Manual runs verify the selected commit using the expected version and the
@@ -265,4 +265,4 @@ fireshark/
 
 ---
 
-**Version:** 1.0.0-rc.2 | **Last updated:** 2026-12-18 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Version:** 1.0.0 | **Last updated:** 2026-12-23 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>

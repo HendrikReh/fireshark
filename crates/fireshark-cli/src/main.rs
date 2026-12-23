@@ -45,7 +45,7 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Control a permission-scoped capture or offline replay
+    /// Replay a capture or record live traffic (experimental) within an explicit grant
     #[command(subcommand)]
     Monitor(monitor::Monitor),
     /// Build, verify and query indexes of immutable capture segments

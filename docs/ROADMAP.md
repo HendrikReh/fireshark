@@ -6,7 +6,7 @@
 
 Give people and assistants the same way to answer that question. An analyst should be able to select a time window, compare an app's behavior with a previous version, examine individual connections and hand a second analyst a reproducible case. A trace from another machine may support only host-level conclusions. Show what was recorded, what was inferred and where coverage ends.
 
-[Fireshark v1.0.0-rc.2](releases/v1.0.0-rc.2.md) is a prerelease with a [native offline viewer](../apps/Fireshark/README.md), indexed history, case verification and opt-in recording. Testing used offline fixtures. Live capture, long-duration energy measurements, sleep and wake, and the base 16 GiB Mac comparison remain open. The following releases describe intended outcomes. Beads tracks work that has started or been reported. Use `bd ready` to list what is open. The planned releases below have no Beads issues yet.
+[Fireshark v1.0.0](releases/v1.0.0.md) is the first stable release. It has a [native offline viewer](../apps/Fireshark/README.md), indexed history and case verification. Live recording is included as an experimental feature. Its [validation](#after-v10--validated-live-recording) remains open. The following releases describe intended outcomes. Beads tracks work that has started or been reported. Use `bd ready` to list what is open. The planned releases below have no Beads issues yet.
 
 | Release | Outcome | Priority |
 |---|---|---|
@@ -14,7 +14,8 @@ Give people and assistants the same way to answer that question. An analyst shou
 | v0.12 | Apple capture import and process attribution | P1 |
 | v0.13 | Indexed local history and large captures | P1 |
 | v1.0 RC2 | Local MCP compatibility across Rust and Swift | P0 |
-| v1.0 | Low-energy monitoring and bounded recording | P1 |
+| v1.0 | Stable offline analysis, with experimental bounded recording | P1 |
+| After v1.0 | Validated live recording | P1 |
 | v1.1 | Persistent investigations in SwiftUI | P1 |
 | v1.2 | Application baselines and optional on-device assistance | P1 |
 | v1.3 | Cancellable MCP tasks and interactive evidence views | P2 |
@@ -65,9 +66,9 @@ Keep the analysis engine, session state and permission checks in Rust. The Mac a
 | Run the [Swift MCP SDK 1.0](https://github.com/modelcontextprotocol/swift-sdk/releases/tag/1.0.0) over local pipes. Check discovery, pagination, process evidence, denied access and session cleanup against a synthetic capture. | `just mcp-swift-test` |
 | Check earlier case exports and both Apple silicon archives using offline fixtures. | The [case tests](../crates/fireshark-cli/tests/case_command.rs) and `scripts/package_macos.sh`. The published archives are checked again after release. |
 
-These checks cover interoperability and evidence preservation. The separate v1.0 recording and hardware gates below remain open.
+These checks cover interoperability and evidence preservation. The [live recording checks](#after-v10--validated-live-recording) remain open.
 
-## v1.0 — Live monitoring
+## v1.0 — Stable offline analysis and experimental recording
 
 The [monitoring branch](monitoring.md) isolates macOS libpcap in a helper and exposes grant-scoped CLI and MCP operations. Offline replay exercises the bounded queue, flow attribution comparison, rotation, pinning and authenticated export. [Offline trials](benchmarks/monitor.md) measure worker overhead and loss. [Repeated replay](benchmarks/monitor-ring.md) showed fewer drops and lower disk writes during rotation. The [recording profile](benchmarks/monitor-writer.md) shows lower burst loss and peak memory at all three sizes. The [paced replay update](benchmarks/monitor-pacing.md) reduced 64-byte input loss. The [stall study](benchmarks/monitor-stalls.md) found fewer input drops after buffering status writes and reusing returned queue slots. The [concurrent recording study](benchmarks/monitor-storage.md) found zero drops across 30.3 million paced frames after grouping SQLite journal writes. The [large-frame burst study](benchmarks/monitor-bursts.md) measured 8.7% more recorded frames and lower median peak memory at both large sizes. The [loaded replay study](benchmarks/monitor-load.md) found 40.1% fewer 64-byte recording losses under CPU pressure and no losses across 60 million 64-byte frames without added load. A [follow-up on recording latency](benchmarks/monitor-latency.md) reduced median peak memory from 22.56 to 17.14 MiB and stored 3.10 million more of 200 million frames. Delivery p95 improved on the external volume and worsened on the internal volume.
 
@@ -79,7 +80,7 @@ The [storage pressure study](benchmarks/monitor-pressure.md) measured 31.7% fewe
 
 [Removing a redundant packet database write](benchmarks/monitor-window.md) reduced p95 window query time from 619 to 28 ms across 24 simultaneous recording groups. Storage rose by 304,528 frames in those groups and fell in separate alternating groups. Single-recorder paced replay remained lossless. Native sync outliers and higher loss publication waits remain under investigation.
 
-Live collector behavior, eight-hour energy and sleep/wake measurements, sustained line rate and a hardware comparison remain release gates. Network Extension metadata is evaluated through optional local reports.
+Live recording shipped as experimental because it has only been tested with replayed captures. Network Extension metadata is evaluated through optional local reports.
 
 Offer two independent retention choices.
 
@@ -89,6 +90,15 @@ Offer two independent retention choices.
 | Rolling packet recording | Selected packets before and after an incident, within the recorded window | Encrypt segments, pin evidence, expire unpinned data and show the actual retained interval. |
 
 Separate kernel capture drops, queue loss, decode failures and expiry. Preserve pinned evidence and show gaps during overload or disk pressure. Verify recovery after rotation, restart, sleep and wake. A single Mac can report only its observation points. Other networks require authorized sensors or imported traces.
+
+## After v1.0 — Validated live recording
+
+These checks were planned as v1.0 release gates. They now decide when the experimental label comes off.
+
+- Record from a real interface and compare the result with an independent capture.
+- Measure eight hours of energy use, and recovery after sleep and wake.
+- Record at a sustained line rate against known counts.
+- Repeat the measurements on a base 16 GiB Mac next to the M4 Pro.
 
 ## v1.1 through v2.0 — Investigation and review
 

@@ -136,7 +136,7 @@ fn replay_accepts_only_known_producer_versions_and_checks_their_evidence() {
             .failure()
             .stderr(contains("unsupported case"));
     }
-    for version in ["0.10.0", "1.0.0-rc.1"] {
+    for version in ["0.10.0", "1.0.0-rc.1", "1.0.0-rc.2"] {
         let mut previous = manifest.clone();
         previous["tool_version"] = version.into();
         verify(&previous).success();
