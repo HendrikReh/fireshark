@@ -26,7 +26,7 @@ fn parse_filter_opt(
     filter: &Option<String>,
 ) -> Result<Option<fireshark_filter::CompiledFilter>, ErrorData> {
     match filter {
-        Some(f) => fireshark_filter::compile(f)
+        Some(f) => fireshark_filter::compile_known(f)
             .map(Some)
             .map_err(|e| ErrorData::invalid_params(format!("invalid filter: {e}"), None)),
         None => Ok(None),

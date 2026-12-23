@@ -1,6 +1,6 @@
 use fireshark_core::{DecodedFrame, Frame};
 use fireshark_dissectors::decode_packet;
-use fireshark_filter::{compile, matches, unknown_field_names};
+use fireshark_filter::{compile, compile_known, matches, unknown_field_names};
 
 #[test]
 fn compiled_filter_api_matches_decoded_frame() {
@@ -37,4 +37,14 @@ fn known_fields_produce_no_warnings() {
     let filter = compile("tcp.srcport == 80 and ip.dst == 10.0.0.1").unwrap();
     let unknown = unknown_field_names(&filter);
     assert!(unknown.is_empty());
+}
+
+#[test]
+fn compile_known_names_the_unknown_field() {
+    assert!(compile_known("tcp.srcport == 80 and not dns").is_ok());
+    let error = compile_known("tcp and tcp.srport == 80").unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "filter error: unknown field 'tcp.srport' at position 8"
+    );
 }

@@ -19,7 +19,7 @@ This crate defines the foundational types that all other fireshark crates depend
 - **`StreamMetadata`** — per-stream statistics: packet count, byte count, first/last seen timestamps
 - **`StreamTracker`** — assigns monotonic IDs to UDP tuples and successive TCP connections, preserving statistics for each connection
 - **`PacketSummary`** — one-line summary with protocol, endpoints, ports, timestamp, and length
-- **`DecodeIssue`** — structured error with kind (truncated/malformed/checksum mismatch) and byte offset. `DecodeIssueKind::ChecksumMismatch` is produced when IPv4 header, TCP, or UDP checksums fail validation (zero checksums from NIC offload are skipped)
+- **`DecodeIssue`** — structured error with kind (truncated/malformed/checksum mismatch) and byte offset. `DecodeIssueKind::ChecksumMismatch` is produced when IPv4 header, TCP, UDP, ICMP or ICMPv6 checksums fail validation (zero and offloaded checksums are skipped)
 
 ## Layer Types
 
@@ -33,7 +33,7 @@ Each protocol has a plain struct with public fields:
 | `Ipv6Layer` | source, destination, next_header, traffic_class, flow_label, hop_limit |
 | `TcpLayer` | ports, seq, ack, data_offset, flags (`TcpFlags`), window |
 | `UdpLayer` | ports, length |
-| `IcmpLayer` | type, code, detail (`IcmpDetail`) |
+| `IcmpLayer` | v6, type, code, detail (`IcmpDetail`) |
 | `DnsLayer` | transaction_id, is_response, opcode, rcode, question_count, answer_count, query_name, query_type, answers |
 | `DnsAnswer` | name, record_type, ttl, data (`DnsAnswerData`) |
 | `DnsAnswerData` | A (IPv4), Aaaa (IPv6), Other (raw bytes) |

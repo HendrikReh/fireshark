@@ -260,7 +260,7 @@ fn resolve_layer_field<'a>(field: &str, decoded: &'a DecodedFrame) -> Option<Fie
     None
 }
 
-/// All recognized field names. Used by [`crate::validate_field_names`] to
+/// All recognized field names. Used by [`crate::unknown_field_names`] to
 /// detect typos in filter expressions.
 pub(crate) const KNOWN_FIELDS: &[&str] = &[
     "frame.len",

@@ -4,7 +4,7 @@ Protocol decoders for the fireshark packet analyzer.
 
 ## Overview
 
-Decodes raw Ethernet frames into structured, typed protocol layers. Each dissector validates headers, extracts fields per RFC, validates checksums (IPv4 header, TCP, UDP), and reports decode issues (truncation, malformation, checksum mismatch) instead of panicking. Zero checksums (common with NIC offload) are skipped.
+Decodes raw Ethernet frames into structured, typed protocol layers. Each dissector validates headers, extracts fields per RFC, validates checksums (IPv4 header, TCP, UDP, ICMP, ICMPv6), and reports decode issues (truncation, malformation, checksum mismatch) instead of panicking. Zero checksums (common with NIC offload) are skipped.
 
 ## Supported Protocols
 
@@ -16,7 +16,7 @@ Decodes raw Ethernet frames into structured, typed protocol layers. Each dissect
 | IPv6 | addresses, next header, hop limit, traffic class, flow label |
 | TCP | ports, seq, ack, flags (SYN/ACK/FIN/RST/PSH/URG/ECE/CWR), window, data offset |
 | UDP | ports, length |
-| ICMP | type, code, typed detail (echo request/reply, destination unreachable) |
+| ICMP | type, code, typed detail (echo request/reply, destination unreachable, ICMPv6 packet too big) |
 | DNS | transaction ID, query/response, opcode, question count, answer count, query name, query type, A/AAAA answer records |
 | TLS ClientHello | record version, client version, cipher suites, compression methods, SNI, ALPN, supported versions, signature algorithms, key share groups |
 | TLS ServerHello | record version, server version, cipher suite, compression method, selected version, ALPN, key share group |
@@ -50,7 +50,7 @@ Layer byte spans are tracked alongside layers for hex dump coloring.
 
 - `DecodeError::Truncated` — buffer too short for the protocol header
 - `DecodeError::Malformed` — header fields are invalid (wrong version, bad IHL, etc.)
-- `DecodeIssueKind::ChecksumMismatch` — IPv4 header, TCP, or UDP checksum does not match computed value (zero checksums from NIC offload are skipped)
+- `DecodeIssueKind::ChecksumMismatch` — IPv4 header, TCP, UDP, ICMP or ICMPv6 checksum does not match computed value (skipped for zero checksums, checksums left to the network card, fragments and packets cut by the recording)
 
 Decode errors at inner layers are captured as `DecodeIssue` on the packet, not propagated as `Err`. Use `CaptureDecoder` or `decode_frame` for mixed-link captures. Unsupported links, truncated link headers and contradictory IP families return an error for that record.
 

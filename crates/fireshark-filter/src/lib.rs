@@ -16,14 +16,26 @@ pub fn compile(input: &str) -> Result<CompiledFilter, FilterError> {
     parse(input).map(CompiledFilter)
 }
 
+/// Compile a filter that someone typed. Unlike [`compile`], this rejects unknown
+/// field names, which would otherwise silently match nothing.
+pub fn compile_known(input: &str) -> Result<CompiledFilter, FilterError> {
+    let filter = compile(input)?;
+    match unknown_field_names(&filter).first() {
+        Some(name) => Err(FilterError::new(
+            format!("unknown field '{name}'"),
+            input.find(name.as_str()).unwrap_or(0),
+        )),
+        None => Ok(filter),
+    }
+}
+
 pub fn matches(filter: &CompiledFilter, decoded: &fireshark_core::DecodedFrame) -> bool {
     evaluate(&filter.0, decoded)
 }
 
 /// Return any unrecognized field names in the filter expression.
 ///
-/// Useful for warning users about potential typos. Returns an empty vec
-/// if all field names are known.
+/// Returns an empty vec if all field names are known.
 pub fn unknown_field_names(filter: &CompiledFilter) -> Vec<String> {
     let mut unknown = Vec::new();
     collect_field_names(&filter.0, &mut unknown);

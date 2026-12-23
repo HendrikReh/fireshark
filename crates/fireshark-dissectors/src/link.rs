@@ -17,12 +17,30 @@ pub enum CaptureDecodeError {
 #[derive(Default)]
 pub struct CaptureDecoder {
     hellos: HelloJoiner,
+    profile: DecodeProfile,
+}
+
+impl CaptureDecoder {
+    /// Report checksums as v1.0.0 and earlier did: also for packets cut by the
+    /// recording or left to the network card, and never for ICMP. Used only
+    /// when verifying cases exported by those versions.
+    pub fn with_v1_0_checksums() -> Self {
+        Self {
+            profile: DecodeProfile::OldChecksums,
+            ..Self::default()
+        }
+    }
+
+    /// Decode one frame like [`decode_frame`], with this decoder's checksum reports.
+    pub fn decode_alone(&self, frame: &Frame) -> Result<Packet, CaptureDecodeError> {
+        decode_with_buffers(frame, Vec::new(), Vec::new(), self.profile)
+    }
 }
 
 impl FrameDecoder for CaptureDecoder {
     type Error = CaptureDecodeError;
     fn decode(&mut self, frame: &Frame) -> Result<Packet, Self::Error> {
-        let mut packet = decode_frame(frame)?;
+        let mut packet = self.decode_alone(frame)?;
         self.hellos.observe(frame, &mut packet);
         Ok(packet)
     }
@@ -31,14 +49,14 @@ impl FrameDecoder for CaptureDecoder {
 /// Decode one frame on its own. A TLS hello that continues in the next
 /// segment is reported as truncated. [`CaptureDecoder`] joins it instead.
 pub fn decode_frame(frame: &Frame) -> Result<Packet, CaptureDecodeError> {
-    decode_with_buffers(frame, Vec::new(), Vec::new())
+    decode_with_buffers(frame, Vec::new(), Vec::new(), DecodeProfile::Current)
 }
 
 /// Decode into reusable layer storage. On failure the packet is empty.
 #[inline]
 pub fn decode_frame_into(frame: &Frame, packet: &mut Packet) -> Result<(), CaptureDecodeError> {
     let (layers, spans) = packet.take_layer_buffers();
-    *packet = decode_with_buffers(frame, layers, spans)?;
+    *packet = decode_with_buffers(frame, layers, spans, DecodeProfile::Current)?;
     Ok(())
 }
 
@@ -46,17 +64,13 @@ fn decode_with_buffers(
     frame: &Frame,
     layers: Vec<Layer>,
     spans: Vec<LayerSpan>,
+    profile: DecodeProfile,
 ) -> Result<Packet, CaptureDecodeError> {
     let bytes = frame.data();
     let link = frame.origin().map_or(1, |o| o.interface.link_type);
     let (version, offset) = match link {
         1 => {
-            return Ok(decode_ethernet(
-                bytes,
-                DecodeProfile::Current,
-                layers,
-                spans,
-            )?);
+            return Ok(decode_ethernet(bytes, profile, layers, spans)?);
         }
         // NULL uses the capturing host's byte order. LOOP uses network order.
         0 | 108 => {
@@ -87,6 +101,7 @@ fn decode_with_buffers(
                 frame.original_len().saturating_sub(bytes.len()),
                 layers,
                 spans,
+                profile,
             )?);
         }
         ppp::LINK_TYPE | ppp::HDLC_LINK_TYPE => match ppp::parse(bytes)? {
@@ -114,11 +129,6 @@ fn decode_with_buffers(
         _ => return Err(DecodeError::Malformed("invalid raw IP version").into()),
     };
     Ok(network_packet(
-        payload,
-        kind,
-        offset,
-        layers,
-        spans,
-        DecodeProfile::Current,
+        payload, kind, offset, layers, spans, profile,
     ))
 }

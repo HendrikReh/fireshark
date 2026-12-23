@@ -223,6 +223,7 @@ pub(crate) fn decode(
     missing: usize,
     mut layers: Vec<Layer>,
     mut spans: Vec<LayerSpan>,
+    profile: DecodeProfile,
 ) -> Result<Packet, DecodeError> {
     let capture = if has_radiotap {
         radiotap(bytes)?
@@ -277,7 +278,7 @@ pub(crate) fn decode(
             range.start,
             layers,
             spans,
-            DecodeProfile::Current,
+            profile,
         ),
         None => Packet::with_spans(layers, issues, spans),
     })

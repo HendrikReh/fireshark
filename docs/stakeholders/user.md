@@ -393,7 +393,14 @@ for session-based handoff.
 
 ### Checksum Validation
 
-Fireshark validates IPv4 header, TCP, and UDP checksums during dissection. If a checksum does not match the computed value, a `ChecksumMismatch` decode issue is recorded on the packet. Zero checksums (common when NIC offload is enabled, meaning the checksum was computed by hardware after capture) are skipped — they are not flagged as errors.
+Fireshark validates IPv4 header, TCP, UDP, ICMP and ICMPv6 checksums during dissection. If a checksum does not match the computed value, a `ChecksumMismatch` decode issue is recorded on the packet. Zero checksums (common when NIC offload is enabled, meaning the checksum was computed by hardware after capture) are skipped — they are not flagged as errors.
+
+Two more cases are not reported, because the capture cannot show whether the checksum was right:
+
+- The recording cut the packet short. It gets a `Truncated` issue instead.
+- The recording computer sent the packet and left the checksum to its network card. Such packets hold only the sum of the addresses, protocol and length.
+
+Versions up to 1.0.0 reported both as mismatches and did not check ICMP. Cases exported by those versions still verify.
 
 Checksum issues appear in the `issues` command output and in `detail` view decode issue indicators.
 
@@ -473,7 +480,7 @@ fireshark summary capture.pcap -f "tcp and port 443"
 
 ## Display Filters
 
-Fireshark supports a Wireshark-style display filter language. Pass a filter expression with the `-f` flag on the summary command.
+Fireshark supports a Wireshark-style display filter language. Pass a filter expression with the `-f` flag on the summary command. A misspelled field name is an error, not an empty result.
 
 ### Protocol Presence
 
@@ -762,7 +769,7 @@ Each decoded protocol layer is shown with all extracted fields:
 - **IPv6** -- source, destination, next header, hop limit, traffic class, flow label
 - **TCP** -- ports, sequence, acknowledgment, flags (SYN/ACK/FIN/RST/PSH/URG/ECE/CWR), window, data offset
 - **UDP** -- ports, length
-- **ICMP** -- type (with name), code, and type-specific detail (echo ID/seq, next hop MTU)
+- **ICMP** -- type (with name), code, and type-specific detail (echo ID/seq, next hop MTU, ICMPv6 packet too big MTU)
 - **DNS** -- transaction ID, query/response, opcode, question count, answer count, query name, query type, A/AAAA answer records
 - **TLS ClientHello** -- record version, client version, cipher suites, SNI, ALPN, supported versions, signature algorithms, key share groups
 - **TLS ServerHello** -- record version, server version, cipher suite, selected version, ALPN, key share group

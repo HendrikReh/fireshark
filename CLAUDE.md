@@ -60,7 +60,7 @@ Each protocol dissector in `fireshark-dissectors/src/` follows this structure:
 1. Module-level constants (`ETHER_TYPE`, `IP_PROTOCOL`, `MIN_HEADER_LEN`)
 2. A `parse(bytes: &[u8], ...)` function that validates and decodes
 3. Explicit bounds checks before every slice access
-4. Returns `DecodeError::Truncated` for short buffers, `DecodeError::Malformed` for invalid fields. Checksum failures produce `DecodeIssueKind::ChecksumMismatch` (zero checksums from NIC offload are skipped)
+4. Returns `DecodeError::Truncated` for short buffers, `DecodeError::Malformed` for invalid fields. Checksum failures produce `DecodeIssueKind::ChecksumMismatch` (zero and offloaded checksums, fragments and packets cut by the recording are skipped)
 5. `link.rs` selects the link-layer dissector by the declared capture link type, never by inspecting bytes. Network-layer dissectors (IPv4, IPv6) return `NetworkPayload` with payload slice and offset
 6. Link/transport-layer dissectors return `Layer` directly
 7. Application-layer dissectors use port-based (DNS on UDP 53) or heuristic dispatch (TLS on any TCP port via record header inspection, HTTP on any TCP port via ASCII signature heuristic)
@@ -92,7 +92,7 @@ Native dissectors own the packet facts fireshark reasons over. tshark owns bread
 
 **Keep native** — the control plane:
 - Ethernet, 802.11 MAC header, ARP, IPv4 base header, IPv6 base header, TCP base header, UDP, ICMP common fields
-- Checksum validation (IPv4, TCP, UDP)
+- Checksum validation (IPv4, TCP, UDP, ICMP, ICMPv6)
 - Layer byte spans for hex dump coloring
 - Typed fields that drive display filters (`tcp.flags.syn`, `dns.qname`, `tls.sni`)
 - Stream identity (`StreamKey` from IP+port, `StreamTracker` metadata)
