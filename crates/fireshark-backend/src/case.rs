@@ -2,7 +2,8 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use fireshark_core::{DecodedFrame, Layer, StreamTracker};
+use fireshark_core::{DecodeIssueKind, DecodedFrame, Frame, FrameDecoder, Packet, StreamTracker};
+use fireshark_dissectors::{CaptureDecodeError, CaptureDecoder};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -18,7 +19,11 @@ const RULES_VERSION: &str = "native-audit-1";
 const PRE_RC_TOOL: &str = "0.10.0";
 const RC1_TOOL: &str = "1.0.0-rc.1";
 const RC2_TOOL: &str = "1.0.0-rc.2";
+const V1_0_TOOL: &str = "1.0.0";
 const TOOL_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Versions that also reported checksums of cut and offloaded packets, and
+/// never those of ICMP.
+const OLD_CHECKSUM_TOOLS: [&str; 4] = [PRE_RC_TOOL, RC1_TOOL, RC2_TOOL, V1_0_TOOL];
 
 #[derive(Debug, Error)]
 pub enum CaseError {
@@ -128,27 +133,10 @@ pub struct CaseVerification {
     pub findings: Vec<CaseFinding>,
 }
 
-/// Rebuild the old analysis from retained bytes only if interface scoping, QUIC
-/// dissection or joined TLS hellos could have changed the results. Always leave the active
-/// analysis intact, including for a long-lived MCP session.
-fn legacy_input(capture: &AnalyzedCapture) -> Result<Cow<'_, AnalyzedCapture>, CaseError> {
-    let needs_replay = capture.packets().iter().any(|decoded| {
-        let packet = decoded.packet();
-        decoded
-            .frame()
-            .origin()
-            .is_some_and(|o| o.section_id != 0 || o.interface_id != 0)
-            || packet.hello_part().is_some()
-            || match packet.layers().last() {
-                Some(Layer::Quic(_)) => true,
-                // A failed QUIC decode leaves the UDP layer and a decode issue.
-                Some(Layer::Udp(_)) => !packet.issues().is_empty(),
-                _ => false,
-            }
-    });
-    if !needs_replay {
-        return Ok(Cow::Borrowed(capture));
-    }
+/// Rebuild the old analysis from retained bytes, before interface scoping, QUIC
+/// dissection, joined TLS hellos and the current checksum rules. Always leave the
+/// active analysis intact, including for a long-lived MCP session.
+fn legacy_input(capture: &AnalyzedCapture) -> Result<AnalyzedCapture, CaseError> {
     let mut tracker = StreamTracker::new();
     let mut packets = Vec::with_capacity(capture.packet_count());
     for decoded in capture.packets() {
@@ -165,7 +153,48 @@ fn legacy_input(capture: &AnalyzedCapture) -> Result<Cow<'_, AnalyzedCapture>, C
     let mut result = AnalyzedCapture::from_packets_with_tracker(packets, tracker);
     result.source.clone_from(&capture.source);
     result.decode_failures.clone_from(&capture.decode_failures);
-    Ok(Cow::Owned(result))
+    Ok(result)
+}
+
+/// Decode the retained packets again, keeping their stream IDs.
+fn redecode(
+    capture: &AnalyzedCapture,
+    mut decode: impl FnMut(&Frame) -> Result<Packet, CaptureDecodeError>,
+) -> Result<AnalyzedCapture, CaseError> {
+    let packets = capture
+        .packets()
+        .iter()
+        .map(|decoded| {
+            let packet = decode(decoded.frame()).map_err(|_| CaseError::Replay)?;
+            Ok(DecodedFrame::new(decoded.frame().clone(), packet)
+                .with_stream_id(decoded.stream_id()))
+        })
+        .collect::<Result<_, CaseError>>()?;
+    let mut result = AnalyzedCapture::from_packets_with_tracker(packets, capture.tracker().clone());
+    result.source.clone_from(&capture.source);
+    result.decode_failures.clone_from(&capture.decode_failures);
+    Ok(result)
+}
+
+/// Whether a manifest reports other checksum mismatches than this analysis.
+fn checksums_differ(capture: &AnalyzedCapture, frames: &[CaseFrame]) -> bool {
+    let kind = DecodeIssueKind::ChecksumMismatch;
+    let label = kind.to_string();
+    let current: HashMap<_, _> = capture
+        .packets()
+        .iter()
+        .filter_map(|p| {
+            let issues = p.packet().issues().iter();
+            let count = issues.filter(|i| *i.kind() == kind).count();
+            Some((p.frame().origin()?.frame_number, count))
+        })
+        .collect();
+    frames.iter().any(|row| {
+        let saved = row.issues.iter().filter(|i| i.kind == label).count();
+        current
+            .get(&row.frame.frame_number)
+            .is_some_and(|&count| count != saved)
+    })
 }
 
 /// Reproduce the analysis of schema 2 builds that decoded each segment on its
@@ -173,6 +202,7 @@ fn legacy_input(capture: &AnalyzedCapture) -> Result<Cow<'_, AnalyzedCapture>, C
 fn before_joined_hellos<'a>(
     capture: &'a AnalyzedCapture,
     frames: &[CaseFrame],
+    decoder: &CaptureDecoder,
 ) -> Result<Cow<'a, AnalyzedCapture>, CaseError> {
     let split: HashMap<_, _> = capture
         .packets()
@@ -187,20 +217,7 @@ fn before_joined_hellos<'a>(
     }) {
         return Ok(Cow::Borrowed(capture));
     }
-    let packets = capture
-        .packets()
-        .iter()
-        .map(|decoded| {
-            let packet = fireshark_dissectors::decode_frame(decoded.frame())
-                .map_err(|_| CaseError::Replay)?;
-            Ok(DecodedFrame::new(decoded.frame().clone(), packet)
-                .with_stream_id(decoded.stream_id()))
-        })
-        .collect::<Result<_, CaseError>>()?;
-    let mut result = AnalyzedCapture::from_packets_with_tracker(packets, capture.tracker().clone());
-    result.source.clone_from(&capture.source);
-    result.decode_failures.clone_from(&capture.decode_failures);
-    Ok(Cow::Owned(result))
+    redecode(capture, |frame| decoder.decode_alone(frame)).map(Cow::Owned)
 }
 
 /// Link types that schema 2 builds recorded as unsupported before Wi-Fi and
@@ -213,10 +230,9 @@ fn before_added_links<'a>(
     frames: &[CaseFrame],
 ) -> Result<Cow<'a, AnalyzedCapture>, CaseError> {
     let unsupported = |frame: &FrameReference| {
-        ADDED_LINKS.contains(&frame.link_type).then(|| {
-            fireshark_dissectors::CaptureDecodeError::UnsupportedLinkType(frame.link_type)
-                .to_string()
-        })
+        ADDED_LINKS
+            .contains(&frame.link_type)
+            .then(|| CaptureDecodeError::UnsupportedLinkType(frame.link_type).to_string())
     };
     if !frames
         .iter()
@@ -249,6 +265,14 @@ fn before_added_links<'a>(
 
 impl CaseManifest {
     pub fn export(capture: &AnalyzedCapture, query: CaseQuery) -> Result<Self, CaseError> {
+        if let Some(filter) = &query.filter {
+            fireshark_filter::compile_known(filter)?;
+        }
+        Self::build(capture, query)
+    }
+
+    /// Verification also accepts the unknown filter fields that older versions saved.
+    fn build(capture: &AnalyzedCapture, query: CaseQuery) -> Result<Self, CaseError> {
         let source = capture.source.as_ref().ok_or(CaseError::MissingSource)?;
         if let Some(profile) = &query.profile
             && !VALID_PROFILES.contains(&profile.as_str())
@@ -356,14 +380,13 @@ impl CaseManifest {
     }
 
     pub fn verify(&self, capture: &AnalyzedCapture) -> Result<CaseVerification, CaseError> {
-        let supported = matches!(
-            (self.schema_version, self.tool_version.as_str()),
-            (ETHERNET_SCHEMA, PRE_RC_TOOL)
-                | (
-                    SCHEMA_VERSION,
-                    PRE_RC_TOOL | RC1_TOOL | RC2_TOOL | TOOL_VERSION
-                )
-        );
+        let tool = self.tool_version.as_str();
+        let old_checksums = OLD_CHECKSUM_TOOLS.contains(&tool);
+        let supported = match self.schema_version {
+            ETHERNET_SCHEMA => tool == PRE_RC_TOOL,
+            SCHEMA_VERSION => old_checksums || tool == TOOL_VERSION,
+            _ => false,
+        };
         if !supported || self.rules_version != RULES_VERSION {
             return Err(CaseError::Version);
         }
@@ -371,14 +394,21 @@ impl CaseManifest {
         if source.sha256 != self.source_sha256 || source.bytes != self.source_bytes {
             return Err(CaseError::SourceChanged);
         }
-        let separate;
+        let (checksums, separate);
         let input = if self.schema_version == ETHERNET_SCHEMA {
-            legacy_input(capture)?
+            Cow::Owned(legacy_input(capture)?)
         } else {
-            separate = before_joined_hellos(capture, &self.frames)?;
+            let mut decoder = CaptureDecoder::default();
+            checksums = if old_checksums && checksums_differ(capture, &self.frames) {
+                decoder = CaptureDecoder::with_v1_0_checksums();
+                Cow::Owned(redecode(capture, |frame| decoder.decode(frame))?)
+            } else {
+                Cow::Borrowed(capture)
+            };
+            separate = before_joined_hellos(&checksums, &self.frames, &decoder)?;
             before_added_links(&separate, &self.frames)?
         };
-        let mut replay = Self::export(&input, self.query.clone())?;
+        let mut replay = Self::build(&input, self.query.clone())?;
         // Compare with the validated producer label while recomputing
         // all evidence, including the original rule set and source digest.
         replay.tool_version.clone_from(&self.tool_version);

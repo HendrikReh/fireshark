@@ -16,10 +16,24 @@ pub struct TcpFlags {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IcmpDetail {
-    EchoRequest { identifier: u16, sequence: u16 },
-    EchoReply { identifier: u16, sequence: u16 },
-    DestinationUnreachable { next_hop_mtu: u16 },
-    Other { rest_of_header: u32 },
+    EchoRequest {
+        identifier: u16,
+        sequence: u16,
+    },
+    EchoReply {
+        identifier: u16,
+        sequence: u16,
+    },
+    DestinationUnreachable {
+        next_hop_mtu: u16,
+    },
+    /// ICMPv6 only.
+    PacketTooBig {
+        mtu: u32,
+    },
+    Other {
+        rest_of_header: u32,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,6 +121,8 @@ pub struct UdpLayer {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IcmpLayer {
+    /// ICMPv6, which numbers its types differently.
+    pub v6: bool,
     pub type_: u8,
     pub code: u8,
     pub detail: Option<IcmpDetail>,

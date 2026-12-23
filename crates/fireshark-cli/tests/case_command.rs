@@ -231,6 +231,61 @@ fn replay_accepts_cases_that_reported_split_hellos_as_truncated() {
     verify(&current).success();
 }
 
+/// The manifest was exported by the published v1.0.0.
+#[test]
+fn replay_accepts_cases_with_the_old_checksum_reports() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = support::repo_root().join("fixtures/smoke/checksums.pcap");
+    let file = dir.path().join("manifest.json");
+    let old: Value = serde_json::from_slice(include_bytes!(
+        "../../../fixtures/smoke/checksums-v1.0.0.json"
+    ))
+    .unwrap();
+    assert_eq!(old["frames"][2]["issues"][0]["kind"], "Checksum mismatch");
+    let verify = |manifest: &Value| {
+        fs::write(&file, serde_json::to_vec(manifest).unwrap()).unwrap();
+        case().arg("verify").arg(&source).arg(&file).assert()
+    };
+    verify(&old).success();
+    let mut first = old.clone();
+    first["schema_version"] = 1.into();
+    first["tool_version"] = "0.10.0".into();
+    verify(&first).success();
+    // Every checksum must be reported the same way.
+    let mut mixed = old.clone();
+    mixed["frames"][2]["issues"] = serde_json::json!([]);
+    verify(&mixed).failure().stderr(contains("replay"));
+    // Older versions also saved filters with unknown fields.
+    let mut unknown = old.clone();
+    unknown["query"]["filter"] = "tcp.prot == 5".into();
+    for row in unknown["frames"].as_array_mut().unwrap() {
+        row["matches_filter"] = false.into();
+    }
+    verify(&unknown).success();
+
+    let current = dir.path().join("current.json");
+    let export = |filter: &str| {
+        let args = ["--filter", filter];
+        case()
+            .arg("export")
+            .arg(&source)
+            .arg(&current)
+            .args(args)
+            .assert()
+    };
+    export("tcp.prot == 5")
+        .failure()
+        .stderr(contains("unknown field"));
+    export("ip or ipv6").success();
+    let current: Value = serde_json::from_slice(&fs::read(&current).unwrap()).unwrap();
+    assert_eq!(current["frames"][2]["issues"], serde_json::json!([]));
+    assert_eq!(
+        current["frames"][8]["issues"][0]["kind"],
+        "Checksum mismatch"
+    );
+    verify(&current).success();
+}
+
 #[test]
 fn round_trip_is_reproducible_and_never_overwrites_sources() {
     let temp = tempfile::tempdir().unwrap();

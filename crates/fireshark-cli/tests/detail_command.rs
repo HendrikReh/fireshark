@@ -244,3 +244,24 @@ fn failures_are_sentences_with_their_cause() {
         .code(1)
         .stderr("error: filter error: unexpected end of expression at position 7\n");
 }
+
+#[test]
+fn icmpv6_messages_use_their_own_type_names() {
+    for (packet, expected) in [
+        ("8", "Type: 8 (Echo Request)"),
+        ("11", "Type: 128 (Echo Request)"),
+        ("13", "Type: 1 (Destination Unreachable)"),
+        ("14", "MTU: 1280"),
+        ("15", "Type: 3 (Time Exceeded)"),
+        ("16", "Type: 135 (Neighbor Solicitation)"),
+    ] {
+        Command::cargo_bin("fireshark")
+            .unwrap()
+            .arg("detail")
+            .arg(support::repo_root().join("fixtures/smoke/checksums.pcap"))
+            .arg(packet)
+            .assert()
+            .success()
+            .stdout(predicates::str::contains(expected));
+    }
+}

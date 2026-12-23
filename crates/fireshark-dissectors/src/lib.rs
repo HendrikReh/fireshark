@@ -29,7 +29,9 @@ pub use error::DecodeError;
 
 use std::net::{Ipv4Addr, Ipv6Addr};
 
-use fireshark_core::{CleartextObservation, DecodeIssue, Layer, LayerSpan, Packet};
+use fireshark_core::{
+    CleartextObservation, DecodeIssue, DecodeIssueKind, Layer, LayerSpan, Packet,
+};
 
 /// Internal result from network-layer dissectors (IPv4, IPv6).
 ///
@@ -60,9 +62,13 @@ pub(crate) struct NetworkPayload<'a> {
     pub(crate) is_fragmented: bool,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum DecodeProfile {
+    #[default]
     Current,
+    /// Checksums as reported up to v1.0.0. See [`CaptureDecoder::with_v1_0_checksums`].
+    OldChecksums,
+    /// Before QUIC was introduced. Includes the old checksum reports.
     LegacyEthernet,
 }
 
@@ -218,8 +224,9 @@ fn locate_checksum(protocol: u8, transport_bytes: &[u8]) -> Option<u16> {
         return None;
     }
     let checksum_offset = match protocol {
-        6 => 16, // TCP
-        17 => 6, // UDP
+        tcp::IP_PROTOCOL => 16,
+        udp::IP_PROTOCOL => 6,
+        icmp::IPV4_PROTOCOL | icmp::IPV6_PROTOCOL => 2,
         _ => return None,
     };
     if transport_bytes.len() < checksum_offset + 2 {
@@ -229,6 +236,13 @@ fn locate_checksum(protocol: u8, transport_bytes: &[u8]) -> Option<u16> {
         transport_bytes[checksum_offset],
         transport_bytes[checksum_offset + 1],
     ]))
+}
+
+fn fold(mut sum: u32) -> u32 {
+    while sum > 0xFFFF {
+        sum = (sum & 0xFFFF) + (sum >> 16);
+    }
+    sum
 }
 
 /// Fold and verify a ones' complement checksum sum.
@@ -248,21 +262,20 @@ fn verify_ones_complement(
         };
         s += word as u32;
     }
-    while s > 0xFFFF {
-        s = (s & 0xFFFF) + (s >> 16);
-    }
-    if s != 0xFFFF {
+    if fold(s) != 0xFFFF {
         issues.push(DecodeIssue::checksum_mismatch(transport_offset));
     }
 }
 
-/// Validate TCP or UDP checksum using the IPv4 pseudo-header.
+/// Validate a TCP or UDP checksum using the IPv4 pseudo-header, or an ICMP
+/// checksum, which has none.
 fn validate_transport_checksum_v4(
     source: Ipv4Addr,
     destination: Ipv4Addr,
     protocol: u8,
     transport_bytes: &[u8],
     transport_offset: usize,
+    profile: DecodeProfile,
     issues: &mut Vec<DecodeIssue>,
 ) {
     let Some(checksum) = locate_checksum(protocol, transport_bytes) else {
@@ -275,18 +288,23 @@ fn validate_transport_checksum_v4(
         return;
     }
     let mut sum: u32 = 0;
-    let src = source.octets();
-    let dst = destination.octets();
-    sum += u16::from_be_bytes([src[0], src[1]]) as u32;
-    sum += u16::from_be_bytes([src[2], src[3]]) as u32;
-    sum += u16::from_be_bytes([dst[0], dst[1]]) as u32;
-    sum += u16::from_be_bytes([dst[2], dst[3]]) as u32;
-    sum += protocol as u32;
-    sum += transport_bytes.len() as u32;
+    if protocol != icmp::IPV4_PROTOCOL {
+        let src = source.octets();
+        let dst = destination.octets();
+        sum += u16::from_be_bytes([src[0], src[1]]) as u32;
+        sum += u16::from_be_bytes([src[2], src[3]]) as u32;
+        sum += u16::from_be_bytes([dst[0], dst[1]]) as u32;
+        sum += u16::from_be_bytes([dst[2], dst[3]]) as u32;
+        sum += protocol as u32;
+        sum += transport_bytes.len() as u32;
+        if left_to_network_card(sum, checksum, profile) {
+            return;
+        }
+    }
     verify_ones_complement(sum, transport_bytes, transport_offset, issues);
 }
 
-/// Validate TCP or UDP checksum using the IPv6 pseudo-header (RFC 8200 §8.1).
+/// Validate a TCP, UDP or ICMPv6 checksum using the IPv6 pseudo-header (RFC 8200 §8.1).
 ///
 /// Pseudo-header: src (16) + dst (16) + upper-layer length (4) + zeros (3) + next-header (1).
 ///
@@ -299,6 +317,7 @@ fn validate_transport_checksum_v6(
     protocol: u8,
     transport_bytes: &[u8],
     transport_offset: usize,
+    profile: DecodeProfile,
     issues: &mut Vec<DecodeIssue>,
 ) {
     let Some(checksum) = locate_checksum(protocol, transport_bytes) else {
@@ -325,7 +344,16 @@ fn validate_transport_checksum_v6(
     sum += len & 0xFFFF;
     // Next header (protocol) in the low byte of the last 32-bit word
     sum += protocol as u32;
+    if left_to_network_card(sum, checksum, profile) {
+        return;
+    }
     verify_ones_complement(sum, transport_bytes, transport_offset, issues);
+}
+
+/// With checksum offload, a packet captured on the sending host holds only the
+/// sum of the pseudo-header. The network card fills in the rest afterwards.
+fn left_to_network_card(pseudo_header: u32, checksum: u16, profile: DecodeProfile) -> bool {
+    profile == DecodeProfile::Current && fold(pseudo_header) == u32::from(checksum)
 }
 
 fn append_network_layer(
@@ -351,18 +379,23 @@ fn append_network_layer(
                 offset: layer_offset,
                 len: payload_offset - layer_offset,
             };
-            // Skip checksum validation only when this packet carries an
-            // incomplete upper-layer payload. Atomic IPv6 fragments are
-            // processed in isolation and still validate checksums.
-            let checksum_addrs: Option<ChecksumAddrs> = if is_fragmented {
-                None
-            } else {
-                match &layer {
-                    Layer::Ipv4(ipv4) => Some(ChecksumAddrs::V4(ipv4.source, ipv4.destination)),
-                    Layer::Ipv6(ipv6) => Some(ChecksumAddrs::V6(ipv6.source, ipv6.destination)),
-                    _ => None,
-                }
-            };
+            // Skip checksum validation when this packet carries an incomplete
+            // upper-layer payload, as a fragment or cut by the recording.
+            // Atomic IPv6 fragments are processed in isolation and still
+            // validate checksums.
+            let cut = network_issues
+                .iter()
+                .any(|issue| *issue.kind() == DecodeIssueKind::Truncated);
+            let checksum_addrs: Option<ChecksumAddrs> =
+                if is_fragmented || (cut && profile == DecodeProfile::Current) {
+                    None
+                } else {
+                    match &layer {
+                        Layer::Ipv4(ipv4) => Some(ChecksumAddrs::V4(ipv4.source, ipv4.destination)),
+                        Layer::Ipv6(ipv6) => Some(ChecksumAddrs::V6(ipv6.source, ipv6.destination)),
+                        _ => None,
+                    }
+                };
             layers.push(layer);
             spans.push(network_span);
             issues.extend(network_issues);
@@ -391,36 +424,47 @@ fn append_network_layer(
                     parse_transport(udp::parse(payload, payload_offset), layers, spans, issues);
                 }
                 icmp::IPV4_PROTOCOL | icmp::IPV6_PROTOCOL => {
-                    parse_transport(icmp::parse(payload, payload_offset), layers, spans, issues);
+                    let v6 = protocol == icmp::IPV6_PROTOCOL;
+                    parse_transport(
+                        icmp::parse(payload, payload_offset, v6),
+                        layers,
+                        spans,
+                        issues,
+                    );
                 }
                 _ => {}
             }
 
-            // Validate TCP/UDP checksum after successful transport decode.
-            if let Some(addrs) = checksum_addrs
-                && matches!(protocol, tcp::IP_PROTOCOL | udp::IP_PROTOCOL)
-            {
+            // Validate the checksum after the transport decode.
+            if let Some(addrs) = checksum_addrs {
+                let checks = |icmp| match protocol {
+                    tcp::IP_PROTOCOL | udp::IP_PROTOCOL => true,
+                    _ => protocol == icmp && profile == DecodeProfile::Current,
+                };
                 match addrs {
-                    ChecksumAddrs::V4(src, dst) => {
+                    ChecksumAddrs::V4(src, dst) if checks(icmp::IPV4_PROTOCOL) => {
                         validate_transport_checksum_v4(
                             src,
                             dst,
                             protocol,
                             payload,
                             payload_offset,
+                            profile,
                             issues,
                         );
                     }
-                    ChecksumAddrs::V6(src, dst) => {
+                    ChecksumAddrs::V6(src, dst) if checks(icmp::IPV6_PROTOCOL) => {
                         validate_transport_checksum_v6(
                             src,
                             dst,
                             protocol,
                             payload,
                             payload_offset,
+                            profile,
                             issues,
                         );
                     }
+                    _ => {}
                 }
             }
 
@@ -489,7 +533,7 @@ fn append_network_layer(
                             }
                         }
                     } else if !is_tcp
-                        && matches!(profile, DecodeProfile::Current)
+                        && profile != DecodeProfile::LegacyEthernet
                         && quic::candidate(app_payload)
                     {
                         append_layer_with_span(

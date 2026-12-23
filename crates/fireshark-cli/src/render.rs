@@ -193,7 +193,7 @@ fn render_icmp<W: Write>(w: &mut W, l: &IcmpLayer) -> io::Result<()> {
         w,
         "    Type: {} ({})  Code: {}",
         l.type_,
-        icmp_type_name(l.type_),
+        icmp_type_name(l.v6, l.type_),
         l.code
     )?;
     match l.detail {
@@ -214,6 +214,7 @@ fn render_icmp<W: Write>(w: &mut W, l: &IcmpLayer) -> io::Result<()> {
         Some(IcmpDetail::DestinationUnreachable { next_hop_mtu }) => {
             writeln!(w, "    Next Hop MTU: {next_hop_mtu}")
         }
+        Some(IcmpDetail::PacketTooBig { mtu }) => writeln!(w, "    MTU: {mtu}"),
         Some(IcmpDetail::Other { rest_of_header }) => {
             writeln!(w, "    Rest of Header: 0x{rest_of_header:08x}")
         }
@@ -442,14 +443,24 @@ pub(crate) fn ip_protocol_name(protocol: u8) -> &'static str {
     }
 }
 
-pub(crate) fn icmp_type_name(type_: u8) -> &'static str {
-    match type_ {
-        0 => "Echo Reply",
-        3 => "Destination Unreachable",
-        8 => "Echo Request",
-        11 => "Time Exceeded",
-        128 => "Echo Request (v6)",
-        129 => "Echo Reply (v6)",
+pub(crate) fn icmp_type_name(v6: bool, type_: u8) -> &'static str {
+    match (v6, type_) {
+        (false, 0) | (true, 129) => "Echo Reply",
+        (false, 3) | (true, 1) => "Destination Unreachable",
+        (false, 5) | (true, 137) => "Redirect",
+        (false, 8) | (true, 128) => "Echo Request",
+        (false, 9) | (true, 134) => "Router Advertisement",
+        (false, 10) | (true, 133) => "Router Solicitation",
+        (false, 11) | (true, 3) => "Time Exceeded",
+        (false, 12) | (true, 4) => "Parameter Problem",
+        (false, 13) => "Timestamp Request",
+        (false, 14) => "Timestamp Reply",
+        (true, 2) => "Packet Too Big",
+        (true, 130) => "Multicast Listener Query",
+        (true, 131 | 143) => "Multicast Listener Report",
+        (true, 132) => "Multicast Listener Done",
+        (true, 135) => "Neighbor Solicitation",
+        (true, 136) => "Neighbor Advertisement",
         _ => "Unknown",
     }
 }

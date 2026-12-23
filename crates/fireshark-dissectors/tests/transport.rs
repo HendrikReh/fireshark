@@ -109,7 +109,8 @@ fn decodes_icmp_layer() {
         })
         .expect("ICMP layer");
     assert_eq!(icmp.type_, 128);
-    assert!(matches!(icmp.detail, Some(IcmpDetail::Other { .. })));
+    assert!(icmp.v6);
+    assert!(matches!(icmp.detail, Some(IcmpDetail::EchoRequest { .. })));
 }
 
 #[test]

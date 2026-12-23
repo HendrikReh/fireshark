@@ -1,5 +1,7 @@
-use fireshark_core::DecodeIssueKind;
-use fireshark_dissectors::decode_packet;
+mod support;
+
+use fireshark_core::{DecodeIssueKind, FrameDecoder};
+use fireshark_dissectors::{CaptureDecoder, decode_packet};
 
 // ---------------------------------------------------------------------------
 // IPv4 header checksum
@@ -179,4 +181,40 @@ fn zero_udp_checksum_skips_validation() {
         0,
         "UDP checksum=0 means 'not computed' — should be skipped"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Whole captures
+// ---------------------------------------------------------------------------
+
+fn mismatches(file: &str, mut decoder: CaptureDecoder) -> Vec<usize> {
+    let path = support::repo_root().join("fixtures/smoke").join(file);
+    fireshark_file::CaptureReader::open(path)
+        .unwrap()
+        .enumerate()
+        .filter_map(|(index, frame)| {
+            let packet = decoder.decode(&frame.unwrap()).unwrap();
+            let mut issues = packet.issues().iter();
+            issues
+                .any(|i| *i.kind() == DecodeIssueKind::ChecksumMismatch)
+                .then_some(index + 1)
+        })
+        .collect()
+}
+
+#[test]
+fn only_damaged_packets_are_reported() {
+    // Not reported: offloaded checksums (3 to 5) and cut packets (6, 7 and 10).
+    let current = mismatches("checksums.pcap", CaptureDecoder::default());
+    assert_eq!(current, [2, 9, 12]);
+    let old = mismatches("checksums.pcap", CaptureDecoder::with_v1_0_checksums());
+    assert_eq!(old, [2, 3, 4, 5, 6, 7]);
+}
+
+#[test]
+fn offloaded_checksums_in_a_real_capture_are_accepted() {
+    let file = "ppa-arppoison.pcapng";
+    assert!(mismatches(file, CaptureDecoder::default()).is_empty());
+    let old = mismatches(file, CaptureDecoder::with_v1_0_checksums());
+    assert_eq!(old.len(), 42);
 }

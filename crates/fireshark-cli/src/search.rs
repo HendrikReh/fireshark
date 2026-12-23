@@ -25,7 +25,10 @@ pub fn run(
     criteria: &SearchCriteria<'_>,
     json: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let filter_expr = criteria.filter.map(fireshark_filter::compile).transpose()?;
+    let filter_expr = criteria
+        .filter
+        .map(fireshark_filter::compile_known)
+        .transpose()?;
 
     let reader = CaptureReader::open(path)?;
     for (index, decoded) in TrackingPipeline::new(reader, CaptureDecoder::default()).enumerate() {

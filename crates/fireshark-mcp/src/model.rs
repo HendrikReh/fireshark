@@ -23,6 +23,7 @@ pub enum IcmpDetailView {
     EchoRequest { identifier: u16, sequence: u16 },
     EchoReply { identifier: u16, sequence: u16 },
     DestinationUnreachable { next_hop_mtu: u16 },
+    PacketTooBig { mtu: u32 },
     Other { rest_of_header: u32 },
 }
 
@@ -509,6 +510,9 @@ impl LayerView {
                     },
                     fireshark_core::IcmpDetail::DestinationUnreachable { next_hop_mtu } => {
                         IcmpDetailView::DestinationUnreachable { next_hop_mtu }
+                    }
+                    fireshark_core::IcmpDetail::PacketTooBig { mtu } => {
+                        IcmpDetailView::PacketTooBig { mtu }
                     }
                     fireshark_core::IcmpDetail::Other { rest_of_header } => {
                         IcmpDetailView::Other { rest_of_header }

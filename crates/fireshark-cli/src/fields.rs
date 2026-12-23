@@ -208,7 +208,10 @@ pub fn tcp_flags(flags: &TcpFlags) -> String {
 
 fn icmp(l: &IcmpLayer) -> Vec<Field> {
     let mut fields = vec![
-        field("Type", format!("{} ({})", icmp_type_name(l.type_), l.type_)),
+        field(
+            "Type",
+            format!("{} ({})", icmp_type_name(l.v6, l.type_), l.type_),
+        ),
         field("Code", l.code),
     ];
     match l.detail {
@@ -228,6 +231,7 @@ fn icmp(l: &IcmpLayer) -> Vec<Field> {
         Some(IcmpDetail::DestinationUnreachable { next_hop_mtu }) => {
             fields.push(field("Next hop MTU", next_hop_mtu));
         }
+        Some(IcmpDetail::PacketTooBig { mtu }) => fields.push(field("MTU", mtu)),
         Some(IcmpDetail::Other { rest_of_header }) => {
             fields.push(field("Rest of header", format!("0x{rest_of_header:08x}")));
         }

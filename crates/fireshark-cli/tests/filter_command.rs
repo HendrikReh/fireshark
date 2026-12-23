@@ -125,3 +125,15 @@ fn server_name_filter_finds_a_hello_split_across_packets() {
     // Only the frame that the recording cut short is a problem.
     run(&["issues"]).stdout(contains("Packet 16").and(contains("Packet 2 ").not()));
 }
+
+#[test]
+fn misspelled_filter_fields_are_rejected() {
+    let fixture = support::repo_root().join("fixtures/smoke/minimal.pcap");
+    for command in ["summary", "search"] {
+        let mut cmd = Command::cargo_bin("fireshark").unwrap();
+        cmd.arg(command).arg(&fixture).args(["-f", "tcp.prot == 5"]);
+        cmd.assert()
+            .failure()
+            .stderr(contains("unknown field 'tcp.prot'"));
+    }
+}
