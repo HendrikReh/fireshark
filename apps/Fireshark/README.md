@@ -29,6 +29,10 @@ The first launch follows macOS. Click the **moon** to switch to dark mode or the
 
 ![Dark appearance with sun button](../../docs/assets/fireshark-viewer-dark.png)
 
+## Version and technical details
+
+Choose **Fireshark → About Fireshark** to see the version, Git commit, bundled decoder, processor and macOS version. **Copy Details** copies them with the full commit for a bug report. A build with uncommitted changes says **with local changes**. **License…** shows the full terms. Click **Close** or press **Esc** to close the window.
+
 ## Inspect a capture
 
 Choose **Try Sample** to open the nine-frame Apple process fixture. To open another file, drop it on the window, use **⌘O** or pick it from **File → Open Recent**. The title bar shows the packet count, conversation count and time covered.
