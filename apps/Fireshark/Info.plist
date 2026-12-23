@@ -6,12 +6,12 @@
     <key>CFBundleIdentifier</key><string>com.hendrikreh.fireshark.viewer</string>
     <key>CFBundleExecutable</key><string>FiresharkViewer</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleVersion</key><string>1.0.0fc1</string>
+    <key>CFBundleVersion</key><string>1.0.0fc2</string>
     <key>CFBundleShortVersionString</key><string>1.0.0</string>
-    <key>FiresharkReleaseVersion</key><string>1.0.0-rc.1</string>
+    <key>FiresharkReleaseVersion</key><string>1.0.0-rc.2</string>
     <key>NSHumanReadableCopyright</key><string>Copyright © 2026 Hendrik Reh</string>
     <key>CFBundleIconFile</key><string>Fireshark.icns</string>
-    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>LSMinimumSystemVersion</key><string>26.0</string>
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>CFBundleDocumentTypes</key>
     <array>
