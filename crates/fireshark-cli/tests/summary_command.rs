@@ -78,3 +78,32 @@ fn summary_command_with_tshark_backend() {
         .arg(&fixture);
     cmd.assert().success().stdout(contains("TCP"));
 }
+
+/// Expected values are eth.src and eth.dst from TShark.
+#[test]
+fn summary_shows_mac_addresses_for_undecoded_ethernet_frames() {
+    let fixture = support::repo_root().join("fixtures/smoke/fuzz-2006-06-26-2594.pcap");
+    let out = Command::cargo_bin("fireshark")
+        .unwrap()
+        .args(["summary", "--json"])
+        .arg(&fixture)
+        .assert()
+        .success();
+    let rows: Vec<serde_json::Value> =
+        serde_json::Deserializer::from_slice(&out.get_output().stdout)
+            .into_iter()
+            .collect::<Result<_, _>>()
+            .unwrap();
+    let endpoints = |number: u64| {
+        let row = rows.iter().find(|row| row["index"] == number).unwrap();
+        assert_eq!(row["protocol"], "Unknown");
+        (
+            row["source"].as_str().unwrap(),
+            row["destination"].as_str().unwrap(),
+        )
+    };
+    // An unsupported EtherType, then an IPv4 header damaged by the fuzzer.
+    assert_eq!(endpoints(12), ("00:e0:ed:01:6e:bd", "00:30:54:00:34:56"));
+    assert_eq!(endpoints(45), ("00:30:54:00:34:56", "00:e0:ed:01:6e:bd"));
+    assert!(rows.iter().all(|row| row["source"] != ""));
+}

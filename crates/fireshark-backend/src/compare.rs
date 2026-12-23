@@ -230,6 +230,12 @@ mod tests {
     }
 
     #[test]
+    fn mac_addresses_are_hosts_without_a_port() {
+        assert_eq!(extract_host("02:00:00:00:00:10"), "02:00:00:00:00:10");
+        assert_eq!(extract_port("02:00:00:00:00:10"), None);
+    }
+
+    #[test]
     fn extract_port_empty_string() {
         assert_eq!(extract_port(""), None);
     }

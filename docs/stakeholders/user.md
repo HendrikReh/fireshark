@@ -212,6 +212,9 @@ and stderr for record numbers. MCP reports counts by unsupported link type
 when opening or describing a capture. A malformed record boundary stops
 the reader because subsequent record positions cannot be trusted.
 
+Ethernet frames without a readable IP or ARP header are listed as `Unknown` with
+their MAC addresses. This covers other protocols and damaged headers.
+
 ### Wi-Fi captures
 
 Monitor-mode captures list every 802.11 frame with its type and MAC addresses.

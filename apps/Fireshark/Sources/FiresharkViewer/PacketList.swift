@@ -222,8 +222,8 @@ struct PacketTable: View {
     @ViewBuilder private func menu(_ packet: Packet) -> some View {
         Button("Show Conversation") { model.showConversation(of: packet) }.disabled(packet.streamId == nil)
         Button("Show Only \(packet.protocol)") { model.protocolName = packet.protocol }
-        // Frames that Fireshark cannot identify have no addresses, and a Wi-Fi
-        // acknowledgment has only a destination.
+        // PPP link control frames have no addresses, and a Wi-Fi acknowledgment
+        // has only a destination.
         let hasSource = !packet.source.isEmpty, hasDestination = !packet.destination.isEmpty
         if hasSource || hasDestination {
             Divider()
