@@ -35,6 +35,7 @@ struct FiresharkViewer: App {
         }
         .defaultSize(width: 1180, height: 820)
         .commands {
+            CommandGroup(replacing: .appInfo) { AboutButton() }
             CommandGroup(replacing: .newItem) {
                 Button("Open…") { model.choosing = true }.keyboardShortcut("o")
                 Menu("Open Recent") {
@@ -69,6 +70,12 @@ struct FiresharkViewer: App {
                 .pickerStyle(.inline)
             }
         }
+        Window("About Fireshark", id: AboutView.id) {
+            AboutView(cli: model.cli).preferredColorScheme(appearance.scheme)
+        }
+        .windowResizability(.contentSize)
+        .defaultPosition(.center)
+        .commandsRemoved()
     }
 }
 

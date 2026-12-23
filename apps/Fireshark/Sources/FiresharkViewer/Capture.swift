@@ -181,6 +181,17 @@ struct Capture: Sendable {
         }
     }
 
+    /// The version that the helper itself reports, such as "fireshark 1.0.0".
+    static func helperVersion(_ cli: URL) async throws -> String {
+        var version = ""
+        _ = try await run(cli, ["--version"], maxLine: 1024) { line in
+            version = String(decoding: line, as: UTF8.self)
+            return true
+        }
+        guard !version.isEmpty else { throw Failure.invalidOutput }
+        return version
+    }
+
     /// Run the helper and pass each output line to `row`, which returns false to stop early.
     /// Cancelling the calling task stops the helper.
     private static func run(

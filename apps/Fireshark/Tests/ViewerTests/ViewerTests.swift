@@ -235,3 +235,26 @@ private let fixtures = root.appending(path: "fixtures/smoke")
     second.clearRecents()
     #expect(ViewerModel(cli: cli, defaults: defaults).recents.isEmpty)
 }
+
+@Test func aboutShowsTheRecordedBuild() async throws {
+    let commit = String(repeating: "a1", count: 20)
+    var info = BuildInfo(["FiresharkReleaseVersion": "1.0.0-rc.1", "FiresharkGitCommit": commit])
+    #expect(info.commit == commit && !info.modified)
+    #expect(info.details().contains { $0.name == "Commit" && $0.value == commit.prefix(12) })
+    info.decoder = try await Capture.helperVersion(cli)
+    #expect(info.report.hasPrefix("Fireshark\nVersion: 1.0.0-rc.1\nCommit: \(commit)\nDecoder: fireshark "))
+
+    let modified = BuildInfo(["FiresharkGitCommit": commit + "-dirty"])
+    #expect(modified.commit == commit && modified.report.contains("\(commit) with local changes"))
+    #expect(BuildInfo([:]).report.contains("Commit: Not recorded"))
+}
+
+@Test func builtAppRecordsItsCommitAndMatchingVersion() async throws {
+    let contents = root.appending(path: "target/Fireshark.app/Contents")
+    let data = try Data(contentsOf: contents.appending(path: "Info.plist"))
+    let plist = try #require(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+    let info = BuildInfo(plist)
+    #expect(info.commit?.count == 40 && info.copyright.contains("Hendrik Reh"))
+    let decoder = try await Capture.helperVersion(contents.appending(path: "Helpers/fireshark"))
+    #expect(decoder == "fireshark \(info.version)")
+}

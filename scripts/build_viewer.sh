@@ -7,6 +7,10 @@ swift build --package-path apps/Fireshark --scratch-path target/viewer -c releas
 contents="target/Fireshark.app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Helpers" "$contents/Resources"
 cp -f apps/Fireshark/Info.plist "$contents/Info.plist"
+# Record the commit for the About window. Source archives have no Git history.
+if commit="$(git describe --always --dirty --abbrev=40 --exclude='*' 2>/dev/null)"; then
+    plutil -insert FiresharkGitCommit -string "$commit" "$contents/Info.plist"
+fi
 cp -f target/viewer/release/FiresharkViewer "$contents/MacOS/"
 cp -f target/release/fireshark "$contents/Helpers/"
 cp -f fixtures/smoke/apple-history.pcapng docs/assets/fireshark-logo.png "$contents/Resources/"
