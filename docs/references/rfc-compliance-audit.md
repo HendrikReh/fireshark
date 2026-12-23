@@ -68,4 +68,4 @@ All audit findings above were fixed and tracked through child issues of `firesha
 
 ---
 
-**Version:** 1.0.1 | **Last updated:** 2026-12-23 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Version:** 1.0.2 | **Last updated:** 2026-12-23 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
