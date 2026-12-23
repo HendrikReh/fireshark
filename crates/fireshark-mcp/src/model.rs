@@ -78,6 +78,10 @@ pub struct PacketDetailView {
     pub length: usize,
     pub original_len: usize,
     pub has_issues: bool,
+    /// For a TLS hello split across packets: "start" has only the fields in this
+    /// packet, "end" completes the hello and has all of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hello_part: Option<String>,
     pub layers: Vec<LayerView>,
     pub issues: Vec<DecodeIssueView>,
 }

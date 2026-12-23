@@ -64,6 +64,23 @@ async fn wifi_layers_expose_addresses_and_why_decoding_stopped() {
 }
 
 #[tokio::test]
+async fn split_hellos_show_their_server_name_and_role() {
+    let service = ToolService::new_default();
+    let path = support::repo_root().join("fixtures/smoke/split-tls.pcapng");
+    let session = service.open_capture(path, None).await.unwrap();
+    let mut rows = Vec::new();
+    for index in [0, 1, 2] {
+        let detail = service.get_packet(&session.session_id, index).await;
+        rows.push(serde_json::to_value(detail.unwrap()).unwrap());
+    }
+    assert!(rows[0].get("hello_part").is_none());
+    assert_eq!(rows[1]["hello_part"], "start");
+    assert_eq!(rows[1]["has_issues"], false);
+    assert_eq!(rows[2]["hello_part"], "end");
+    assert_eq!(rows[2]["layers"][3]["sni"], "in-order.example");
+}
+
+#[tokio::test]
 async fn open_capture_tool_returns_session_metadata() {
     let fixture = support::repo_root().join("fixtures/smoke/minimal.pcap");
     let service = ToolService::new_default();

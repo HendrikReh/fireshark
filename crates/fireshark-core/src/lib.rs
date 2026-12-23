@@ -24,7 +24,7 @@ pub use names::{
     cipher_suite_name, dns_qtype_name, dns_rcode_name, named_group_name, sig_alg_name,
     tls_version_name, wifi_frame_name,
 };
-pub use packet::{CleartextObservation, LayerSpan, Packet};
+pub use packet::{CleartextObservation, HelloPart, LayerSpan, Packet};
 pub use pipeline::{DecodedFrame, FrameDecoder, Pipeline, PipelineError, TrackingPipeline};
 pub use stream::{ActiveStream, StreamKey, StreamMetadata, StreamObservation, StreamTracker};
 pub use summary::PacketSummary;

@@ -654,6 +654,12 @@ fireshark summary capture.pcap -f 'ip.src contains "192.168"'
 | `tls.cipher_suite` | integer | Selected cipher suite (ServerHello only) |
 | `tls.sni` | string | Server Name Indication (ClientHello only) |
 
+Large hellos often span several TCP segments. The packet that completes one
+carries all of its fields, so `tls.sni` matches there. The first packet shows
+only the fields it contains. `detail` marks both. Fireshark joins segments that
+arrive out of order if the capture includes the start of the connection. An
+index built before this was added needs `--rebuild` to find the extra names.
+
 **HTTP fields:**
 
 | Field | Type | Description |

@@ -25,7 +25,7 @@ pub fn run(
     let reader = CaptureReader::open(path)?;
     let index = packet_number - 1;
 
-    let decoded = TrackingPipeline::new(reader, CaptureDecoder)
+    let decoded = TrackingPipeline::new(reader, CaptureDecoder::default())
         .nth(index)
         .ok_or_else(|| format!("packet {packet_number} not found (capture has fewer packets)"))?
         .map_err(|e| format!("decode error at packet {packet_number}: {e}"))?;
@@ -59,11 +59,15 @@ fn detail_json(decoded: &DecodedFrame, packet_number: usize) -> PacketDetailJson
             .enumerate()
             .map(|(i, layer)| {
                 let span = packet.spans().get(i);
+                let mut fields = fields::layer_fields(layer);
+                if i + 1 == packet.layers().len() {
+                    fields.extend(fields::split_hello(packet));
+                }
                 LayerJson {
                     name: layer.name(),
                     offset: span.map(|span| span.offset),
                     length: span.map(|span| span.len),
-                    fields: fields::layer_fields(layer),
+                    fields,
                 }
             })
             .collect(),
@@ -137,6 +141,9 @@ fn render_header<W: Write>(
 fn render_layer_tree<W: Write>(w: &mut W, decoded: &DecodedFrame) -> io::Result<()> {
     for layer in decoded.packet().layers() {
         render::render_layer(w, layer)?;
+    }
+    if let Some(note) = fields::split_hello(decoded.packet()) {
+        writeln!(w, "    {}: {}", note.name, note.values.join(", "))?;
     }
     for issue in decoded.packet().issues() {
         writeln!(

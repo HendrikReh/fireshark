@@ -13,6 +13,7 @@ mod cleartext;
 mod dns;
 mod error;
 mod ethernet;
+mod hello;
 mod http;
 mod icmp;
 mod ipv4;
@@ -117,6 +118,7 @@ fn network_packet(
 ) -> Packet {
     let mut issues = Vec::new();
     let mut observation = None;
+    let mut tcp_payload = None;
 
     match ether_type {
         arp::ETHER_TYPE => {
@@ -139,6 +141,7 @@ fn network_packet(
                 &mut layers,
                 &mut spans,
                 &mut issues,
+                &mut tcp_payload,
                 profile,
             );
         }
@@ -149,13 +152,16 @@ fn network_packet(
                 &mut layers,
                 &mut spans,
                 &mut issues,
+                &mut tcp_payload,
                 profile,
             );
         }
         _ => {}
     }
 
-    Packet::with_spans(layers, issues, spans).with_cleartext(observation)
+    Packet::with_spans(layers, issues, spans)
+        .with_cleartext(observation)
+        .with_tcp_payload(tcp_payload)
 }
 
 fn append_layer_with_span(
@@ -328,6 +334,7 @@ fn append_network_layer(
     layers: &mut Vec<Layer>,
     spans: &mut Vec<LayerSpan>,
     issues: &mut Vec<DecodeIssue>,
+    tcp_payload: &mut Option<LayerSpan>,
     profile: DecodeProfile,
 ) -> Option<CleartextObservation> {
     match layer {
@@ -524,6 +531,7 @@ fn append_network_layer(
                         );
                     }
                     if is_tcp && !is_fragmented {
+                        *tcp_payload = Some(app_span);
                         return cleartext::observe(layers.last()?, dst_port, app_payload);
                     }
                 }

@@ -4,7 +4,7 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 use fireshark_core::{
-    DecodedFrame, DnsAnswerData, FrameOrigin, Layer, PacketDirection, ProcessReference,
+    DecodedFrame, DnsAnswerData, FrameOrigin, HelloPart, Layer, PacketDirection, ProcessReference,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -256,6 +256,8 @@ impl DnsHistory {
 
 struct Group {
     row: Connection,
+    /// Rows for client and server hellos that continue in a later packet.
+    started: [Option<usize>; 2],
     start: Option<Duration>,
     end: Option<Duration>,
 }
@@ -301,6 +303,7 @@ impl Group {
         };
         Self {
             row,
+            started: [None; 2],
             start: None,
             end: None,
         }
@@ -323,6 +326,7 @@ impl Group {
         let frame_number = o.frame_number;
         row.frame_numbers.push(frame_number);
         row.packet_indexes.push(index);
+        let mut tls = None;
         for layer in frame.packet().layers() {
             match layer {
                 Layer::Tcp(tcp) => {
@@ -337,24 +341,28 @@ impl Group {
                         (_, previous) => previous,
                     }
                 }
-                Layer::TlsClientHello(t) => row.tls.push(TlsObservation {
-                    frame_number,
-                    hello: "client",
-                    sni: t.sni.clone(),
-                    alpn: t.alpn.clone(),
-                    versions: if t.supported_versions.is_empty() {
-                        vec![t.client_version]
-                    } else {
-                        t.supported_versions.clone()
-                    },
-                }),
-                Layer::TlsServerHello(t) => row.tls.push(TlsObservation {
-                    frame_number,
-                    hello: "server",
-                    sni: None,
-                    alpn: t.alpn.iter().cloned().collect(),
-                    versions: vec![t.selected_version.unwrap_or(t.server_version)],
-                }),
+                Layer::TlsClientHello(t) => {
+                    tls = Some(TlsObservation {
+                        frame_number,
+                        hello: "client",
+                        sni: t.sni.clone(),
+                        alpn: t.alpn.clone(),
+                        versions: if t.supported_versions.is_empty() {
+                            vec![t.client_version]
+                        } else {
+                            t.supported_versions.clone()
+                        },
+                    })
+                }
+                Layer::TlsServerHello(t) => {
+                    tls = Some(TlsObservation {
+                        frame_number,
+                        hello: "server",
+                        sni: None,
+                        alpn: t.alpn.iter().cloned().collect(),
+                        versions: vec![t.selected_version.unwrap_or(t.server_version)],
+                    })
+                }
                 Layer::Quic(q) => row.quic.push(QuicObservation {
                     frame_number,
                     version: q.version,
@@ -365,6 +373,22 @@ impl Group {
                 _ => {}
             }
         }
+        let Some(tls) = tls else {
+            return;
+        };
+        // List a split hello once, replacing its start with the joined one.
+        let started = &mut self.started[usize::from(tls.hello == "server")];
+        let part = frame.packet().hello_part();
+        if part == Some(HelloPart::End)
+            && let Some(i) = started.take()
+        {
+            row.tls[i] = tls;
+            return;
+        }
+        if part == Some(HelloPart::Start) {
+            *started = Some(row.tls.len());
+        }
+        row.tls.push(tls);
     }
 
     fn finish(mut self) -> Connection {

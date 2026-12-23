@@ -50,6 +50,7 @@ Always run `just check` before considering work complete.
 - `StreamTracker` maps canonical 5-tuples (`StreamKey`) to monotonic stream IDs with per-stream metadata
 - Application-layer protocols (e.g., DNS) are dispatched by port number after transport-layer decoding (UDP port 53 for DNS)
 - TLS uses heuristic dispatch on any TCP port by inspecting the record header bytes (`0x16 0x03`), not port-based dispatch
+- `CaptureDecoder` keeps state between frames to join a TLS hello split across TCP segments. Use one per capture. `decode_frame` decodes a frame on its own
 - HTTP uses ASCII signature heuristic dispatch on TCP payloads (GET, POST, HTTP/) to extract method, URI, host, status_code, content_type from the first packet without reassembly
 
 ## Dissector Pattern

@@ -1,5 +1,6 @@
 use fireshark_core::{Frame, FrameDecoder, Layer, LayerSpan, Packet};
 
+use crate::hello::HelloJoiner;
 use crate::{DecodeError, DecodeProfile, decode_ethernet, network_packet, ppp, wifi};
 
 #[derive(Debug, thiserror::Error)]
@@ -10,16 +11,25 @@ pub enum CaptureDecodeError {
     Decode(#[from] DecodeError),
 }
 
-/// Dispatch by the declared LINKTYPE, never by the apparent Ethernet payload.
-pub struct CaptureDecoder;
+/// Decodes the frames of one capture in order. Dispatches by the declared
+/// LINKTYPE, never by the apparent Ethernet payload, and joins TLS hellos
+/// that continue in later TCP segments.
+#[derive(Default)]
+pub struct CaptureDecoder {
+    hellos: HelloJoiner,
+}
 
 impl FrameDecoder for CaptureDecoder {
     type Error = CaptureDecodeError;
-    fn decode(&self, frame: &Frame) -> Result<Packet, Self::Error> {
-        decode_frame(frame)
+    fn decode(&mut self, frame: &Frame) -> Result<Packet, Self::Error> {
+        let mut packet = decode_frame(frame)?;
+        self.hellos.observe(frame, &mut packet);
+        Ok(packet)
     }
 }
 
+/// Decode one frame on its own. A TLS hello that continues in the next
+/// segment is reported as truncated. [`CaptureDecoder`] joins it instead.
 pub fn decode_frame(frame: &Frame) -> Result<Packet, CaptureDecodeError> {
     decode_with_buffers(frame, Vec::new(), Vec::new())
 }

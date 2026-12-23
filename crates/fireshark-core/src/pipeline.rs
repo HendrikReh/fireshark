@@ -86,11 +86,11 @@ where
     }
 }
 
-/// Frame-aware decoders can use capture metadata. Byte decoders continue
-/// to work when their input has a single known encapsulation.
+/// Frame-aware decoders can use capture metadata and keep state between frames.
+/// Byte decoders continue to work when their input has a single known encapsulation.
 pub trait FrameDecoder {
     type Error;
-    fn decode(&self, frame: &Frame) -> Result<Packet, Self::Error>;
+    fn decode(&mut self, frame: &Frame) -> Result<Packet, Self::Error>;
 }
 
 impl<D, E> FrameDecoder for D
@@ -98,7 +98,7 @@ where
     D: Fn(&[u8]) -> Result<Packet, E>,
 {
     type Error = E;
-    fn decode(&self, frame: &Frame) -> Result<Packet, E> {
+    fn decode(&mut self, frame: &Frame) -> Result<Packet, E> {
         self(frame.data())
     }
 }

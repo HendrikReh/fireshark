@@ -54,7 +54,7 @@ fn run_native(
     let filter_expr = filter.map(fireshark_filter::compile).transpose()?;
 
     let reader = CaptureReader::open(path)?;
-    for (index, decoded) in TrackingPipeline::new(reader, CaptureDecoder).enumerate() {
+    for (index, decoded) in TrackingPipeline::new(reader, CaptureDecoder::default()).enumerate() {
         let decoded = match decoded {
             Ok(d) => d,
             Err(fireshark_core::PipelineError::Frame(error)) => return Err(error.into()),

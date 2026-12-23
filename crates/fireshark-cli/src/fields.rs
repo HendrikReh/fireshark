@@ -4,9 +4,10 @@
 //! use the MCP packet tools.
 
 use fireshark_core::{
-    DnsAnswerData, DnsLayer, HttpLayer, IcmpDetail, IcmpLayer, Ipv4Layer, Layer, TcpFlags,
-    TlsClientHelloLayer, TlsServerHelloLayer, WifiLayer, cipher_suite_name, dns_qtype_name,
-    dns_rcode_name, format_mac, named_group_name, sig_alg_name, tls_version_name, wifi_frame_name,
+    DnsAnswerData, DnsLayer, HelloPart, HttpLayer, IcmpDetail, IcmpLayer, Ipv4Layer, Layer, Packet,
+    TcpFlags, TlsClientHelloLayer, TlsServerHelloLayer, WifiLayer, cipher_suite_name,
+    dns_qtype_name, dns_rcode_name, format_mac, named_group_name, sig_alg_name, tls_version_name,
+    wifi_frame_name,
 };
 use serde::Serialize;
 
@@ -24,6 +25,15 @@ fn field(name: &'static str, value: impl ToString) -> Field {
         name,
         values: vec![value.to_string()],
     }
+}
+
+/// Explain why the bytes of a packet do not match its TLS layer.
+pub(crate) fn split_hello(packet: &Packet) -> Option<Field> {
+    let note = match packet.hello_part()? {
+        HelloPart::Start => "Starts here and continues in another packet",
+        HelloPart::End => "Joined from several packets, complete here",
+    };
+    Some(field("Split handshake", note))
 }
 
 fn list(name: &'static str, values: Vec<String>) -> Option<Field> {

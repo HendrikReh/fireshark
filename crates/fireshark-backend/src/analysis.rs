@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use fireshark_core::{DecodedFrame, PipelineError, StreamTracker};
-use fireshark_dissectors::{CaptureDecodeError, decode_frame};
+use fireshark_core::{DecodedFrame, FrameDecoder, PipelineError, StreamTracker};
+use fireshark_dissectors::{CaptureDecodeError, CaptureDecoder};
 use fireshark_file::{CaptureError, CaptureReader};
 use thiserror::Error;
 
@@ -50,12 +50,13 @@ impl AnalyzedCapture {
         let mut failures = Vec::new();
         let mut unsupported = BTreeMap::new();
         let mut tracker = StreamTracker::new();
+        let mut decoder = CaptureDecoder::default();
         for (index, frame) in reader.by_ref().enumerate() {
             if index >= max_packets {
                 return Err(AnalysisError::TooLarge { max_packets });
             }
             let frame = frame?;
-            match decode_frame(&frame) {
+            match decoder.decode(&frame) {
                 Ok(packet) => {
                     let decoded = DecodedFrame::new(frame, packet);
                     let stream_id = tracker.assign(&decoded);

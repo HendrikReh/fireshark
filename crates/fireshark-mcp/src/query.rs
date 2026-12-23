@@ -1,4 +1,4 @@
-use fireshark_core::DecodedFrame;
+use fireshark_core::{DecodedFrame, HelloPart};
 use fireshark_filter::CompiledFilter;
 
 use crate::filter::matches_filter;
@@ -274,6 +274,13 @@ impl PacketDetailView {
             length: summary.length,
             original_len: summary.original_len,
             has_issues: summary.has_issues,
+            hello_part: packet.packet().hello_part().map(|part| {
+                match part {
+                    HelloPart::Start => "start",
+                    HelloPart::End => "end",
+                }
+                .into()
+            }),
             layers: packet
                 .packet()
                 .layers()

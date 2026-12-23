@@ -107,3 +107,21 @@ fn wifi_filters_select_frames_by_type_and_address() {
     );
     assert_eq!(numbers("ipv6"), [3, 12]);
 }
+
+#[test]
+fn server_name_filter_finds_a_hello_split_across_packets() {
+    let fixture = support::repo_root().join("fixtures/smoke/split-tls.pcapng");
+    let run = |args: &[&str]| {
+        let mut cmd = Command::cargo_bin("fireshark").unwrap();
+        cmd.arg(args[0]).arg(&fixture).args(&args[1..]);
+        cmd.assert().success()
+    };
+    run(&["summary", "--json", "-f", "tls.sni == \"in-order.example\""])
+        .stdout(contains("\"index\":3").and(contains("\"index\":2,").not()));
+    run(&["detail", "2"]).stdout(contains("Starts here and continues in another packet"));
+    run(&["detail", "3"])
+        .stdout(contains("SNI: in-order.example").and(contains("Joined from several packets")));
+    run(&["detail", "3", "--json"]).stdout(contains("Split handshake"));
+    // Only the frame that the recording cut short is a problem.
+    run(&["issues"]).stdout(contains("Packet 16").and(contains("Packet 2 ").not()));
+}

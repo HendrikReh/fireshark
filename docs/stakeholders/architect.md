@@ -395,7 +395,7 @@ Native dissectors own the packet facts fireshark reasons over. tshark owns bread
 | UDP | Full (ports, length) | No need | Tiny, feeds DNS/app dispatch |
 | ICMP | Common types (echo, destination unreachable) | Exotic type-specific payloads | Common cases serve diagnostics; long tail is niche |
 | DNS | Query name + basic A/AAAA answers | Full RR semantics, compression following, EDNS, DNSSEC | Audit engine needs `query_name`; rich records delegate |
-| TLS | ClientHello/ServerHello metadata (SNI, ALPN, versions, ciphers) | Certificates, session tickets, full record parsing | Hello metadata serves filters/triage; deep TLS delegates |
+| TLS | ClientHello/ServerHello metadata (SNI, ALPN, versions, ciphers) | Certificates, session tickets, full record parsing | Hello metadata serves filters/triage; deep TLS delegates. `CaptureDecoder` joins only a hello split across segments, within fixed memory limits |
 | Checksums | IPv4/TCP/UDP validation | N/A | Must be native — operates on raw bytes |
 | HTTP | First-packet method, URI, host, status_code, content_type | Full reassembly, chunked encoding, multipart | First-packet heuristic covers common cases; deep HTTP delegates |
 | Layer spans | Byte offset tracking for hex dump | N/A | Must be native — produced during dissection |
