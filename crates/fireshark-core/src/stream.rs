@@ -171,11 +171,11 @@ impl StreamMetadata {
         let tcp = observation.tcp;
         self.packet_count += 1;
         self.byte_count += decoded.frame().captured_len();
-        let ts = decoded.frame().timestamp();
-        if self.first_seen.is_none() {
-            self.first_seen = ts;
+        // Captures can be out of order, and some packets have no timestamp.
+        if let Some(ts) = decoded.frame().timestamp() {
+            self.first_seen = Some(self.first_seen.map_or(ts, |first| first.min(ts)));
+            self.last_seen = Some(self.last_seen.map_or(ts, |last| last.max(ts)));
         }
-        self.last_seen = ts;
 
         if let Some(tcp) = tcp {
             let flags_byte = (tcp.flags.fin as u8)

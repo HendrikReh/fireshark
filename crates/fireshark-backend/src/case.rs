@@ -8,15 +8,18 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::audit::DecodeIssueRule;
+use crate::audit::RuleSet;
 use crate::{AnalyzedCapture, AuditEngine, FrameReference, VALID_PROFILES};
 
 const SCHEMA_VERSION: u32 = 2;
 const ETHERNET_SCHEMA: u32 = 1;
-// Bump whenever rule semantics or thresholds change, including between releases.
-const RULES_VERSION: &str = "native-audit-2";
-/// Counted packets shortened by the recording as decode issues.
+// Bump whenever decoding, rules or thresholds change, including between releases.
+const RULES_VERSION: &str = "native-audit-3";
+/// Up to v1.0.1 and in v1.0.2. See [`RuleSet`]. These versions also read some
+/// lengths differently, see [`CaptureDecoder::with_v1_0_2_lengths`], and took
+/// each byte of a filter text for a character.
 const RULES_V1: &str = "native-audit-1";
+const RULES_V2: &str = "native-audit-2";
 // Both the original Ethernet exporter and the first schema 2 builds
 // carried this workspace version.
 const PRE_RC_TOOL: &str = "0.10.0";
@@ -24,6 +27,7 @@ const RC1_TOOL: &str = "1.0.0-rc.1";
 const RC2_TOOL: &str = "1.0.0-rc.2";
 const V1_0_TOOL: &str = "1.0.0";
 const V1_0_1_TOOL: &str = "1.0.1";
+const V1_0_2_TOOL: &str = "1.0.2";
 const TOOL_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Versions that also reported checksums of cut and offloaded packets, and
 /// never those of ICMP.
@@ -138,7 +142,7 @@ pub struct CaseVerification {
 }
 
 /// Rebuild the old analysis from retained bytes, before interface scoping, QUIC
-/// dissection, joined TLS hellos and the current checksum rules. Always leave the
+/// dissection, joined TLS hellos and the current checksum and length rules. Always leave the
 /// active analysis intact, including for a long-lived MCP session.
 fn legacy_input(capture: &AnalyzedCapture) -> Result<AnalyzedCapture, CaseError> {
     let mut tracker = StreamTracker::new();
@@ -295,11 +299,19 @@ impl CaseManifest {
         {
             return Err(CaseError::Profile(profile.clone()));
         }
-        let filter = query
-            .filter
-            .as_deref()
-            .map(fireshark_filter::compile)
-            .transpose()?;
+        let rule_set = match rules_version {
+            RULES_V1 => RuleSet::V1,
+            RULES_V2 => RuleSet::V2,
+            _ => RuleSet::Current,
+        };
+        let filter = match &query.filter {
+            Some(filter) if rule_set < RuleSet::Current => {
+                let bytes_as_text: String = filter.bytes().map(char::from).collect();
+                Some(fireshark_filter::compile(&bytes_as_text)?)
+            }
+            Some(filter) => Some(fireshark_filter::compile(filter)?),
+            None => None,
+        };
         let mut frames = Vec::with_capacity(capture.packet_count() + capture.decode_failures.len());
         for (index, packet) in capture.packets().iter().enumerate() {
             let frame =
@@ -338,12 +350,8 @@ impl CaseManifest {
         if !capture.decode_failures.is_empty() {
             frames.sort_unstable_by_key(|row| row.frame.frame_number);
         }
-        let decode_issues = match rules_version {
-            RULES_V1 => DecodeIssueRule::V1_0_1,
-            _ => DecodeIssueRule::Current,
-        };
         let (findings, rules) =
-            AuditEngine::run_with_rules(capture, query.profile.as_deref(), decode_issues);
+            AuditEngine::run_with_rules(capture, query.profile.as_deref(), rule_set);
         let findings = findings
             .into_iter()
             .map(|finding| CaseFinding {
@@ -406,6 +414,7 @@ impl CaseManifest {
         let supported = match (self.schema_version, self.rules_version.as_str()) {
             (ETHERNET_SCHEMA, RULES_V1) => tool == PRE_RC_TOOL,
             (SCHEMA_VERSION, RULES_V1) => old_checksums || tool == V1_0_1_TOOL,
+            (SCHEMA_VERSION, RULES_V2) => tool == V1_0_2_TOOL,
             (SCHEMA_VERSION, RULES_VERSION) => tool == TOOL_VERSION,
             _ => false,
         };
@@ -416,16 +425,22 @@ impl CaseManifest {
         if source.sha256 != self.source_sha256 || source.bytes != self.source_bytes {
             return Err(CaseError::SourceChanged);
         }
-        let (checksums, separate);
+        let (lengths, checksums, separate);
         let input = if self.schema_version == ETHERNET_SCHEMA {
             Cow::Owned(legacy_input(capture)?)
         } else {
             let mut decoder = CaptureDecoder::default();
-            checksums = if old_checksums && checksums_differ(capture, &self.frames) {
+            lengths = if self.rules_version == RULES_VERSION {
+                Cow::Borrowed(capture)
+            } else {
+                decoder = CaptureDecoder::with_v1_0_2_lengths();
+                Cow::Owned(redecode(capture, |frame| decoder.decode(frame))?)
+            };
+            checksums = if old_checksums && checksums_differ(&lengths, &self.frames) {
                 decoder = CaptureDecoder::with_v1_0_checksums();
                 Cow::Owned(redecode(capture, |frame| decoder.decode(frame))?)
             } else {
-                Cow::Borrowed(capture)
+                Cow::Borrowed(&*lengths)
             };
             separate = before_joined_hellos(&checksums, &self.frames, &decoder)?;
             before_added_links(&separate, &self.frames)?

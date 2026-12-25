@@ -50,6 +50,9 @@ pub enum ToolError {
     #[error("stream {stream_id} was not found in session {session_id}")]
     StreamNotFound { session_id: String, stream_id: u32 },
 
+    #[error("not a file")]
+    NotAFile,
+
     #[error("unknown audit profile '{profile}'; valid profiles: {valid}")]
     InvalidProfile { profile: String, valid: String },
 }
@@ -111,7 +114,11 @@ impl ToolService {
         }
         // Lock released here.
 
-        // 2. Expensive I/O — no lock held.
+        // 2. Expensive I/O — no lock held. Opening a named pipe would wait
+        //    for a writer. A missing path is reported by the reader.
+        if std::fs::metadata(&capture_path).is_ok_and(|m| !m.is_file()) {
+            return Err(ToolError::NotAFile);
+        }
         let capture = AnalyzedCapture::open_with_limit(&path, limit)
             .map_err(|e| ToolError::Session(SessionError::Analysis(e)))?;
 
@@ -289,11 +296,17 @@ impl ToolService {
         }
 
         let capture = self.acquire_capture(session_id).await?;
-        let findings = AuditEngine::audit_with_profile(&capture, profile)
+        let findings: Vec<FindingView> = AuditEngine::audit_with_profile(&capture, profile)
             .into_iter()
             .map(|finding| FindingView::from_capture(finding, &capture))
             .collect();
-        Ok(findings)
+
+        let mut sessions = self.sessions.lock().await;
+        let session = require_session(&mut sessions, session_id)?;
+        Ok(findings
+            .into_iter()
+            .map(|finding| session.with_escalation(finding))
+            .collect())
     }
 
     pub async fn list_findings(
@@ -306,7 +319,7 @@ impl ToolService {
         let session = require_session(&mut sessions, session_id)?;
 
         // Collect findings first (releases the mutable borrow from findings()).
-        let mut results: Vec<FindingView> = session
+        let results: Vec<FindingView> = session
             .findings()
             .iter()
             .filter(|finding| matches_filter(&finding.severity, severity))
@@ -314,15 +327,10 @@ impl ToolService {
             .cloned()
             .collect();
 
-        // Merge escalation notes.
-        for finding in &mut results {
-            if let Some(esc) = session.get_escalation(&finding.id) {
-                finding.escalated = true;
-                finding.notes = Some(esc.notes.clone());
-            }
-        }
-
-        Ok(results)
+        Ok(results
+            .into_iter()
+            .map(|finding| session.with_escalation(finding))
+            .collect())
     }
 
     pub async fn explain_finding(
@@ -333,7 +341,7 @@ impl ToolService {
         let mut sessions = self.sessions.lock().await;
         let session = require_session(&mut sessions, session_id)?;
 
-        session
+        let finding = session
             .findings()
             .iter()
             .find(|finding| finding.id == finding_id)
@@ -341,7 +349,8 @@ impl ToolService {
             .ok_or_else(|| ToolError::FindingNotFound {
                 session_id: session_id.to_string(),
                 finding_id: finding_id.to_string(),
-            })
+            })?;
+        Ok(session.with_escalation(finding))
     }
 
     pub async fn escalate_finding(
@@ -398,13 +407,15 @@ impl ToolService {
         let protocols = summarize_protocols(&capture);
         let top_eps = top_endpoints(&capture, 10);
 
-        let (first_timestamp, last_timestamp) = capture
-            .packets()
-            .iter()
-            .filter_map(|p| p.frame().timestamp())
-            .fold((None, None), |(first, _last), ts| {
-                (first.or(Some(ts)), Some(ts))
-            });
+        // Captures can be out of order.
+        let timestamps = || {
+            capture
+                .packets()
+                .iter()
+                .filter_map(|p| p.frame().timestamp())
+        };
+        let first_timestamp = timestamps().min();
+        let last_timestamp = timestamps().max();
 
         let duration_ms = match (first_timestamp, last_timestamp) {
             (Some(first), Some(last)) => Some(last.saturating_sub(first).as_millis() as u64),

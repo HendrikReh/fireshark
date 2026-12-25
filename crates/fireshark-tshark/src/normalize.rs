@@ -117,13 +117,10 @@ pub fn parse_tsv(tsv: &str) -> Result<TsharkCapture, TsharkError> {
     Ok(TsharkCapture { packets })
 }
 
-/// Parse a tshark epoch timestamp string into a `Duration`.
+/// Parse a tshark epoch timestamp string into a `Duration`. Returns `None` for
+/// values that no `Duration` holds, such as a time before 1970.
 fn parse_timestamp(s: &str) -> Option<Duration> {
-    let secs_f64: f64 = s.parse().ok()?;
-    if secs_f64 < 0.0 {
-        return None;
-    }
-    Some(Duration::from_secs_f64(secs_f64))
+    Duration::try_from_secs_f64(s.parse().ok()?).ok()
 }
 
 /// Return `Some(s)` if non-empty, `None` otherwise.
@@ -222,5 +219,13 @@ mod tests {
         // When there's no port, IPv6 addresses stay bare
         let addr = append_port("2001:db8::1", None);
         assert_eq!(addr, "2001:db8::1");
+    }
+
+    #[test]
+    fn invalid_timestamps_are_unavailable() {
+        for text in ["", "nan", "inf", "-inf", "-1", "1e90"] {
+            assert_eq!(parse_timestamp(text), None, "{text}");
+        }
+        assert_eq!(parse_timestamp("1.5"), Some(Duration::from_millis(1500)));
     }
 }

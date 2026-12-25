@@ -9,7 +9,7 @@ use std::net::SocketAddr;
 
 use fireshark_core::{Frame, Layer, LayerSpan, Packet};
 
-use crate::tls;
+use crate::{DecodeProfile, tls};
 
 // Limits for untrusted captures. The oldest hello is dropped first.
 const MAX_FLOWS: usize = 8192;
@@ -67,7 +67,7 @@ pub(crate) struct HelloJoiner {
 impl HelloJoiner {
     /// Give the packet that completes a split hello the whole decoded hello.
     /// The packet that starts it keeps the fields it carries.
-    pub(crate) fn observe(&mut self, frame: &Frame, packet: &mut Packet) {
+    pub(crate) fn observe(&mut self, frame: &Frame, packet: &mut Packet, profile: DecodeProfile) {
         let Some(tcp) = packet.layers().iter().rev().find_map(|layer| match layer {
             Layer::Tcp(tcp) => Some(tcp),
             _ => None,
@@ -141,7 +141,7 @@ impl HelloJoiner {
         if let Some(need) = flow.need
             && let Some(hello) = flow.joined.get(..need)
         {
-            if let Ok((layer, _)) = tls::parse(hello, 0) {
+            if let Ok((layer, _)) = tls::parse(hello, 0, profile) {
                 let len = span.len.min(need - offset);
                 packet.finish_split_hello(layer, LayerSpan { len, ..span });
             }

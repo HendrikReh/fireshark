@@ -443,7 +443,7 @@ A typical analysis session through MCP:
 | `audit`, `case`, `history` | 100,000 (configurable via `--max-packets`) | Rejects capture if exceeded |
 | `index` and disk-backed MCP tools | 1–1,024 sources, 16 MiB per frame | Query pages up to 1,000 rows |
 | In-memory MCP sessions | 100,000 (configurable via `max_packets` parameter in `open_capture`) | Rejects capture if exceeded |
-| tshark backend | None | Loads whatever tshark outputs |
+| tshark backend | 1 GiB of tshark output | Reports an error if exceeded |
 
 For large captures use `fireshark index` or the disk-backed MCP tools. The ordinary `audit` command streams findings from a temporary SQLite index. The `case`, `history` and MCP `open_capture` workflows retain decoded packets in memory.
 

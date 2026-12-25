@@ -1,6 +1,7 @@
 mod indexed;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::net::SocketAddr;
 
 use fireshark_core::{DecodeIssueKind, DecodedFrame, Layer};
 
@@ -57,13 +58,13 @@ impl AuditEngine {
     }
 
     pub fn audit_with_profile(capture: &AnalyzedCapture, profile: Option<&str>) -> Vec<Finding> {
-        Self::run_with_rules(capture, profile, DecodeIssueRule::Current).0
+        Self::run_with_rules(capture, profile, RuleSet::Current).0
     }
 
     pub(crate) fn run_with_rules(
         capture: &AnalyzedCapture,
         profile: Option<&str>,
-        decode_issues: DecodeIssueRule,
+        version: RuleSet,
     ) -> (Vec<Finding>, Vec<&'static str>) {
         let mut findings = Vec::new();
         let mut rules = Vec::new();
@@ -74,7 +75,7 @@ impl AuditEngine {
         // Quality profile: decode issues, unknown traffic
         if run_all || p == "quality" {
             rules.extend(["decode-issues", "unknown-traffic"]);
-            if let Some(finding) = audit_decode_issues(capture, decode_issues) {
+            if let Some(finding) = audit_decode_issues(capture, version) {
                 findings.push(finding);
             }
             if let Some(finding) = audit_unknown_traffic(capture) {
@@ -93,14 +94,14 @@ impl AuditEngine {
             findings.extend(audit_scan_activity(capture));
             findings.extend(audit_suspicious_ports(capture));
             findings.extend(audit_cleartext(capture));
-            findings.extend(audit_connection_anomalies(capture));
+            findings.extend(audit_connection_anomalies(capture, version));
         }
 
         // DNS profile: DNS tunneling, NXDOMAIN storms
         if run_all || p == "dns" {
             rules.extend(["dns-tunneling", "nxdomain-storm"]);
-            findings.extend(audit_dns_tunneling(capture));
-            if let Some(finding) = audit_nxdomain_storm(capture) {
+            findings.extend(audit_dns_tunneling(capture, version));
+            if let Some(finding) = audit_nxdomain_storm(capture, version) {
                 findings.push(finding);
             }
         }
@@ -109,34 +110,38 @@ impl AuditEngine {
     }
 }
 
-/// Which packets the decode-issues rule counts.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DecodeIssueRule {
+/// Rules of released versions, oldest first. Each one includes the differences
+/// of those after it. The old ones are used only when verifying cases.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum RuleSet {
+    /// Up to v1.0.1 packets shortened by the recording counted as decode issues.
+    V1,
+    /// Up to v1.0.2 DNS answers counted as tunneling queries, the NXDOMAIN total
+    /// ended at the evidence limit, a SYN and an ACK in separate packets counted
+    /// as a completed handshake, and IPv6 addresses had no brackets before a port.
+    V2,
     Current,
-    /// Up to v1.0.1 packets shortened by the recording counted too. Used only
-    /// when verifying cases exported by those versions.
-    V1_0_1,
 }
 
-impl DecodeIssueRule {
-    /// Missing bytes are expected when the recording shortened the packet, but
-    /// not other issues.
-    pub(crate) fn counts(self, decoded: &DecodedFrame) -> bool {
+impl RuleSet {
+    /// Whether a packet counts as a decode issue. Missing bytes are expected
+    /// when the recording shortened the packet, but not other issues.
+    pub(crate) fn has_issue(self, decoded: &DecodedFrame) -> bool {
         let frame = decoded.frame();
         let shortened = frame.captured_len() < frame.original_len();
         let mut issues = decoded.packet().issues().iter();
         issues.any(|issue| {
-            self == Self::V1_0_1 || !shortened || *issue.kind() != DecodeIssueKind::Truncated
+            self == Self::V1 || !shortened || *issue.kind() != DecodeIssueKind::Truncated
         })
     }
 }
 
-fn audit_decode_issues(capture: &AnalyzedCapture, rule: DecodeIssueRule) -> Option<Finding> {
+fn audit_decode_issues(capture: &AnalyzedCapture, version: RuleSet) -> Option<Finding> {
     let all_affected = capture
         .packets()
         .iter()
         .enumerate()
-        .filter_map(|(index, packet)| rule.counts(packet).then_some(index));
+        .filter_map(|(index, packet)| version.has_issue(packet).then_some(index));
 
     let affected_count = all_affected.clone().count();
 
@@ -378,7 +383,7 @@ fn clear_finding(
     }
 }
 
-fn audit_dns_tunneling(capture: &AnalyzedCapture) -> Vec<Finding> {
+fn audit_dns_tunneling(capture: &AnalyzedCapture, version: RuleSet) -> Vec<Finding> {
     struct SourceStats {
         unique_names: HashSet<String>,
         long_label_count: usize,
@@ -389,12 +394,11 @@ fn audit_dns_tunneling(capture: &AnalyzedCapture) -> Vec<Finding> {
     let mut sources: BTreeMap<String, SourceStats> = BTreeMap::new();
 
     for (index, packet) in capture.packets().iter().enumerate() {
-        let has_dns = packet
-            .packet()
-            .layers()
-            .iter()
-            .any(|l| matches!(l, Layer::Dns(_)));
-        if !has_dns {
+        // An answer repeats the name that the client chose.
+        let has_query = packet.packet().layers().iter().any(
+            |l| matches!(l, Layer::Dns(dns) if !dns.is_response || version < RuleSet::Current),
+        );
+        if !has_query {
             continue;
         }
 
@@ -495,9 +499,8 @@ fn dns_finding(
     })
 }
 
-fn audit_nxdomain_storm(capture: &AnalyzedCapture) -> Option<Finding> {
-    let mut nxdomain_count = 0usize;
-    let packet_indexes: Vec<usize> = capture
+fn audit_nxdomain_storm(capture: &AnalyzedCapture, version: RuleSet) -> Option<Finding> {
+    let mut packet_indexes: Vec<usize> = capture
         .packets()
         .iter()
         .enumerate()
@@ -506,17 +509,17 @@ fn audit_nxdomain_storm(capture: &AnalyzedCapture) -> Option<Finding> {
                 Layer::Dns(d) => Some(d),
                 _ => None,
             })?;
-            if dns.is_response && dns.rcode == NXDOMAIN_RCODE {
-                nxdomain_count += 1;
-                Some(index)
-            } else {
-                None
-            }
+            (dns.is_response && dns.rcode == NXDOMAIN_RCODE).then_some(index)
         })
-        .take(MAX_EVIDENCE_PACKETS)
         .collect();
+    let total = packet_indexes.len();
+    packet_indexes.truncate(MAX_EVIDENCE_PACKETS);
+    let count = match version {
+        RuleSet::Current => total,
+        _ => packet_indexes.len(),
+    };
 
-    nx_finding(nxdomain_count, packet_indexes)
+    nx_finding(count, packet_indexes)
 }
 
 fn nx_finding(nxdomain_count: usize, packet_indexes: Vec<usize>) -> Option<Finding> {
@@ -547,12 +550,13 @@ fn nx_finding(nxdomain_count: usize, packet_indexes: Vec<usize>) -> Option<Findi
     })
 }
 
-fn audit_connection_anomalies(capture: &AnalyzedCapture) -> Vec<Finding> {
+fn audit_connection_anomalies(capture: &AnalyzedCapture, version: RuleSet) -> Vec<Finding> {
     let mut findings = Vec::new();
 
     for meta in capture.streams() {
         connection_findings(
             meta,
+            version,
             || stream_evidence_indexes(capture, meta.id),
             &mut findings,
         );
@@ -563,6 +567,7 @@ fn audit_connection_anomalies(capture: &AnalyzedCapture) -> Vec<Finding> {
 
 fn connection_findings(
     meta: &fireshark_core::StreamMetadata,
+    version: RuleSet,
     evidence: impl Fn() -> Vec<usize>,
     findings: &mut Vec<Finding>,
 ) {
@@ -572,8 +577,12 @@ fn connection_findings(
     }
 
     let id = meta.id;
-    let endpoint_a = format!("{}:{}", meta.key.addr_lo, meta.key.port_lo);
-    let endpoint_b = format!("{}:{}", meta.key.addr_hi, meta.key.port_hi);
+    let endpoint = |addr, port| match version {
+        RuleSet::Current => SocketAddr::new(addr, port).to_string(),
+        _ => format!("{addr}:{port}"),
+    };
+    let endpoint_a = endpoint(meta.key.addr_lo, meta.key.port_lo);
+    let endpoint_b = endpoint(meta.key.addr_hi, meta.key.port_hi);
 
     // Incomplete handshake: SYN seen but no SYN+ACK packet observed.
     if meta.tcp_flags_seen & SYN_FLAG != 0 && !meta.syn_ack_seen {
@@ -622,7 +631,11 @@ fn connection_findings(
 
     // Half-open: handshake completed (SYN+ACK seen) but no FIN or RST,
     // with a significant number of packets.
-    if meta.tcp_flags_seen & SYN_ACK_FLAGS == SYN_ACK_FLAGS
+    let handshake = match version {
+        RuleSet::Current => meta.syn_ack_seen,
+        _ => meta.tcp_flags_seen & SYN_ACK_FLAGS == SYN_ACK_FLAGS,
+    };
+    if handshake
         && meta.tcp_flags_seen & FIN_FLAG == 0
         && meta.tcp_flags_seen & RST_FLAG == 0
         && meta.packet_count >= HALF_OPEN_PACKET_THRESHOLD

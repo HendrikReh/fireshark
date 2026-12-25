@@ -1,9 +1,8 @@
 //! TLS certificate extraction via tshark field dissection.
 
 use std::path::Path;
-use std::process::Command;
 
-use crate::command::{DEFAULT_TIMEOUT, run_with_timeout};
+use crate::command::{DEFAULT_TIMEOUT, run_with_timeout, tshark};
 use crate::reassembly::TlsCertInfo;
 
 use crate::TsharkError;
@@ -18,7 +17,7 @@ pub fn extract_certificates(
     tshark_path: &Path,
     capture_path: &Path,
 ) -> Result<Vec<TlsCertInfo>, TsharkError> {
-    let mut cmd = Command::new(tshark_path);
+    let mut cmd = tshark(tshark_path);
     // Only extract fields that are portable across tshark versions.
     // x509sat.OrganizationName is not recognized by all versions, so we
     // omit it and leave organization as None.

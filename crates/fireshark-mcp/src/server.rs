@@ -849,6 +849,7 @@ fn tool_error(error: ToolError) -> ErrorData {
             ErrorData::resource_not_found(error.to_string(), None)
         }
         error @ ToolError::Session(crate::session::SessionError::LimitReached { .. })
+        | error @ ToolError::NotAFile
         | error @ ToolError::InvalidProfile { .. } => {
             ErrorData::invalid_params(error.to_string(), None)
         }

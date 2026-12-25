@@ -219,7 +219,9 @@ fn main() -> ExitCode {
         // The reader, such as `head`, has all it wanted.
         Err(_) if output::closed() => ExitCode::SUCCESS,
         Err(error) => {
-            errln!("error: {}", describe(error.as_ref()));
+            // The message can quote tshark, which quotes the capture.
+            let message = describe(error.as_ref());
+            errln!("error: {}", color::terminal_lines(&message));
             ExitCode::FAILURE
         }
     }

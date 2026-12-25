@@ -105,6 +105,15 @@ impl CaptureSession {
         });
     }
 
+    /// Add the analyst's note to a finding that was escalated.
+    pub fn with_escalation(&self, mut finding: FindingView) -> FindingView {
+        if let Some(escalation) = self.get_escalation(&finding.id) {
+            finding.escalated = true;
+            finding.notes = Some(escalation.notes.clone());
+        }
+        finding
+    }
+
     /// Look up the escalation note for a given finding id.
     pub fn get_escalation(&self, finding_id: &str) -> Option<&EscalationNote> {
         self.escalations.iter().find(|e| e.finding_id == finding_id)

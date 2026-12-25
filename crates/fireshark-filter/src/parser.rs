@@ -5,6 +5,11 @@ use crate::lexer::{SpannedToken, Token, tokenize_spanned};
 /// Maximum nesting depth for parenthesized and unary expressions.
 const MAX_DEPTH: usize = 128;
 
+/// Maximum number of terms in one filter. Releases up to 1.0.2 had no limit but
+/// overflowed the stack above roughly 30,000 terms in a chain, so every filter
+/// in a saved case fits.
+const MAX_TERMS: usize = 1 << 16;
+
 /// Parse a display filter expression string into an AST.
 pub fn parse(input: &str) -> Result<Expr, FilterError> {
     if input.trim().is_empty() {
@@ -27,6 +32,7 @@ struct Cursor<'a> {
     pos: usize,
     input_len: usize,
     depth: usize,
+    terms: usize,
 }
 
 impl<'a> Cursor<'a> {
@@ -36,6 +42,7 @@ impl<'a> Cursor<'a> {
             pos: 0,
             input_len,
             depth: 0,
+            terms: 0,
         }
     }
 
@@ -75,23 +82,42 @@ fn parse_expr(cursor: &mut Cursor<'_>) -> Result<Expr, FilterError> {
 }
 
 fn parse_or(cursor: &mut Cursor<'_>) -> Result<Expr, FilterError> {
-    let mut left = parse_and(cursor)?;
+    let first = parse_and(cursor)?;
+    let mut rest = Vec::new();
     while cursor.peek() == Some(&Token::Or) {
         cursor.advance();
-        let right = parse_and(cursor)?;
-        left = Expr::Or(Box::new(left), Box::new(right));
+        rest.push(parse_and(cursor)?);
     }
-    Ok(left)
+    Ok(join(first, rest, Expr::Or))
 }
 
 fn parse_and(cursor: &mut Cursor<'_>) -> Result<Expr, FilterError> {
-    let mut left = parse_unary(cursor)?;
+    let first = parse_unary(cursor)?;
+    let mut rest = Vec::new();
     while cursor.peek() == Some(&Token::And) {
         cursor.advance();
-        let right = parse_unary(cursor)?;
-        left = Expr::And(Box::new(left), Box::new(right));
+        rest.push(parse_unary(cursor)?);
     }
-    Ok(left)
+    Ok(join(first, rest, Expr::And))
+}
+
+/// Join a chain of terms, in order, as a balanced tree. Evaluating, cloning and
+/// dropping an `Expr` recurse, so a one-sided tree would exhaust the stack.
+fn join(mut first: Expr, mut rest: Vec<Expr>, op: fn(Box<Expr>, Box<Expr>) -> Expr) -> Expr {
+    while !rest.is_empty() {
+        let mut terms = rest.into_iter();
+        if let Some(second) = terms.next() {
+            first = op(Box::new(first), Box::new(second));
+        }
+        rest = Vec::with_capacity(terms.len().div_ceil(2));
+        while let Some(left) = terms.next() {
+            rest.push(match terms.next() {
+                Some(right) => op(Box::new(left), Box::new(right)),
+                None => left,
+            });
+        }
+    }
+    first
 }
 
 fn parse_unary(cursor: &mut Cursor<'_>) -> Result<Expr, FilterError> {
@@ -112,6 +138,15 @@ fn parse_unary(cursor: &mut Cursor<'_>) -> Result<Expr, FilterError> {
 }
 
 fn parse_atom(cursor: &mut Cursor<'_>) -> Result<Expr, FilterError> {
+    if cursor.peek() != Some(&Token::LParen) {
+        cursor.terms += 1;
+        if cursor.terms > MAX_TERMS {
+            return Err(FilterError::new(
+                format!("filter has more than {MAX_TERMS} terms"),
+                cursor.current_position(),
+            ));
+        }
+    }
     let token = cursor.peek().ok_or_else(|| {
         FilterError::new("unexpected end of expression", cursor.current_position())
     })?;
@@ -688,5 +723,50 @@ mod tests {
     fn parse_contains_expects_string() {
         let err = parse("dns.qname contains 123").unwrap_err();
         assert!(err.message.contains("expected string"));
+    }
+
+    fn depth(expr: &Expr) -> usize {
+        match expr {
+            Expr::And(l, r) | Expr::Or(l, r) => 1 + depth(l).max(depth(r)),
+            Expr::Not(e) => 1 + depth(e),
+            _ => 0,
+        }
+    }
+
+    #[test]
+    fn long_chains_stay_shallow_and_keep_their_order() {
+        for op in [" and ", " or "] {
+            let expr = parse(&vec!["tcp"; MAX_TERMS].join(op)).unwrap();
+            assert_eq!(depth(&expr), 16);
+        }
+        let ports = |expr: &Expr| {
+            let mut found = Vec::new();
+            let mut pending = vec![expr.clone()];
+            while let Some(expr) = pending.pop() {
+                match expr {
+                    Expr::Or(l, r) => pending.extend([*r, *l]),
+                    Expr::Shorthand(ShorthandKind::Port(port)) => found.push(port),
+                    other => panic!("unexpected {other:?}"),
+                }
+            }
+            found
+        };
+        for count in 1..=9 {
+            let terms: Vec<_> = (1..=count).map(|n| format!("port {n}")).collect();
+            let expr = parse(&terms.join(" or ")).unwrap();
+            assert_eq!(ports(&expr), (1..=count).collect::<Vec<u16>>());
+        }
+    }
+
+    #[test]
+    fn too_many_terms_are_an_error() {
+        for op in [" and ", " or ", " or not "] {
+            let err = parse(&vec!["tcp"; 100_000].join(op)).unwrap_err();
+            assert_eq!(err.message, "filter has more than 65536 terms");
+        }
+        // Nested chains share one budget.
+        let group = format!("({})", vec!["tcp"; MAX_TERMS / 2].join(" and "));
+        assert!(parse(&[group.as_str(); 2].join(" or ")).is_ok());
+        assert!(parse(&[group.as_str(); 3].join(" or ")).is_err());
     }
 }

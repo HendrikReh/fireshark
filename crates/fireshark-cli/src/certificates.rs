@@ -4,6 +4,8 @@ use std::path::Path;
 
 use serde::Serialize;
 
+use crate::color::terminal_text;
+
 pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn std::error::Error>> {
     let (tshark_path, _version) = fireshark_tshark::discover()
         .map_err(|e| format!("tshark required for certificate extraction: {e}"))?;
@@ -38,13 +40,13 @@ pub fn run(path: &Path, json: bool) -> Result<(), Box<dyn std::error::Error>> {
                 cert.packet_index + 1 // display as 1-indexed
             );
             if let Some(cn) = &cert.common_name {
-                outln!("    CN:  {cn}");
+                outln!("    CN:  {}", terminal_text(cn));
             }
             if !cert.san_dns_names.is_empty() {
-                outln!("    SAN: {}", cert.san_dns_names.join(", "));
+                outln!("    SAN: {}", terminal_text(&cert.san_dns_names.join(", ")));
             }
             if let Some(org) = &cert.organization {
-                outln!("    Org: {org}");
+                outln!("    Org: {}", terminal_text(org));
             }
         }
 

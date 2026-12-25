@@ -218,3 +218,43 @@ fn offloaded_checksums_in_a_real_capture_are_accepted() {
     let old = mismatches(file, CaptureDecoder::with_v1_0_checksums());
     assert_eq!(old.len(), 42);
 }
+
+#[test]
+fn udp_checksums_follow_the_udp_length() {
+    use DecodeIssueKind::{ChecksumMismatch, Truncated};
+    let path = support::repo_root().join("fixtures/smoke/declared-lengths.pcap");
+    let frames: Vec<_> = fireshark_file::CaptureReader::open(path)
+        .unwrap()
+        .take(2)
+        .map(Result::unwrap)
+        .collect();
+    let issues = |mut decoder: CaptureDecoder| {
+        frames.iter().map(move |frame| {
+            let packet = decoder.decode(frame).unwrap();
+            let issues = packet.issues().iter();
+            issues.map(|i| (i.kind().clone(), i.offset())).collect()
+        })
+    };
+    // The IP packet carries more bytes than the first datagram, and fewer than
+    // the second one declares.
+    let current: Vec<Vec<_>> = issues(CaptureDecoder::default()).collect();
+    assert_eq!(current, [vec![], vec![(Truncated, 46)]]);
+    let old: Vec<Vec<_>> = issues(CaptureDecoder::with_v1_0_2_lengths()).collect();
+    assert_eq!(old, [vec![(ChecksumMismatch, 34)], vec![]]);
+}
+
+#[test]
+fn a_udp_length_past_the_packet_is_not_a_checksum_mismatch() {
+    let mut bytes = include_bytes!("../../../fixtures/bytes/ipv4_udp_valid_checksum.bin").to_vec();
+    bytes[38..40].copy_from_slice(&u16::MAX.to_be_bytes());
+    let kinds = |bytes: &[u8]| {
+        let packet = decode_packet(bytes).unwrap();
+        let issues = packet.issues().iter();
+        issues.map(|i| i.kind().clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(kinds(&bytes), [DecodeIssueKind::Truncated]);
+    // The rest of a datagram arrives in later fragments.
+    bytes[20] |= 0x20;
+    bytes[24..26].fill(0);
+    assert_eq!(kinds(&bytes), []);
+}

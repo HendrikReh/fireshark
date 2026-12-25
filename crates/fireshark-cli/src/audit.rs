@@ -5,6 +5,7 @@ use std::path::Path;
 use colored::Colorize;
 use fireshark_backend::{VALID_PROFILES, index::Index};
 
+use crate::color::terminal_text;
 use crate::json::FindingJson;
 
 pub fn run(
@@ -88,11 +89,14 @@ pub fn run(
         } else {
             String::new()
         };
-        outln!("{severity_label}{escalated_label} {}", finding.title);
-        outln!("  {}", finding.summary);
+        outln!(
+            "{severity_label}{escalated_label} {}",
+            terminal_text(&finding.title)
+        );
+        outln!("  {}", terminal_text(&finding.summary));
 
         if let Some(notes) = &finding.notes {
-            outln!("  Notes: {notes}");
+            outln!("  Notes: {}", terminal_text(notes));
         }
 
         for evidence in &finding.evidence {

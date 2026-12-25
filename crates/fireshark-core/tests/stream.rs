@@ -203,6 +203,22 @@ fn stream_metadata_tracks_timestamps() {
     assert_eq!(meta.last_seen, Some(ts3));
 }
 
+#[test]
+fn stream_times_do_not_depend_on_packet_order() {
+    let bytes = std::fs::read(fixture("bytes/ethernet_ipv4_tcp.bin")).unwrap();
+    let mut tracker = StreamTracker::new();
+    tracker.assign(&decoded_from_bytes(&bytes)); // without a timestamp
+    for seconds in [2, 3, 1] {
+        tracker.assign(&decoded_from_bytes_ts(&bytes, Duration::from_secs(seconds)));
+    }
+    tracker.assign(&decoded_from_bytes(&bytes));
+
+    let meta = tracker.get(0).unwrap();
+    assert_eq!(meta.packet_count, 5);
+    assert_eq!(meta.first_seen, Some(Duration::from_secs(1)));
+    assert_eq!(meta.last_seen, Some(Duration::from_secs(3)));
+}
+
 /// Helper: build a DecodedFrame with specific TCP flags.
 fn tcp_decoded_with_flags(flags: TcpFlags) -> DecodedFrame {
     let packet = Packet::new(
