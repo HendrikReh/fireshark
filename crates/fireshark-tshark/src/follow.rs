@@ -120,10 +120,10 @@ pub fn follow_stream(
 /// Tab-prefixed lines are server-to-client (Node 1); others are client-to-server (Node 0).
 /// Each line is a hex-encoded byte string.
 pub fn parse_follow_raw(output: &str, stream_id: u32) -> Result<StreamPayload, TsharkError> {
-    let (client, server, data_lines) = parse_follow_header_and_data(output)?;
+    let (client, server, data) = split_follow_output(output)?;
 
     let mut segments = Vec::new();
-    for line in data_lines {
+    for line in data.lines() {
         if line.is_empty() {
             continue;
         }
@@ -149,24 +149,22 @@ pub fn parse_follow_raw(output: &str, stream_id: u32) -> Result<StreamPayload, T
 
 /// Parse output from `tshark -z follow,http,ascii,N -q`.
 ///
-/// Similar structure to raw mode, but data lines contain ASCII text
-/// instead of hex. Tab-prefixed lines are server-to-client.
+/// Each header block and each body is one segment. TShark prints them as chunks:
+/// a line with the length in bytes, the data, and a line break that is not part
+/// of the data. Only the length line starts with a tab if the chunk is from
+/// Node 1. The data can hold line breaks and lines that look like a length.
+/// TShark has already replaced each byte outside printable ASCII, except line
+/// breaks and carriage returns, with a dot.
 pub fn parse_follow_ascii(output: &str, stream_id: u32) -> Result<StreamPayload, TsharkError> {
-    let (client, server, data_lines) = parse_follow_header_and_data(output)?;
+    let (client, server, mut data) = split_follow_output(output)?;
 
     let mut segments = Vec::new();
-    for line in data_lines {
-        // In ASCII mode, empty lines can be part of HTTP headers/body.
-        let (direction, text) = if let Some(stripped) = line.strip_prefix('\t') {
-            (Direction::ServerToClient, stripped)
-        } else {
-            (Direction::ClientToServer, line)
-        };
-
-        let mut data = text.as_bytes().to_vec();
-        data.push(b'\n');
-
-        segments.push(StreamSegment { direction, data });
+    while !data.is_empty() {
+        let (segment, rest) = read_chunk(data).ok_or_else(|| {
+            TsharkError::ParseOutput("chunk does not match its length in follow output".into())
+        })?;
+        segments.push(segment);
+        data = rest;
     }
 
     Ok(StreamPayload {
@@ -177,39 +175,64 @@ pub fn parse_follow_ascii(output: &str, stream_id: u32) -> Result<StreamPayload,
     })
 }
 
-/// Extract the header fields (Node 0, Node 1) and the data lines from
-/// tshark follow output. Returns `(client, server, data_lines)`.
+/// Read the first chunk of ASCII follow data and return it with the rest.
+fn read_chunk(data: &str) -> Option<(StreamSegment, &str)> {
+    let (length, rest) = data.split_once('\n')?;
+    let (direction, length) = match length.strip_prefix('\t') {
+        Some(length) => (Direction::ServerToClient, length),
+        None => (Direction::ClientToServer, length),
+    };
+    let (chunk, rest) = rest.split_at_checked(length.parse().ok()?)?;
+    let segment = StreamSegment {
+        direction,
+        data: chunk.as_bytes().to_vec(),
+    };
+    Some((segment, rest.strip_prefix('\n')?))
+}
+
+/// Split tshark follow output into the two nodes and the data between the
+/// header and the last line. Returns `(client, server, data)`.
 ///
 /// The output opens and closes with the same `===` line. The header ends at
 /// "Node 1:", in some versions with another such line. Everything after that is
 /// data, which can itself look like a `===` line or a header.
-fn parse_follow_header_and_data(output: &str) -> Result<(String, String, Vec<&str>), TsharkError> {
-    let mut lines = output.trim_end_matches(['\n', '\r']).lines();
-    let separator = lines.find(|line| line.starts_with("==="));
-    if separator.is_none() || lines.next_back() != separator {
-        return Err(TsharkError::ParseOutput(
-            "follow output missing expected === delimiters".into(),
-        ));
-    }
+fn split_follow_output(output: &str) -> Result<(String, String, &str), TsharkError> {
+    let output = output.trim_end_matches(['\n', '\r']);
+    let start = if output.starts_with("===") {
+        Some(0)
+    } else {
+        output.find("\n===").map(|i| i + 1)
+    };
+    let (separator, mut rest) = start
+        .and_then(|start| output[start..].split_once('\n'))
+        .map(|(separator, rest)| (separator.trim_end(), rest))
+        .and_then(|(separator, rest)| Some((separator, rest.strip_suffix(separator)?)))
+        .filter(|(_, rest)| rest.is_empty() || rest.ends_with('\n'))
+        .ok_or_else(|| {
+            TsharkError::ParseOutput("follow output missing expected === delimiters".into())
+        })?;
 
     let mut client = String::new();
     let mut server = String::new();
-    let mut lines = lines.peekable();
-    while let Some(line) = lines.next_if(|line| {
-        ["Follow:", "Filter:", "Node 0: ", "Node 1: "]
-            .iter()
-            .any(|header| line.starts_with(header))
-    }) {
+    while let Some((line, tail)) = rest.split_once('\n') {
         if let Some(addr) = line.strip_prefix("Node 0: ") {
             client = addr.trim().to_string();
         } else if let Some(addr) = line.strip_prefix("Node 1: ") {
             server = addr.trim().to_string();
+            rest = tail;
+            break;
+        } else if !line.starts_with("Follow:") && !line.starts_with("Filter:") {
             break;
         }
+        rest = tail;
     }
-    lines.next_if(|line| Some(*line) == separator);
+    if let Some((line, tail)) = rest.split_once('\n')
+        && line.trim_end() == separator
+    {
+        rest = tail;
+    }
 
-    Ok((client, server, lines.collect()))
+    Ok((client, server, rest))
 }
 
 /// Decode a hex string into bytes.
@@ -249,23 +272,8 @@ mod tests {
         .join("\n")
     }
 
-    fn sample_ascii_output() -> String {
-        [
-            "===================================================================",
-            "Follow: http,ascii",
-            "Filter: tcp.stream eq 0",
-            "Node 0: 192.168.1.2:51514",
-            "Node 1: 198.51.100.20:80",
-            "===================================================================",
-            "GET / HTTP/1.1",
-            "Host: example.com",
-            "\tHTTP/1.1 200 OK",
-            "\tContent-Length: 5",
-            "\tHello",
-            "===================================================================",
-        ]
-        .join("\n")
-    }
+    /// Unmodified output of TShark 5.0.1 for http-chunks.pcap.
+    const HTTP_CHUNKS: &str = include_str!("../../../fixtures/smoke/http-chunks-tshark-5.0.1.txt");
 
     #[test]
     fn parse_raw_follow_output() {
@@ -283,30 +291,68 @@ mod tests {
     }
 
     #[test]
-    fn parse_ascii_follow_output() {
-        let payload = parse_follow_ascii(&sample_ascii_output(), 0).unwrap();
-        assert_eq!(payload.stream_id, 0);
-        assert_eq!(payload.client, "192.168.1.2:51514");
+    fn chunks_are_read_by_their_length() {
+        use Direction::{ClientToServer, ServerToClient};
+        let payload = parse_follow_ascii(HTTP_CHUNKS, 7).unwrap();
+        assert_eq!(payload.stream_id, 7);
+        assert_eq!(payload.client, "192.0.2.10:51514");
         assert_eq!(payload.server, "198.51.100.20:80");
 
-        // Client segments: "GET / HTTP/1.1\n" and "Host: example.com\n"
-        let client_segments: Vec<_> = payload
+        let head = |start: &str, length: usize| {
+            format!("{start}\r\nContent-Type: text/plain\r\nContent-Length: {length}\r\n\r\n")
+        };
+        let line = "=".repeat(67);
+        // TShark prints a dot for each tab and each byte outside printable ASCII.
+        let expected = [
+            (
+                ClientToServer,
+                head("POST /first HTTP/1.1\r\nHost: example.com", 13),
+            ),
+            (ClientToServer, "one\n.7\n\n3\ntwo".into()),
+            (ServerToClient, head("HTTP/1.1 200 OK", 162)),
+            (
+                ServerToClient,
+                format!(
+                    "first\n\n.starts with a tab\n42\n.17\ncaf.. ...\n{line}\nNode 1: text\n\
+                     \r\nlone\rreturn\nno line break at the end"
+                ),
+            ),
+            (
+                ClientToServer,
+                head("POST /second HTTP/1.1\r\nHost: example.com", 11),
+            ),
+            (ClientToServer, "three\nfour\n".into()),
+            (ServerToClient, head("HTTP/1.1 200 OK", 75)),
+            (ServerToClient, format!("\nfive\n{line}\n\n")),
+        ];
+        let actual: Vec<_> = payload
             .segments
-            .iter()
-            .filter(|s| s.direction == Direction::ClientToServer)
+            .into_iter()
+            .map(|s| (s.direction, String::from_utf8(s.data).unwrap()))
             .collect();
-        assert_eq!(client_segments.len(), 2);
-        assert_eq!(client_segments[0].data, b"GET / HTTP/1.1\n");
-        assert_eq!(client_segments[1].data, b"Host: example.com\n");
+        assert_eq!(actual, expected);
+    }
 
-        // Server segments: "HTTP/1.1 200 OK\n", "Content-Length: 5\n", "Hello\n"
-        let server_segments: Vec<_> = payload
-            .segments
-            .iter()
-            .filter(|s| s.direction == Direction::ServerToClient)
-            .collect();
-        assert_eq!(server_segments.len(), 3);
-        assert_eq!(server_segments[0].data, b"HTTP/1.1 200 OK\n");
+    #[test]
+    fn chunks_that_do_not_fit_their_length_are_an_error() {
+        let line = "=".repeat(67);
+        let parse = |data: &str| {
+            let header = "Follow: http,ascii\nFilter: tcp.stream eq 0\nNode 0: a\nNode 1: b";
+            parse_follow_ascii(&format!("\n{line}\n{header}\n{data}{line}\n"), 0)
+        };
+        assert_eq!(parse("").unwrap().segments.len(), 0);
+        assert_eq!(parse("3\none\n\t3\ntwo\n").unwrap().segments.len(), 2);
+        // Too long, too short, no length, cut inside a character, larger than any file.
+        for data in [
+            "9\none\n",
+            "2\none\n",
+            "one\n",
+            "\n",
+            "1\n\u{e9}\n",
+            "99999999999999999999\none\n",
+        ] {
+            assert!(parse(data).is_err(), "{data:?}");
+        }
     }
 
     #[test]
@@ -348,21 +394,23 @@ mod tests {
         }
     }
 
-    /// TShark prints no separator between the nodes and the data.
+    /// TShark 5.0.1 prints no separator between the nodes and the data.
     #[test]
-    fn payload_may_look_like_follow_headers() {
+    fn a_separator_before_the_data_is_optional() {
+        let (header, data) = HTTP_CHUNKS.split_once("89\n").unwrap();
         let line = "=".repeat(67);
-        let body = format!("title\n=====\n{line}\nNode 1: text\nFilter: ok");
-        for middle in ["", &format!("{line}\n")] {
-            let output = format!(
-                "\n{line}\nFollow: http,ascii\nFilter: tcp.stream eq 0\n\
-                 Node 0: 10.0.0.1:1234\nNode 1: 10.0.0.2:80\n{middle}{body}\n{line}\n"
-            );
-            let payload = parse_follow_ascii(&output, 0).unwrap();
-            assert_eq!(payload.server, "10.0.0.2:80");
-            let text: Vec<u8> = payload.segments.into_iter().flat_map(|s| s.data).collect();
-            assert_eq!(String::from_utf8(text).unwrap(), format!("{body}\n"));
-        }
+        let output = format!("{header}{line}\n89\n{data}");
+        let payload = parse_follow_ascii(&output, 0).unwrap();
+        assert_eq!(payload.server, "198.51.100.20:80");
+        assert_eq!(payload.segments.len(), 8);
+    }
+
+    #[test]
+    fn raw_output_may_have_carriage_returns() {
+        let output = sample_raw_output().replace('\n', "\r\n");
+        let payload = parse_follow_raw(&output, 0).unwrap();
+        assert_eq!(payload.server, "198.51.100.20:443");
+        assert_eq!(payload.segments[1].data, b"World");
     }
 
     #[test]

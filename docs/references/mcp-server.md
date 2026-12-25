@@ -411,8 +411,10 @@ missing streams and ambiguous mappings fail without returning payload bytes.
 | `mode` | string | no | `"tcp"` (default) or `"http"` |
 
 The result is a `StreamPayloadView` with the native stream ID, endpoints and
-directional segments. Both modes return `data_hex`. HTTP mode encodes the
-TShark ASCII rendering. An empty stream has no segments.
+directional segments. Both modes return `data_hex`. HTTP mode returns one
+segment for each header block and each body and encodes the TShark ASCII
+rendering, in which a dot replaces tabs and bytes outside printable ASCII. An
+empty stream has no segments.
 
 #### `get_certificates`
 

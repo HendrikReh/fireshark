@@ -137,6 +137,72 @@ fn follows_both_payload_and_http_from_the_same_frames() {
 }
 
 #[test]
+fn every_http_line_shows_its_direction() {
+    if !fireshark_tshark::is_available() {
+        return;
+    }
+    let line = "=".repeat(67);
+    let expected = format!(
+        "\
+>>> POST /first HTTP/1.1
+>>> Host: example.com
+>>> Content-Type: text/plain
+>>> Content-Length: 13
+>>>
+>>> one
+>>> .7
+>>>
+>>> 3
+>>> two
+<<< HTTP/1.1 200 OK
+<<< Content-Type: text/plain
+<<< Content-Length: 162
+<<<
+<<< first
+<<<
+<<< .starts with a tab
+<<< 42
+<<< .17
+<<< caf.. ...
+<<< {line}
+<<< Node 1: text
+<<<
+<<< lone\\rreturn
+<<< no line break at the end
+>>> POST /second HTTP/1.1
+>>> Host: example.com
+>>> Content-Type: text/plain
+>>> Content-Length: 11
+>>>
+>>> three
+>>> four
+<<< HTTP/1.1 200 OK
+<<< Content-Type: text/plain
+<<< Content-Length: 75
+<<<
+<<<
+<<< five
+<<< {line}
+<<<
+"
+    );
+    let output = Command::cargo_bin("fireshark")
+        .unwrap()
+        .arg("follow")
+        .arg(support::repo_root().join("fixtures/smoke/http-chunks.pcap"))
+        .args(["0", "--http"])
+        .assert()
+        .success();
+    let text = String::from_utf8(output.get_output().stdout.clone()).unwrap();
+    let shown: String = text
+        .lines()
+        .skip(2)
+        .map(|line| format!("{}\n", line.trim_end()))
+        .collect();
+    assert_eq!(shown, expected);
+}
+
+#[test]
 fn follow_command_shows_stream_packets() {
     let fixture = support::repo_root().join("fixtures/smoke/minimal.pcap");
     let mut cmd = Command::cargo_bin("fireshark").unwrap();
