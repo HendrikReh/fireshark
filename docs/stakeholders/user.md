@@ -133,6 +133,15 @@ fireshark follow capture.pcap 0 --http
 
 The `--payload` flag shows the reassembled TCP payload as a hex dump, reconstructing the byte stream from individual TCP segments. The `--http` flag shows the HTTP request and response for HTTP streams. Both flags require tshark to be installed.
 
+`>>>` marks data from the client and `<<<` data from the server. Both flags choose
+the client in the same way. The first rule that fits decides:
+
+1. The side that sent the SYN or received the SYN+ACK.
+2. The sender of the first HTTP request or, if there is no request, the receiver
+   of the first HTTP response. Fireshark finds a message only at the start of a TCP
+   segment, and a request only with one of nine common methods such as GET or POST.
+3. The sender of the first recorded packet. That can be the actual server.
+
 Use the same native stream ID with either flag. Fireshark writes the selected
 IP packets to an anonymous temporary file and passes it to TShark.
 Each section and interface tracks its own streams. A packet observed on a

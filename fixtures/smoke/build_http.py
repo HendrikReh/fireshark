@@ -1,4 +1,5 @@
-"""Write http-chunks.pcap: one HTTP connection whose bodies look like TShark's own output."""
+"""Write http-chunks.pcap, one HTTP connection whose bodies look like TShark's own output,
+and http-server-first.pcap, connections that do not start with a request from the client."""
 import socket
 import struct
 import sys
@@ -34,6 +35,20 @@ def send(source, flags, data=b""):
     sequence[source] += len(data) + bool(flags & (SYN | FIN))
 
 
+def connect(client_port, server_port=80):
+    PORTS.update({CLIENT: client_port, SERVER: server_port})
+    sequence.update({CLIENT: 1000, SERVER: 5000})
+
+
+def save(path):
+    with open(path, "wb") as out:
+        out.write(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+        for tick, frame in enumerate(frames):
+            out.write(struct.pack("<IIII", 1700000000, tick * 1000, len(frame), len(frame)))
+            out.write(frame)
+    frames.clear()
+
+
 def message(source, start, body):
     head = b"%s\r\nContent-Type: text/plain\r\nContent-Length: %d\r\n\r\n" % (start, len(body))
     send(source, PSH | ACK, head + body)
@@ -54,7 +69,65 @@ send(CLIENT, FIN | ACK)
 send(SERVER, FIN | ACK)
 send(CLIENT, ACK)
 
-with open(sys.argv[1], "wb") as out:
-    out.write(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
-    for tick, frame in enumerate(frames):
-        out.write(struct.pack("<IIII", 1700000000, tick * 1000, len(frame), len(frame)) + frame)
+save(sys.argv[1])
+
+REQUEST = b"POST /next HTTP/1.1\r\nHost: example.com", b"question\n"
+RESPONSE = b"HTTP/1.1 200 OK", b"answer\n"
+BANNER = PSH | ACK, b"220 ready\n"
+# Not HTTP, although it starts with an HTTP method
+COMMAND = PSH | ACK, b"DELETE mail 7\n"
+# Stream 0: with a handshake, but the request before the first response is missing
+connect(51514)
+send(CLIENT, SYN)
+send(SERVER, SYN | ACK)
+send(CLIENT, ACK)
+message(SERVER, *RESPONSE)
+message(CLIENT, *REQUEST)
+# Streams 1 to 4: no handshake. The first packet is an ACK from the client,
+connect(51515)
+send(CLIENT, ACK)
+message(SERVER, *RESPONSE)
+message(CLIENT, *REQUEST)
+# an ACK from the server before a request,
+connect(51516)
+send(SERVER, ACK)
+message(CLIENT, *REQUEST)
+# a response with a later request,
+connect(51517)
+message(SERVER, *RESPONSE)
+message(CLIENT, *REQUEST)
+# or a response without one
+connect(51518)
+message(SERVER, *RESPONSE)
+# Stream 5: only the end of the handshake
+connect(51519)
+send(SERVER, SYN | ACK)
+send(CLIENT, ACK)
+message(SERVER, *RESPONSE)
+message(CLIENT, *REQUEST)
+# Stream 6: no HTTP, and the SYN+ACK was recorded before the SYN
+connect(51520, 7777)
+sequence[CLIENT] += 1
+send(SERVER, SYN | ACK)
+sequence[CLIENT] -= 1
+send(CLIENT, SYN)
+send(CLIENT, ACK)
+send(SERVER, *BANNER)
+send(CLIENT, *COMMAND)
+# Stream 7: no HTTP and no handshake
+connect(51521, 7777)
+send(SERVER, *BANNER)
+send(CLIENT, *COMMAND)
+# Stream 8: the side that opened the connection answers requests, no SYN+ACK
+connect(51522)
+send(CLIENT, SYN)
+send(CLIENT, ACK)
+message(SERVER, *REQUEST)
+message(CLIENT, *RESPONSE)
+# Stream 9: no HTTP and only the end of the handshake
+connect(51523, 7777)
+send(SERVER, SYN | ACK)
+send(CLIENT, ACK)
+send(SERVER, *BANNER)
+send(CLIENT, *COMMAND)
+save(sys.argv[2])
