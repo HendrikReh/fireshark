@@ -177,7 +177,7 @@ impl FiresharkMcpServer {
     }
 
     #[tool(
-        description = "Read loss and monitoring state for the operator-selected directory.",
+        description = "Read loss and monitoring state for the operator-selected directory. In long runs the counters can be a few seconds old until the monitor stops.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn monitor_status(&self) -> Result<Json<fireshark_monitor::Status>, ErrorData> {

@@ -99,7 +99,7 @@ Monitoring is disabled by default. Launch the server with `--monitor-grant FILE`
 | Tool | Arguments | Result |
 |---|---|---|
 | `start_monitor` | None | One start per server launch, worker ID and initial counters |
-| `monitor_status` | None | State, loss by stage and final worker usage |
+| `monitor_status` | None | State, loss by stage and final worker usage; counters can be a few seconds old in long runs |
 | `stop_monitor` | None | Stop the selected worker and wait for its final checkpoint |
 | `monitor_flows` | Optional `limit` from 1–100 and `before` cursor | Newest flow samples and `next_before` |
 | `packet_window` | Optional `after` cursor | Up to 100 segment summaries, recent gaps and `next_after` |

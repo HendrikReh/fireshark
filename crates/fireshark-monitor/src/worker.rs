@@ -109,6 +109,45 @@ fn wire_time_ns(bytes: u64, rate_mbps: u32) -> u64 {
     (bytes.saturating_mul(8_000) / u64::from(rate_mbps)).min(86_400_000_000_000)
 }
 
+/// How often the worker checks for a stop request and changed counters.
+const CHECKPOINT: Duration = Duration::from_millis(250);
+/// The most a running status may lag behind the counters, plus one checkpoint.
+const MAX_STATUS_AGE: Duration = Duration::from_secs(5);
+
+/// Decides when a running monitor replaces status.json. Every replacement
+/// writes a disk block, so the interval grows with the running time: 1% of it,
+/// from one checkpoint up to MAX_STATUS_AGE.
+struct Publisher<T> {
+    start: Instant,
+    written: Instant,
+    last: T,
+}
+
+impl<T: PartialEq> Publisher<T> {
+    fn new(start: Instant, last: T) -> Self {
+        Self {
+            start,
+            written: start,
+            last,
+        }
+    }
+
+    /// Pass the start of the checkpoint, not a later time, so that a slow
+    /// checkpoint cannot make the next one look early. A change that is not
+    /// due yet stays pending even if the counters then stand still.
+    fn due(&mut self, counts: T, checkpoint: Instant) -> bool {
+        let running = checkpoint.saturating_duration_since(self.start);
+        let interval = (running / 100).clamp(CHECKPOINT, MAX_STATUS_AGE);
+        let due =
+            counts != self.last && checkpoint.saturating_duration_since(self.written) >= interval;
+        if due {
+            self.written = checkpoint;
+            self.last = counts;
+        }
+        due
+    }
+}
+
 pub(super) fn run(announced: &mut bool) -> Result<()> {
     let launch: Launch = serde_json::from_reader(std::io::stdin().lock().take(128 * 1024))?;
     launch.validate()?;
@@ -296,7 +335,7 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
     profile::CheckpointProfile::take();
     let mut max_checkpoint = Duration::ZERO;
     let mut checkpoint_drops = 0;
-    let mut last_counts = (0, 0, None, None, None);
+    let mut publisher = Publisher::new(start, (0, 0, None, None, None));
     let burst = !paced && child.is_none() && grant.packets.is_some();
     loop {
         let mut failed = false;
@@ -319,7 +358,7 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
         if short
             && !failed
             && let Owner::Dedicated(decoder) = &mut owner
-            && checkpoint.elapsed() < Duration::from_millis(250)
+            && checkpoint.elapsed() < CHECKPOINT
         {
             recv.drain_ready(|frame, ts| {
                 decoder.process(frame, ts);
@@ -327,7 +366,7 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
                 !failed && frame.captured_len() <= writer::FULL_BATCH_PAYLOAD
             });
         }
-        if !stopping && (checkpoint.elapsed() >= Duration::from_millis(250) || failed) {
+        if !stopping && (checkpoint.elapsed() >= CHECKPOINT || failed) {
             checkpoint = Instant::now();
             #[cfg(feature = "replay-profile")]
             let checkpoint_start = profile::Start::now();
@@ -408,10 +447,9 @@ pub(super) fn run(announced: &mut bool) -> Result<()> {
                             .as_ref()
                             .map(|k| (k.received, k.dropped, k.interface_dropped)),
                     );
-                    let changed = counts != last_counts;
-                    last_counts = counts;
                     let stop_now = stopping || error.is_some() || expired(status);
-                    ((changed && !stop_now).then(|| status.clone()), stop_now)
+                    let publish = !stop_now && publisher.due(counts, checkpoint);
+                    (publish.then(|| status.clone()), stop_now)
                 })
             });
             // The worker is the sole publisher. Release the decoder before
@@ -515,6 +553,45 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn status_is_rewritten_less_often_as_a_run_gets_longer() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        // Counters that change all the time, checked at every checkpoint.
+        let mut publisher = Publisher::new(start, 0);
+        let written: Vec<u64> = (1..=8 * 3600 * 4)
+            .map(|n| n * 250)
+            .filter(|&ms| publisher.due(ms, at(ms)))
+            .collect();
+        // Short runs keep the old rate of one status per checkpoint.
+        assert!(
+            written[..100]
+                .iter()
+                .copied()
+                .eq((1..=100).map(|n| n * 250))
+        );
+        // Later ones stay within 1% of the running time and 5 seconds.
+        for pair in written.windows(2) {
+            let limit = (pair[1] / 100).clamp(250, 5000) + 250;
+            assert!(pair[1] - pair[0] <= limit, "{pair:?}");
+        }
+        assert!(written.len() < 6500, "{} rewrites in 8 h", written.len());
+    }
+
+    #[test]
+    fn a_postponed_status_change_is_published_after_traffic_stops() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut publisher = Publisher::new(start, 0);
+        assert!(!publisher.due(0, at(250)), "nothing changed");
+        assert!(publisher.due(1, at(1_000_000)));
+        // The last packets arrive just after a rewrite, then nothing follows.
+        assert!(!publisher.due(2, at(1_000_250)));
+        assert!(!publisher.due(2, at(1_004_750)));
+        assert!(publisher.due(2, at(1_005_000)));
+        assert!(!publisher.due(2, at(1_010_000)), "already published");
     }
 
     #[test]
