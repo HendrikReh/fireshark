@@ -164,3 +164,42 @@ fn linux_cooked_fields_match_like_in_wireshark() {
         assert_eq!(lines, expected, "{filter}");
     }
 }
+
+#[test]
+fn summary_filter_takes_every_ipv6_spelling() {
+    let packet = include_bytes!("../../../fixtures/bytes/ethernet_ipv6_icmp.bin");
+    let mut packet = packet.to_vec();
+    // Send it from the loopback address.
+    packet[22..38].copy_from_slice(&std::net::Ipv6Addr::LOCALHOST.octets());
+    let capture = support::write_single_packet_pcap(&packet);
+    for (filter, shown) in [
+        ("ip.src == ::1", true),
+        ("src ::1", true),
+        ("ip.src == ::", false),
+        ("ip.src == ::ffff:192.0.2.1", false),
+    ] {
+        let output = Command::cargo_bin("fireshark")
+            .unwrap()
+            .arg("summary")
+            .arg(capture.path())
+            .args(["-f", filter])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{filter}: {output:?}");
+        assert_eq!(!output.stdout.is_empty(), shown, "{filter}");
+    }
+}
+
+#[test]
+fn summary_filter_with_too_many_terms_is_an_error() {
+    let fixture = support::repo_root().join("fixtures/smoke/minimal.pcap");
+    Command::cargo_bin("fireshark")
+        .unwrap()
+        .arg("summary")
+        .arg(&fixture)
+        .arg("-f")
+        .arg(vec!["ip"; 100_000].join(" and "))
+        .assert()
+        .code(1)
+        .stderr(contains("filter has more than 65536 terms"));
+}

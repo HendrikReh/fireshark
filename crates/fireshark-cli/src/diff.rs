@@ -4,6 +4,7 @@ use std::path::Path;
 
 use fireshark_backend::{BackendCapture, BackendKind, compare};
 
+use crate::color::terminal_text;
 use crate::json::{DiffFileJson, DiffJson, HostDiffJson, PortDiffJson, ProtocolDiffJson};
 
 pub fn run(
@@ -97,13 +98,13 @@ pub fn run(
         outln!("{}", "\u{2500}".repeat(38));
         outln!(
             "  File A: {}  ({} packets, {} streams)",
-            file_a_name,
+            terminal_text(&file_a_name),
             result.a_packet_count,
             result.a_stream_count
         );
         outln!(
             "  File B: {}  ({} packets, {} streams)",
-            file_b_name,
+            terminal_text(&file_b_name),
             result.b_packet_count,
             result.b_stream_count
         );
@@ -118,7 +119,7 @@ pub fn run(
             outln!();
             outln!("  New hosts in B (not in A):");
             for (host, count) in &result.new_hosts {
-                outln!("    {host:<16}{count} packets");
+                outln!("    {:<16}{count} packets", terminal_text(host));
             }
         }
 
@@ -126,7 +127,7 @@ pub fn run(
             outln!();
             outln!("  Missing hosts from A (not in B):");
             for (host, count) in &result.missing_hosts {
-                outln!("    {host:<16}{count} packets");
+                outln!("    {:<16}{count} packets", terminal_text(host));
             }
         }
 
@@ -134,7 +135,7 @@ pub fn run(
             outln!();
             outln!("  New protocols in B:");
             for (name, count) in &result.new_protocols {
-                outln!("    {name:<16}{count} packets");
+                outln!("    {:<16}{count} packets", terminal_text(name));
             }
         }
 
@@ -142,7 +143,7 @@ pub fn run(
             outln!();
             outln!("  Missing protocols from A (not in B):");
             for (name, count) in &result.missing_protocols {
-                outln!("    {name:<16}{count} packets");
+                outln!("    {:<16}{count} packets", terminal_text(name));
             }
         }
 

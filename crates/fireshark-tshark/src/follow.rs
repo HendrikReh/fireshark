@@ -1,9 +1,8 @@
 //! Stream reassembly via tshark's `-z follow` statistics.
 
 use std::path::Path;
-use std::process::Command;
 
-use crate::command::{DEFAULT_TIMEOUT, run_with_timeout};
+use crate::command::{DEFAULT_TIMEOUT, run_with_timeout, tshark};
 use crate::reassembly::{Direction, FollowMode, StreamPayload, StreamSegment};
 
 use crate::TsharkError;
@@ -22,9 +21,8 @@ pub fn follow_selection(
         FollowMode::Http => "follow,http,ascii,0",
     };
     // Collect membership and payload in one dissection, using the same profile.
-    let mut cmd = Command::new(tshark_path);
+    let mut cmd = tshark(tshark_path);
     cmd.stdin(input).args([
-        "-n",
         "-r",
         "-",
         "-T",
@@ -85,7 +83,7 @@ pub fn follow_stream(
         FollowMode::Http => format!("follow,http,ascii,{stream_id}"),
     };
 
-    let mut cmd = Command::new(tshark_path);
+    let mut cmd = tshark(tshark_path);
     cmd.arg("-r")
         .arg(capture_path)
         .arg("-z")
@@ -118,7 +116,7 @@ pub fn follow_stream(
 /// ===================================================================
 /// ```
 ///
-/// Lines between the second and third `===` markers contain the stream data.
+/// Lines between the header and the last `===` marker contain the stream data.
 /// Tab-prefixed lines are server-to-client (Node 1); others are client-to-server (Node 0).
 /// Each line is a hex-encoded byte string.
 pub fn parse_follow_raw(output: &str, stream_id: u32) -> Result<StreamPayload, TsharkError> {
@@ -182,72 +180,43 @@ pub fn parse_follow_ascii(output: &str, stream_id: u32) -> Result<StreamPayload,
 /// Extract the header fields (Node 0, Node 1) and the data lines from
 /// tshark follow output. Returns `(client, server, data_lines)`.
 ///
-/// Handles two tshark output formats:
-/// - 3 `===` separators: `[pre] === [header] === [data] ===`
-/// - 2 `===` separators: `=== [header + data] ===` (header lines like
-///   "Follow:", "Filter:", "Node 0:", "Node 1:" are mixed with data lines)
+/// The output opens and closes with the same `===` line. The header ends at
+/// "Node 1:", in some versions with another such line. Everything after that is
+/// data, which can itself look like a `===` line or a header.
 fn parse_follow_header_and_data(output: &str) -> Result<(String, String, Vec<&str>), TsharkError> {
-    let separator = "===";
-    let mut sections: Vec<Vec<&str>> = Vec::new();
-    let mut current: Vec<&str> = Vec::new();
-
-    for line in output.lines() {
-        if line.starts_with(separator) {
-            sections.push(std::mem::take(&mut current));
-        } else {
-            current.push(line);
-        }
-    }
-    if !current.is_empty() {
-        sections.push(current);
-    }
-
-    if sections.len() < 2 {
+    let mut lines = output.trim_end_matches(['\n', '\r']).lines();
+    let separator = lines.find(|line| line.starts_with("==="));
+    if separator.is_none() || lines.next_back() != separator {
         return Err(TsharkError::ParseOutput(
             "follow output missing expected === delimiters".into(),
         ));
     }
 
-    // Find the content section (first non-empty section after a ===).
-    let content = if sections.len() >= 3 {
-        // 3+ separators: sections[1] = header, sections[2] = data
-        // Merge them and split below.
-        let mut merged = sections[1].clone();
-        merged.extend_from_slice(&sections[2]);
-        merged
-    } else {
-        // 2 separators: sections[1] has header + data mixed
-        sections[1].clone()
-    };
-
-    // Split content into header lines (Follow, Filter, Node) and data lines.
     let mut client = String::new();
     let mut server = String::new();
-    let mut data_start = 0;
-
-    for (i, line) in content.iter().enumerate() {
+    let mut lines = lines.peekable();
+    while let Some(line) = lines.next_if(|line| {
+        ["Follow:", "Filter:", "Node 0: ", "Node 1: "]
+            .iter()
+            .any(|header| line.starts_with(header))
+    }) {
         if let Some(addr) = line.strip_prefix("Node 0: ") {
             client = addr.trim().to_string();
-            data_start = i + 1;
         } else if let Some(addr) = line.strip_prefix("Node 1: ") {
             server = addr.trim().to_string();
-            data_start = i + 1;
-            break; // HTTP content can itself contain lines resembling follow headers.
-        } else if line.starts_with("Follow:") || line.starts_with("Filter:") {
-            data_start = i + 1;
+            break;
         }
     }
+    lines.next_if(|line| Some(*line) == separator);
 
-    let data_lines = content[data_start..].to_vec();
-
-    Ok((client, server, data_lines))
+    Ok((client, server, lines.collect()))
 }
 
 /// Decode a hex string into bytes.
 fn decode_hex(hex: &str) -> Result<Vec<u8>, String> {
     let hex = hex.trim();
-    if hex.is_empty() {
-        return Ok(Vec::new());
+    if let Some(i) = hex.bytes().position(|b| !b.is_ascii_hexdigit()) {
+        return Err(format!("invalid hex at offset {i}"));
     }
     if !hex.len().is_multiple_of(2) {
         return Err(format!("odd-length hex string: {}", hex.len()));
@@ -370,5 +339,36 @@ mod tests {
     fn missing_delimiters_errors() {
         let output = "no delimiters here";
         assert!(parse_follow_raw(output, 0).is_err());
+    }
+
+    #[test]
+    fn decode_hex_rejects_other_characters() {
+        for text in ["a\u{e9}0", "+f", "0x"] {
+            assert!(decode_hex(text).unwrap_err().contains("invalid hex"));
+        }
+    }
+
+    /// TShark prints no separator between the nodes and the data.
+    #[test]
+    fn payload_may_look_like_follow_headers() {
+        let line = "=".repeat(67);
+        let body = format!("title\n=====\n{line}\nNode 1: text\nFilter: ok");
+        for middle in ["", &format!("{line}\n")] {
+            let output = format!(
+                "\n{line}\nFollow: http,ascii\nFilter: tcp.stream eq 0\n\
+                 Node 0: 10.0.0.1:1234\nNode 1: 10.0.0.2:80\n{middle}{body}\n{line}\n"
+            );
+            let payload = parse_follow_ascii(&output, 0).unwrap();
+            assert_eq!(payload.server, "10.0.0.2:80");
+            let text: Vec<u8> = payload.segments.into_iter().flat_map(|s| s.data).collect();
+            assert_eq!(String::from_utf8(text).unwrap(), format!("{body}\n"));
+        }
+    }
+
+    #[test]
+    fn output_without_its_last_line_is_an_error() {
+        let output = sample_raw_output();
+        let cut = &output[..output.rfind('\n').unwrap()];
+        assert!(parse_follow_raw(cut, 0).is_err());
     }
 }

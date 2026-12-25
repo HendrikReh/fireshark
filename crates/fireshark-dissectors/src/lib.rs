@@ -63,14 +63,18 @@ pub(crate) struct NetworkPayload<'a> {
     pub(crate) is_fragmented: bool,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+/// Decoding of released versions, oldest first. Each one includes the
+/// differences of those after it.
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 enum DecodeProfile {
-    #[default]
-    Current,
+    /// Before QUIC was introduced.
+    LegacyEthernet,
     /// Checksums as reported up to v1.0.0. See [`CaptureDecoder::with_v1_0_checksums`].
     OldChecksums,
-    /// Before QUIC was introduced. Includes the old checksum reports.
-    LegacyEthernet,
+    /// Lengths as read up to v1.0.2. See [`CaptureDecoder::with_v1_0_2_lengths`].
+    OldLengths,
+    #[default]
+    Current,
 }
 
 pub fn decode_packet(bytes: &[u8]) -> Result<Packet, DecodeError> {
@@ -354,7 +358,7 @@ fn validate_transport_checksum_v6(
 /// With checksum offload, a packet captured on the sending host holds only the
 /// sum of the pseudo-header. The network card fills in the rest afterwards.
 fn left_to_network_card(pseudo_header: u32, checksum: u16, profile: DecodeProfile) -> bool {
-    profile == DecodeProfile::Current && fold(pseudo_header) == u32::from(checksum)
+    profile > DecodeProfile::OldChecksums && fold(pseudo_header) == u32::from(checksum)
 }
 
 fn append_network_layer(
@@ -388,7 +392,7 @@ fn append_network_layer(
                 .iter()
                 .any(|issue| *issue.kind() == DecodeIssueKind::Truncated);
             let checksum_addrs: Option<ChecksumAddrs> =
-                if is_fragmented || (cut && profile == DecodeProfile::Current) {
+                if is_fragmented || (cut && profile > DecodeProfile::OldChecksums) {
                     None
                 } else {
                     match &layer {
@@ -436,11 +440,21 @@ fn append_network_layer(
                 _ => {}
             }
 
-            // Validate the checksum after the transport decode.
-            if let Some(addrs) = checksum_addrs {
+            // Validate the checksum after the transport decode. A UDP datagram
+            // can be shorter than the IP payload.
+            let datagram = match layers.last() {
+                Some(Layer::Udp(udp)) if profile > DecodeProfile::OldLengths => {
+                    payload.get(..usize::from(udp.length))
+                }
+                _ => Some(payload),
+            };
+            if checksum_addrs.is_some() && datagram.is_none() {
+                issues.push(DecodeIssue::truncated(payload_offset + payload.len()));
+            }
+            if let (Some(addrs), Some(datagram)) = (checksum_addrs, datagram) {
                 let checks = |icmp| match protocol {
                     tcp::IP_PROTOCOL | udp::IP_PROTOCOL => true,
-                    _ => protocol == icmp && profile == DecodeProfile::Current,
+                    _ => protocol == icmp && profile > DecodeProfile::OldChecksums,
                 };
                 match addrs {
                     ChecksumAddrs::V4(src, dst) if checks(icmp::IPV4_PROTOCOL) => {
@@ -448,7 +462,7 @@ fn append_network_layer(
                             src,
                             dst,
                             protocol,
-                            payload,
+                            datagram,
                             payload_offset,
                             profile,
                             issues,
@@ -459,7 +473,7 @@ fn append_network_layer(
                             src,
                             dst,
                             protocol,
-                            payload,
+                            datagram,
                             payload_offset,
                             profile,
                             issues,
@@ -552,7 +566,7 @@ fn append_network_layer(
                         && app_payload[2] <= 0x03
                         && (app_payload[5] == 0x01 || app_payload[5] == 0x02)
                     {
-                        match tls::parse(app_payload, transport_end) {
+                        match tls::parse(app_payload, transport_end, profile) {
                             Ok((layer, app_issues)) => {
                                 layers.push(layer);
                                 spans.push(app_span);

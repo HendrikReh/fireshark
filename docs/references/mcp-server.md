@@ -116,7 +116,7 @@ Open a capture file and create an analysis session.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `path` | string | yes | Path to pcap/pcapng file |
+| `path` | string | yes | Path to pcap/pcapng file. Directories and named pipes are refused |
 | `backend` | string | no | `"native"` (default) or `"tshark"` |
 | `max_packets` | integer | no | Max packets to load (default 100,000, cap 1,000,000) |
 
@@ -296,7 +296,9 @@ Returns: list of `FindingView`
 | NXDOMAIN storm (DGA/malware) | `dns_anomaly` | dns | high |
 
 Decode issue concentration does not count packets that are only missing bytes
-because the recording shortened them. Up to v1.0.1 it did.
+because the recording shortened them. Up to v1.0.1 it did. Up to v1.0.2, DNS
+answers counted as tunneling queries, the NXDOMAIN total ended at 100, and a SYN
+and an ACK in separate packets counted as a completed handshake.
 
 The cleartext check considers complete lines in individual TCP segments.
 HTTP Basic and Bearer authorization headers, FTP or POP3 PASS commands and

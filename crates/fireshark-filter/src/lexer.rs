@@ -150,7 +150,7 @@ pub(crate) fn tokenize_spanned(input: &str) -> Result<Vec<SpannedToken>, FilterE
                     position: start,
                 });
             }
-            b if b.is_ascii_digit() => {
+            b if b.is_ascii_digit() || b == b':' => {
                 let token = scan_number(input, &mut pos)?;
                 tokens.push(SpannedToken {
                     token,
@@ -261,37 +261,24 @@ fn colon_address(text: &str, start: usize) -> Result<Token, FilterError> {
 /// backslash. Advances `pos` past the closing `"`.
 fn scan_string(input: &str, pos: &mut usize) -> Result<Token, FilterError> {
     let start = *pos;
-    let bytes = input.as_bytes();
-    debug_assert_eq!(bytes[*pos], b'"');
+    debug_assert_eq!(input.as_bytes()[*pos], b'"');
     *pos += 1; // skip opening quote
 
     let mut value = String::new();
-    while *pos < bytes.len() {
-        match bytes[*pos] {
-            b'\\' => {
-                *pos += 1;
-                if *pos >= bytes.len() {
-                    return Err(FilterError::new("unterminated string escape", start));
-                }
-                match bytes[*pos] {
-                    b'"' => value.push('"'),
-                    b'\\' => value.push('\\'),
-                    other => {
-                        // Pass through unknown escapes literally (e.g. \. for regex)
-                        value.push('\\');
-                        value.push(other as char);
-                    }
-                }
-                *pos += 1;
-            }
-            b'"' => {
-                *pos += 1; // skip closing quote
+    let mut chars = input[*pos..].chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => match chars.next() {
+                None => return Err(FilterError::new("unterminated string escape", start)),
+                Some(escaped @ ('"' | '\\')) => value.push(escaped),
+                // Pass through unknown escapes literally (e.g. \. for regex)
+                Some(other) => value.extend(['\\', other]),
+            },
+            '"' => {
+                *pos = input.len() - chars.as_str().len(); // skip closing quote
                 return Ok(Token::Str(value));
             }
-            b => {
-                value.push(b as char);
-                *pos += 1;
-            }
+            c => value.push(c),
         }
     }
     Err(FilterError::new("unterminated string literal", start))
@@ -322,10 +309,10 @@ fn scan_identifier(input: &str, pos: &mut usize) -> Result<Token, FilterError> {
     if *pos < bytes.len() && bytes[*pos] == b':' {
         let prefix = &input[start..*pos];
         if prefix.chars().all(|c| c.is_ascii_hexdigit()) {
-            // Re-scan as IPv6: consume hex digits, colons
+            // Re-scan as IPv6: consume hex digits, colons, an embedded IPv4 address
             while *pos < bytes.len() {
                 let b = bytes[*pos];
-                if b.is_ascii_hexdigit() || b == b':' {
+                if b.is_ascii_hexdigit() || b == b':' || b == b'.' {
                     *pos += 1;
                 } else {
                     break;
@@ -481,6 +468,22 @@ mod tests {
     }
 
     #[test]
+    fn tokenize_ipv6_address_with_leading_colons_or_embedded_ipv4() {
+        for address in ["::", "::1", "::ffff:192.0.2.1", "fe80::192.0.2.1"] {
+            assert_eq!(
+                tokenize(&format!("ip.src == {address}")).unwrap(),
+                vec![
+                    Token::Ident("ip.src".to_string()),
+                    Token::Eq,
+                    Token::IpV6Addr(address.parse().unwrap()),
+                ]
+            );
+        }
+        let err = tokenize("ip.src == :1").unwrap_err();
+        assert!(err.message.contains("invalid IPv6 address ':1'"));
+    }
+
+    #[test]
     fn tokenize_boolean_literal() {
         let tokens = tokenize("tcp.flags.syn == true").unwrap();
         assert_eq!(
@@ -619,6 +622,15 @@ mod tests {
     fn tokenize_string_literal() {
         let tokens = tokenize(r#""hello""#).unwrap();
         assert_eq!(tokens, vec![Token::Str("hello".to_string())]);
+    }
+
+    #[test]
+    fn tokenize_string_keeps_text_beyond_ascii() {
+        let tokens = tokenize(r#""münchen\東京\.example""#).unwrap();
+        assert_eq!(
+            tokens,
+            vec![Token::Str(r"münchen\東京\.example".to_string())]
+        );
     }
 
     #[test]

@@ -1,8 +1,14 @@
 use std::fmt;
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use crate::TsharkError;
+use crate::command::run_with_timeout;
+
+/// How long `--version` may take. The first start after an installation is slow
+/// on macOS because the system checks the program.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Minimum supported tshark version (JSON output format stabilized).
 const MIN_MAJOR: u32 = 3;
@@ -69,17 +75,10 @@ pub fn parse_version_output(output: &str) -> Result<TsharkVersion, TsharkError> 
 
 /// Attempt to run `tshark --version` at the given path and parse the output.
 fn probe(path: &str) -> Result<(PathBuf, TsharkVersion), TsharkError> {
-    let output = Command::new(path)
-        .arg("--version")
-        .output()
+    let mut cmd = Command::new(path);
+    cmd.arg("--version").stdin(Stdio::null());
+    let output = run_with_timeout(cmd, PROBE_TIMEOUT)
         .map_err(|e| TsharkError::NotFound(format!("{path}: {e}")))?;
-
-    if !output.status.success() {
-        return Err(TsharkError::NotFound(format!(
-            "{path} exited with {}",
-            output.status
-        )));
-    }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let version = parse_version_output(&stdout)?;

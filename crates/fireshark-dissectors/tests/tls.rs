@@ -147,3 +147,68 @@ fn non_tls_tcp_not_dispatched() {
     assert!(!names.contains(&"TLS"));
     assert!(packet.issues().is_empty());
 }
+
+/// Offset of the TLS record in both hello fixtures.
+const RECORD: usize = 54;
+
+#[test]
+fn hello_ends_with_its_record_or_handshake() {
+    let original = include_bytes!("../../../fixtures/bytes/ethernet_ipv4_tcp_tls_client_hello.bin");
+    // Both lengths end after the session ID. A handshake that continues in the
+    // next record is cut. One that is just short is complete.
+    for (field, length, issues) in [(3, &[0, 39][..], 1), (6, &[0, 0, 35][..], 0)] {
+        let mut bytes = original.to_vec();
+        let at = RECORD + field;
+        bytes[at..at + length.len()].copy_from_slice(length);
+        let packet = decode_packet(&bytes).unwrap();
+        let Some(Layer::TlsClientHello(hello)) = packet.layers().last() else {
+            panic!("expected a partial hello");
+        };
+        assert_eq!(hello.client_version, 0x0303);
+        assert!(hello.cipher_suites.is_empty());
+        assert_eq!(hello.sni, None);
+        assert_eq!(packet.issues().len(), issues);
+    }
+}
+
+#[test]
+fn server_hello_without_extensions_does_not_read_the_next_message() {
+    let mut bytes =
+        include_bytes!("../../../fixtures/bytes/ethernet_ipv4_tcp_tls_server_hello.bin").to_vec();
+    let session_id = usize::from(bytes[RECORD + 43]);
+    // Version, random, session ID, cipher suite and compression method.
+    bytes[RECORD + 6..RECORD + 9].copy_from_slice(&[0, 0, 38 + session_id as u8]);
+    let packet = decode_packet(&bytes).unwrap();
+    let Some(Layer::TlsServerHello(hello)) = packet.layers().last() else {
+        panic!("expected a server hello");
+    };
+    assert_eq!(hello.cipher_suite, 0x1301);
+    assert_eq!(hello.selected_version, None);
+    assert_eq!(hello.key_share_group, None);
+    assert!(packet.issues().is_empty());
+}
+
+#[test]
+fn extension_lists_end_with_their_own_length() {
+    let mut bytes =
+        include_bytes!("../../../fixtures/bytes/ethernet_ipv4_tcp_tls_client_hello.bin").to_vec();
+    // Shorten each list so that it ends before its last entry does.
+    for (list, length) in [
+        (&b"\0\x0e\0\0\x0bexample.com"[..], 13),
+        (b"\0\x0c\x02h2\x08http/1.1", 11),
+        (b"\0\x24\0\x1d\0\x20", 35),
+    ] {
+        let mut windows = bytes.windows(list.len());
+        let at = windows.position(|bytes| bytes == list).unwrap();
+        bytes[at + 1] = length;
+    }
+    let packet = decode_packet(&bytes).unwrap();
+    let Some(Layer::TlsClientHello(hello)) = packet.layers().last() else {
+        panic!("expected a client hello");
+    };
+    assert_eq!(hello.sni, None);
+    assert_eq!(hello.alpn, ["h2"]);
+    assert!(hello.key_share_groups.is_empty());
+    // Everything after the lists is still read.
+    assert_eq!(hello.supported_versions, [0x0304, 0x0303]);
+}

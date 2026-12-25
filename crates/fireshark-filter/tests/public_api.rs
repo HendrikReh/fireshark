@@ -48,3 +48,31 @@ fn compile_known_names_the_unknown_field() {
         "filter error: unknown field 'tcp.srport' at position 8"
     );
 }
+
+#[test]
+fn the_largest_filters_fit_on_a_small_stack() {
+    let bytes = include_bytes!("../../../fixtures/bytes/ethernet_ipv4_tcp.bin");
+    let packet = decode_packet(bytes).unwrap();
+    let frame = Frame::builder().data(bytes.to_vec()).build().unwrap();
+    let decoded = DecodedFrame::new(frame, packet);
+
+    // One chain of 65,536 terms, and 64 nested ones with as many in total.
+    let chain = vec!["tcp"; 1 << 16].join(" and ");
+    let mut nested = String::from("tcp");
+    for _ in 0..64 {
+        nested = format!("not ({} or {nested})", vec!["udp"; 1_000].join(" or "));
+    }
+    // Worker threads have 2 MiB by default.
+    std::thread::Builder::new()
+        .stack_size(1 << 20)
+        .spawn(move || {
+            for text in [chain, nested] {
+                let filter = compile(&text).unwrap();
+                assert!(unknown_field_names(&filter).is_empty());
+                assert!(matches(&filter.clone(), &decoded));
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}

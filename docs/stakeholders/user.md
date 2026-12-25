@@ -268,8 +268,10 @@ successful exit and the segment directory on stdout confirm completion.
 
 Detail seeks to one frame and supports `--json`. Supply the original capture
 path for that segment. An audit page includes a `next_offset` when more
-results exist. Pass it to `--offset`. An index built by v1.0.1 or earlier can still
-rate a shortened capture as HIGH until you build it again with `--rebuild`. The ordinary `audit` command now uses a
+results exist. Pass it to `--offset`. An index keeps the decoded facts of the version
+that built it. One from v1.0.2 or earlier can still count DNS answers as tunneling
+queries, and one from v1.0.1 or earlier can still rate a shortened capture as HIGH,
+until you build it again with `--rebuild`. The ordinary `audit` command now uses a
 temporary index, cleaned up on exit, and keeps its `--max-packets` guard.
 
 An index contains sensitive metadata including paths, endpoints, process
@@ -387,7 +389,7 @@ retains decode issues. When present, pcapng capture filters retain their
 original encoding byte and data. Packet, interface and OS drop reports may
 overlap. A null `drop_reports` means loss is unknown.
 
-Fireshark exports schema 2. Verification also accepts schema 2 manifests from v1.0.1, v1.0.0, RC1 and RC2
+Fireshark exports schema 2. Verification also accepts schema 2 manifests from v1.0.2, v1.0.1, v1.0.0, RC1 and RC2
 and schema 1 and 2 manifests from builds labeled `0.10.0`. It replays them with the rules of that version. Unknown producer
 versions are rejected. Schema 2 records interface names, link types and Apple packet metadata.
 Fireshark verifies schema 1 Ethernet cases using the original capture-wide
@@ -417,7 +419,9 @@ Two more cases are not reported, because the capture cannot show whether the che
 - The recording cut the packet short. It gets a `Truncated` issue instead.
 - The recording computer sent the packet and left the checksum to its network card. Such packets hold only the sum of the addresses, protocol and length.
 
-Versions up to 1.0.0 reported both as mismatches and did not check ICMP. Cases exported by those versions still verify. An index built by them keeps the old warnings until you build it again with `--rebuild`.
+A UDP checksum covers the length in the UDP header. Extra bytes that the IP packet carries after the datagram do not matter. A UDP length past the end of the IP packet gets a `Truncated` issue. Versions up to 1.0.2 checked the whole IP payload instead.
+
+Versions up to 1.0.0 also reported cut and offloaded packets as mismatches and did not check ICMP. Cases exported by those versions still verify. An index built by them keeps the old warnings until you build it again with `--rebuild`.
 
 Checksum issues appear in the `issues` command output and in `detail` view decode issue indicators.
 
@@ -539,6 +543,9 @@ Convenience expressions that expand to common multi-field checks:
 | `src 192.168.1.2` | `ip.src == 192.168.1.2` | Source IP address |
 | `dst 10.0.0.0/8` | `ip.dst == 10.0.0.0/8` | Destination IP with CIDR |
 | `host 192.168.1.1` | `ip.src == 192.168.1.1 or ip.dst == 192.168.1.1` | Source or destination IP |
+
+`ip.src`, `ip.dst` and the shorthands also take IPv6 addresses, such as `host ::1` or
+`src 2001:db8::/32`. A filter can have up to 65,536 comparisons.
 
 ### Field Comparisons
 
@@ -991,7 +998,7 @@ Server: { status: "closed" }
 | `summary`, `detail`, `stats`, `issues`, `follow` | None -- streaming | Processes any capture size |
 | `audit`, `case` and `history` CLI commands | 100,000 (configurable via `--max-packets`) | Rejects capture if exceeded |
 | MCP `open_capture` | 100,000 (configurable via `max_packets` parameter) | Rejects capture if exceeded |
-| tshark backend | None | Loads whatever tshark outputs |
+| tshark backend | 1 GiB of tshark output | Reports an error if exceeded |
 
 The streaming CLI commands (`summary`, `detail`, `stats`, `issues`, `follow`) iterate packets one at a time and have no memory limit. The `audit`, `case` and `history` commands and MCP tools load all packets into memory for indexing and cross-referencing, so they enforce a configurable packet limit (default 100,000).
 

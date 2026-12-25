@@ -566,3 +566,31 @@ async fn stdio_server_handles_open_capture_tool() {
 
     client.cancel().await.unwrap();
 }
+
+#[tokio::test]
+async fn an_oversized_filter_is_an_error_and_the_server_lives_on() {
+    let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
+    let client = ().serve(transport).await.unwrap();
+    let path = support::repo_root().join("fixtures/smoke/minimal.pcap");
+    let opened = client
+        .call_tool(request("open_capture", serde_json::json!({"path": path})))
+        .await
+        .unwrap();
+    let id = opened.structured_content.unwrap()["session_id"].clone();
+    let filtered = |terms: usize| {
+        let filter = vec!["tcp"; terms].join(" and ");
+        request(
+            "list_packets",
+            serde_json::json!({"session_id": id, "filter": filter}),
+        )
+    };
+    let error = client.call_tool(filtered(100_000)).await.unwrap_err();
+    assert!(
+        error.to_string().contains("more than 65536 terms"),
+        "{error}"
+    );
+    let page = client.call_tool(filtered(65_536)).await.unwrap();
+    let packets = &page.structured_content.unwrap()["packets"];
+    assert_eq!(packets.as_array().unwrap().len(), 1);
+    client.cancel().await.unwrap();
+}

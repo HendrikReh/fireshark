@@ -129,7 +129,7 @@ fn replay_accepts_only_known_producer_versions_and_checks_their_evidence() {
         ("tool_version", serde_json::json!("0.10.1")),
         ("schema_version", serde_json::json!(1)),
         ("schema_version", serde_json::json!(3)),
-        ("rules_version", serde_json::json!("native-audit-3")),
+        ("rules_version", serde_json::json!("native-audit-4")),
     ] {
         let mut unknown = manifest.clone();
         unknown[key] = value;
@@ -137,10 +137,17 @@ fn replay_accepts_only_known_producer_versions_and_checks_their_evidence() {
             .failure()
             .stderr(contains("unsupported case"));
     }
-    for version in ["0.10.0", "1.0.0-rc.1", "1.0.0-rc.2", "1.0.0", "1.0.1"] {
+    for (version, rules) in [
+        ("0.10.0", "native-audit-1"),
+        ("1.0.0-rc.1", "native-audit-1"),
+        ("1.0.0-rc.2", "native-audit-1"),
+        ("1.0.0", "native-audit-1"),
+        ("1.0.1", "native-audit-1"),
+        ("1.0.2", "native-audit-2"),
+    ] {
         let mut previous = manifest.clone();
         previous["tool_version"] = version.into();
-        previous["rules_version"] = "native-audit-1".into();
+        previous["rules_version"] = rules.into();
         verify(&previous).success();
         previous["frames"][0]["frame"]["process"]["pid"] = 999.into();
         verify(&previous).failure().stderr(contains("replay"));
@@ -352,11 +359,79 @@ fn replay_accepts_cases_that_rated_shortened_captures_as_high() {
         .assert()
         .success();
     let current: Value = serde_json::from_slice(&fs::read(&current).unwrap()).unwrap();
-    assert_eq!(current["rules_version"], "native-audit-2");
+    assert_eq!(current["rules_version"], "native-audit-3");
     assert_eq!(current["findings"], without["findings"]);
     // The packets themselves are still listed as truncated.
     assert_eq!(current["frames"], old["frames"]);
     verify(&current).success();
+}
+
+/// The manifest was exported by the published v1.0.2.
+#[test]
+fn replay_accepts_cases_that_read_past_declared_lengths() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = support::repo_root().join("fixtures/smoke/declared-lengths.pcap");
+    let file = dir.path().join("manifest.json");
+    let old: Value = serde_json::from_slice(include_bytes!(
+        "../../../fixtures/smoke/declared-lengths-v1.0.2.json"
+    ))
+    .unwrap();
+    let ids = |manifest: &Value| -> Vec<String> {
+        let findings = manifest["findings"].as_array().unwrap().iter();
+        findings.map(|f| f["id"].as_str().unwrap().into()).collect()
+    };
+    let matching = |manifest: &Value| -> Vec<u64> {
+        let rows = manifest["frames"].as_array().unwrap().iter();
+        rows.filter(|r| r["matches_filter"] == true)
+            .map(|r| r["frame"]["frame_number"].as_u64().unwrap())
+            .collect()
+    };
+    let verify = |manifest: &Value| {
+        fs::write(&file, serde_json::to_vec(manifest).unwrap()).unwrap();
+        case().arg("verify").arg(&source).arg(&file).assert()
+    };
+    assert_eq!(old["frames"][0]["issues"][0]["kind"], "Checksum mismatch");
+    // Two names from after the end of a hello or list, and one that the filter
+    // excludes since it is read as Unicode.
+    assert_eq!(matching(&old), [3, 4, 5]);
+    assert_eq!(
+        ids(&old),
+        [
+            "incomplete-handshake-4",
+            "half-open-4",
+            "dns-tunneling-192.0.2.53",
+            "nxdomain-storm"
+        ]
+    );
+    verify(&old).success();
+
+    let current = dir.path().join("current.json");
+    case()
+        .arg("export")
+        .arg(&source)
+        .arg(&current)
+        .arg("--filter")
+        .arg(old["query"]["filter"].as_str().unwrap())
+        .assert()
+        .success();
+    let current: Value = serde_json::from_slice(&fs::read(&current).unwrap()).unwrap();
+    assert_eq!(current["frames"][0]["issues"], serde_json::json!([]));
+    assert_eq!(current["frames"][1]["issues"][0]["kind"], "Truncated");
+    assert!(matching(&current).is_empty());
+    assert_eq!(ids(&current), ["incomplete-handshake-4", "nxdomain-storm"]);
+    let handshake = current["findings"][0]["title"].as_str().unwrap();
+    assert!(handshake.contains("[2001:db8::10]:50004"), "{handshake}");
+    let storm = current["findings"][1]["summary"].as_str().unwrap();
+    assert!(storm.contains("101 DNS responses"), "{storm}");
+    verify(&current).success();
+
+    // Neither version accepts the results of the other one.
+    for (manifest, rules) in [(&old, "native-audit-3"), (&current, "native-audit-2")] {
+        let mut mixed = manifest.clone();
+        mixed["tool_version"] = "1.0.2".into();
+        mixed["rules_version"] = rules.into();
+        verify(&mixed).failure();
+    }
 }
 
 #[test]

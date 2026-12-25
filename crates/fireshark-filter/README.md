@@ -59,6 +59,7 @@ port 443          # TCP or UDP, either direction
 src 192.168.1.2   # source address
 dst 10.0.0.0/8    # destination with CIDR
 host 192.168.1.1  # source or destination
+host ::1          # IPv6 works in the same places
 ```
 
 ### Boolean operators
@@ -69,6 +70,9 @@ tcp or udp
 not arp
 (tcp or udp) and port 53
 ```
+
+A filter can have up to 65,536 comparisons and 128 levels of parentheses and `not`. Larger
+ones are an error.
 
 ## Supported Fields
 

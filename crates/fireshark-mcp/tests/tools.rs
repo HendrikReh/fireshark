@@ -404,4 +404,66 @@ async fn list_findings_after_escalation_shows_notes() {
         .unwrap();
     assert!(escalated.escalated);
     assert_eq!(escalated.notes.as_deref(), Some("Analyst confirmed"));
+
+    let explained = service
+        .explain_finding(&response.session_id, &finding_id)
+        .await
+        .unwrap();
+    assert!(explained.escalated);
+    assert_eq!(explained.notes, escalated.notes);
+    let audited = service
+        .audit_capture(&response.session_id, None)
+        .await
+        .unwrap();
+    for finding in audited {
+        assert_eq!(finding.escalated, finding.id == finding_id);
+        assert_eq!(finding.notes.is_some(), finding.escalated);
+    }
+}
+
+#[tokio::test]
+async fn summarize_capture_times_do_not_depend_on_packet_order() {
+    let mut pcap = std::fs::read(support::repo_root().join("fixtures/smoke/minimal.pcap")).unwrap();
+    // Repeat the only packet, once later and once earlier.
+    let packet = pcap[24..].to_vec();
+    let seconds = u32::from_le_bytes(packet[..4].try_into().unwrap());
+    for time in [seconds + 2, seconds - 1] {
+        pcap.extend_from_slice(&time.to_le_bytes());
+        pcap.extend_from_slice(&packet[4..]);
+    }
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), pcap).unwrap();
+
+    let service = ToolService::new_default();
+    let session = service.open_capture(file.path(), None).await.unwrap();
+    let summary = service
+        .summarize_capture(&session.session_id)
+        .await
+        .unwrap();
+    assert_eq!(summary.duration_ms, Some(3_000));
+    assert!(summary.first_timestamp < summary.last_timestamp);
+}
+
+/// Opening a named pipe would wait for a writer that never comes.
+#[cfg(unix)]
+#[tokio::test]
+async fn open_capture_accepts_only_files() {
+    let service = ToolService::new_default();
+    let dir = tempfile::tempdir().unwrap();
+    let pipe = dir.path().join("pipe.pcap");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.unwrap().success());
+    for path in [pipe.as_path(), dir.path()] {
+        let service = service.clone();
+        let path = path.to_owned();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let _ = sender.send(runtime.block_on(service.open_capture(&path, None)));
+        });
+        let result = receiver
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("open_capture must answer");
+        assert_eq!(result.unwrap_err().to_string(), "not a file");
+    }
 }

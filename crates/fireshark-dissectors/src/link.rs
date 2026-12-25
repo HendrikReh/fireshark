@@ -31,7 +31,17 @@ impl CaptureDecoder {
         }
     }
 
-    /// Decode one frame like [`decode_frame`], with this decoder's checksum reports.
+    /// Read lengths as v1.0.2 and earlier did: check a UDP checksum over the
+    /// whole IP payload, and read TLS hellos and their lists past their ends.
+    /// Used only when verifying cases exported by those versions.
+    pub fn with_v1_0_2_lengths() -> Self {
+        Self {
+            profile: DecodeProfile::OldLengths,
+            ..Self::default()
+        }
+    }
+
+    /// Decode one frame like [`decode_frame`], with the rules of this decoder.
     pub fn decode_alone(&self, frame: &Frame) -> Result<Packet, CaptureDecodeError> {
         decode_with_buffers(frame, Vec::new(), Vec::new(), self.profile)
     }
@@ -41,7 +51,7 @@ impl FrameDecoder for CaptureDecoder {
     type Error = CaptureDecodeError;
     fn decode(&mut self, frame: &Frame) -> Result<Packet, Self::Error> {
         let mut packet = self.decode_alone(frame)?;
-        self.hellos.observe(frame, &mut packet);
+        self.hellos.observe(frame, &mut packet, self.profile);
         Ok(packet)
     }
 }

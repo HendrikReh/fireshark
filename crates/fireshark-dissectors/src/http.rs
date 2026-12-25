@@ -233,4 +233,15 @@ mod tests {
             other => panic!("expected Http layer, got: {other:?}"),
         }
     }
+
+    #[test]
+    fn ignores_headers_in_the_body() {
+        let payload =
+            b"GET / HTTP/1.1\r\nHost: test\r\n\r\nHost: other\r\nContent-Length: 5\r\n\xff";
+        let Layer::Http(http) = parse(payload, 0).unwrap() else {
+            panic!("expected Http layer");
+        };
+        assert_eq!(http.host.as_deref(), Some("test"));
+        assert_eq!(http.content_length, None);
+    }
 }

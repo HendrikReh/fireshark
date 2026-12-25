@@ -1,6 +1,6 @@
 use fireshark_core::{DecodeIssue, Layer, TlsClientHelloLayer, TlsServerHelloLayer};
 
-use crate::DecodeError;
+use crate::{DecodeError, DecodeProfile};
 
 /// Minimum bytes needed: 5 (TLS record header) + 4 (handshake header) = 9.
 const MIN_RECORD_LEN: usize = 9;
@@ -34,8 +34,19 @@ pub(crate) fn split_hello_len(bytes: &[u8]) -> Option<usize> {
 ///
 /// Returns the layer plus any decode issues. A truncated handshake still
 /// produces a partial layer (with zeroed/empty fields beyond the truncation
-/// point) alongside a `DecodeIssue::Truncated`.
-pub fn parse(bytes: &[u8], offset: usize) -> Result<(Layer, Vec<DecodeIssue>), DecodeError> {
+/// point) alongside a `DecodeIssue::Truncated`. A handshake that continues in
+/// the next record counts as truncated.
+pub(crate) fn parse(
+    mut bytes: &[u8],
+    offset: usize,
+    profile: DecodeProfile,
+) -> Result<(Layer, Vec<DecodeIssue>), DecodeError> {
+    // A segment can hold more records and handshake messages after the hello.
+    let bounded = profile > DecodeProfile::OldLengths;
+    if bounded && let Some(header) = bytes.first_chunk::<5>() {
+        let record = 5 + usize::from(u16::from_be_bytes([header[3], header[4]]));
+        bytes = &bytes[..bytes.len().min(record)];
+    }
     if bytes.len() < MIN_RECORD_LEN {
         return Err(DecodeError::Truncated {
             layer: "TLS",
@@ -52,6 +63,9 @@ pub fn parse(bytes: &[u8], offset: usize) -> Result<(Layer, Vec<DecodeIssue>), D
     let handshake_length =
         ((bytes[6] as usize) << 16) | ((bytes[7] as usize) << 8) | (bytes[8] as usize);
     let expected_len = 9 + handshake_length;
+    if bounded {
+        bytes = &bytes[..bytes.len().min(expected_len)];
+    }
     let truncated = bytes.len() < expected_len || bytes.len() < MIN_HELLO_LEN;
 
     let mut issues = Vec::new();
@@ -61,18 +75,18 @@ pub fn parse(bytes: &[u8], offset: usize) -> Result<(Layer, Vec<DecodeIssue>), D
 
     match handshake_type {
         0x01 => Ok((
-            Layer::TlsClientHello(parse_client_hello(bytes, record_version)),
+            Layer::TlsClientHello(parse_client_hello(bytes, record_version, bounded)),
             issues,
         )),
         0x02 => Ok((
-            Layer::TlsServerHello(parse_server_hello(bytes, record_version)),
+            Layer::TlsServerHello(parse_server_hello(bytes, record_version, bounded)),
             issues,
         )),
         _ => Err(DecodeError::Malformed("unsupported TLS handshake type")),
     }
 }
 
-fn parse_client_hello(bytes: &[u8], record_version: u16) -> TlsClientHelloLayer {
+fn parse_client_hello(bytes: &[u8], record_version: u16, bounded: bool) -> TlsClientHelloLayer {
     let mut layer = TlsClientHelloLayer {
         record_version,
         client_version: 0,
@@ -145,11 +159,11 @@ fn parse_client_hello(bytes: &[u8], record_version: u16) -> TlsClientHelloLayer 
     pos += 2;
     let ext_end = (pos + ext_len).min(bytes.len());
 
-    parse_extensions_client(bytes, pos, ext_end, &mut layer);
+    parse_extensions_client(bytes, pos, ext_end, bounded, &mut layer);
     layer
 }
 
-fn parse_server_hello(bytes: &[u8], record_version: u16) -> TlsServerHelloLayer {
+fn parse_server_hello(bytes: &[u8], record_version: u16, bounded: bool) -> TlsServerHelloLayer {
     let mut layer = TlsServerHelloLayer {
         record_version,
         server_version: 0,
@@ -200,7 +214,7 @@ fn parse_server_hello(bytes: &[u8], record_version: u16) -> TlsServerHelloLayer 
     pos += 2;
     let ext_end = (pos + ext_len).min(bytes.len());
 
-    parse_extensions_server(bytes, pos, ext_end, &mut layer);
+    parse_extensions_server(bytes, pos, ext_end, bounded, &mut layer);
     layer
 }
 
@@ -208,6 +222,7 @@ fn parse_extensions_client(
     bytes: &[u8],
     start: usize,
     end: usize,
+    bounded: bool,
     layer: &mut TlsClientHelloLayer,
 ) {
     let mut pos = start;
@@ -225,11 +240,11 @@ fn parse_extensions_client(
         match ext_type {
             0x0000 => {
                 // SNI
-                layer.sni = parse_sni(bytes, pos, ext_end);
+                layer.sni = parse_sni(bytes, pos, list_end(bytes, pos, ext_end, bounded));
             }
             0x0010 => {
                 // ALPN
-                layer.alpn = parse_alpn_client(bytes, pos, ext_end);
+                layer.alpn = parse_alpn_client(bytes, pos, list_end(bytes, pos, ext_end, bounded));
             }
             0x002B => {
                 // Supported versions (ClientHello)
@@ -241,7 +256,8 @@ fn parse_extensions_client(
             }
             0x0033 => {
                 // Key share (ClientHello)
-                layer.key_share_groups = parse_key_share_client(bytes, pos, ext_end);
+                layer.key_share_groups =
+                    parse_key_share_client(bytes, pos, list_end(bytes, pos, ext_end, bounded));
             }
             _ => {}
         }
@@ -255,6 +271,7 @@ fn parse_extensions_server(
     bytes: &[u8],
     start: usize,
     end: usize,
+    bounded: bool,
     layer: &mut TlsServerHelloLayer,
 ) {
     let mut pos = start;
@@ -272,7 +289,7 @@ fn parse_extensions_server(
         match ext_type {
             0x0010 => {
                 // ALPN
-                layer.alpn = parse_alpn_server(bytes, pos, ext_end);
+                layer.alpn = parse_alpn_server(bytes, pos, list_end(bytes, pos, ext_end, bounded));
             }
             0x002B => {
                 // Supported versions (ServerHello) — single 2-byte value, no length prefix
@@ -291,6 +308,15 @@ fn parse_extensions_server(
 
         pos = ext_end;
         count += 1;
+    }
+}
+
+/// End of the list that starts with a 2-byte length at `start`. Without
+/// `bounded` it reaches to the end of its extension, as up to v1.0.2.
+fn list_end(bytes: &[u8], start: usize, end: usize, bounded: bool) -> usize {
+    match bytes[start..end].first_chunk::<2>() {
+        Some(len) if bounded => end.min(start + 2 + usize::from(u16::from_be_bytes(*len))),
+        _ => end,
     }
 }
 
@@ -396,8 +422,7 @@ fn parse_key_share_client(bytes: &[u8], start: usize, end: usize) -> Vec<u16> {
     if start + 2 > end {
         return result;
     }
-    let _shares_len = u16::from_be_bytes([bytes[start], bytes[start + 1]]) as usize;
-    let mut pos = start + 2;
+    let mut pos = start + 2; // skip client_shares length
 
     while pos + 4 <= end {
         let group = u16::from_be_bytes([bytes[pos], bytes[pos + 1]]);

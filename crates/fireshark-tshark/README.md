@@ -32,6 +32,8 @@ Uses `tshark -T fields` with tab-separated output for reliable parsing. Extracts
 
 No JSON dependency -- TSV parsing is simple and version-stable.
 
+Each run has a deadline and may write up to 1 GiB. Name lookups are off (`-n`), so tshark never sends addresses from a capture to a DNS server.
+
 ## Modules
 
 - **`follow`** -- TCP stream reassembly via `tshark -z follow,tcp,hex,<stream>`. Supports payload hex dump and HTTP request/response extraction.

@@ -8,6 +8,7 @@ use fireshark_core::{DecodedFrame, LayerSpan, TrackingPipeline, format_utc};
 use fireshark_dissectors::CaptureDecoder;
 use fireshark_file::CaptureReader;
 
+use crate::color;
 use crate::fields;
 use crate::hexdump;
 use crate::json::{IssueLocationJson, LayerJson, PacketDetailJson};
@@ -131,7 +132,9 @@ fn render_header<W: Write>(
             ("Effective process", frame.effective_process),
         ] {
             if identity != fireshark_backend::ProcessIdentity::Missing {
-                writeln!(w, "{role} {}", serde_json::to_string(&identity)?)?;
+                // JSON leaves some terminal controls, such as DEL, as they are.
+                let identity = serde_json::to_string(&identity)?;
+                writeln!(w, "{role} {}", color::terminal_text(&identity))?;
             }
         }
     }

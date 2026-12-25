@@ -1,5 +1,6 @@
 //! Follow a single stream by ID, showing its header and all matching packets.
 
+use std::net::SocketAddr;
 use std::path::Path;
 
 use fireshark_backend::reassembly::{Direction, FollowMode, SelectedStream};
@@ -49,13 +50,11 @@ pub fn run(path: &Path, stream_id: u32) -> Result<(), Box<dyn std::error::Error>
     // Print stream header.
     let key = &meta.key;
     outln!(
-        "Stream {}: {} {}:{} \u{2194} {}:{}",
+        "Stream {}: {} {} \u{2194} {}",
         stream_id,
         key.protocol_name(),
-        key.addr_lo,
-        key.port_lo,
-        key.addr_hi,
-        key.port_hi,
+        SocketAddr::new(key.addr_lo, key.port_lo),
+        SocketAddr::new(key.addr_hi, key.port_hi),
     );
 
     let duration = match (meta.first_seen, meta.last_seen) {
@@ -109,8 +108,8 @@ pub fn run_reassembly(
         outln!(
             "Stream {}: {} <-> {}",
             stream_payload.stream_id,
-            stream_payload.client,
-            stream_payload.server
+            color::terminal_text(&stream_payload.client),
+            color::terminal_text(&stream_payload.server)
         );
         outln!("{}", "\u{2500}".repeat(38));
 
@@ -133,8 +132,8 @@ pub fn run_reassembly(
         outln!(
             "Stream {}: {} <-> {}",
             stream_payload.stream_id,
-            stream_payload.client,
-            stream_payload.server
+            color::terminal_text(&stream_payload.client),
+            color::terminal_text(&stream_payload.server)
         );
         outln!("{}", "\u{2500}".repeat(38));
 
@@ -147,7 +146,7 @@ pub fn run_reassembly(
                 Direction::ServerToClient => "<<<",
             };
             let text = String::from_utf8_lossy(&segment.data);
-            out!("{dir_label} {text}");
+            out!("{dir_label} {}", color::terminal_lines(&text));
         }
     }
 

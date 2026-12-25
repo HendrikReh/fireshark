@@ -168,3 +168,17 @@ fn follow_command_rejects_tshark_backend() {
         .failure()
         .stderr(contains("requires the native backend"));
 }
+
+#[test]
+fn follow_separates_ipv6_addresses_from_ports() {
+    Command::cargo_bin("fireshark")
+        .unwrap()
+        .arg("follow")
+        .arg(support::repo_root().join("fixtures/smoke/declared-lengths.pcap"))
+        .arg("4")
+        .assert()
+        .success()
+        .stdout(contains(
+            "TCP [2001:db8::10]:50004 \u{2194} [2001:db8::20]:443",
+        ));
+}

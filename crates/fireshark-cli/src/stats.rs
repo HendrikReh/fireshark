@@ -9,6 +9,7 @@ use fireshark_core::{TrackingPipeline, format_utc};
 use fireshark_dissectors::CaptureDecoder;
 use fireshark_file::CaptureReader;
 
+use crate::color::terminal_text;
 use crate::json::{EndpointJson, ProtocolJson, StatsJson};
 
 /// Computed statistics ready for rendering.
@@ -101,6 +102,7 @@ impl CaptureStats {
             } else {
                 0.0
             };
+            let protocol = terminal_text(protocol);
             outln!("  {protocol:<10} {count:>4}  ({pct:>4.1}%)");
         }
 
@@ -108,6 +110,7 @@ impl CaptureStats {
         outln!("Top Endpoints (10):");
 
         for (endpoint, count) in &self.endpoints {
+            let endpoint = terminal_text(endpoint);
             outln!("  {endpoint:<22} {count:>4} packets");
         }
         Ok(())

@@ -115,7 +115,7 @@ impl Index {
                 let meta: fireshark_core::StreamMetadata =
                     serde_json::from_str(&row.get::<_, String>(0)?)?;
                 let mut findings = Vec::new();
-                connection_findings(&meta, Vec::new, &mut findings);
+                connection_findings(&meta, RuleSet::Current, Vec::new, &mut findings);
                 if !findings.is_empty() {
                     let indexes = evidence(
                         "SELECT packet FROM frames WHERE seg=? AND stream=? ORDER BY number LIMIT ?",
@@ -147,11 +147,16 @@ impl Index {
                     emit!(f);
                 }
             }
+            let count = db.query_row(
+                "SELECT coalesce(sum(nx),0) FROM frames WHERE seg=?",
+                [segment],
+                |r| r.get(0),
+            )?;
             let indexes = evidence(
                 "SELECT packet FROM frames WHERE seg=? AND nx=? ORDER BY number LIMIT ?",
                 &1,
             )?;
-            if let Some(f) = nx_finding(indexes.len(), indexes) {
+            if let Some(f) = nx_finding(count, indexes) {
                 emit!(f);
             }
         }

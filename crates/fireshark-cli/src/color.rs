@@ -1,4 +1,41 @@
+use std::borrow::Cow;
+
 use colored::{Color, ColoredString, Colorize};
+
+/// Make text from a capture safe to print. Characters that a terminal would
+/// act on, including those that reorder text, become escapes such as `\u{1b}`.
+///
+/// JSON output must not use this: it carries the original value.
+pub fn terminal_text(value: &str) -> Cow<'_, str> {
+    escape(value, |_| false)
+}
+
+/// Like [`terminal_text`] for several lines: line breaks and tabs stay.
+pub fn terminal_lines(value: &str) -> Cow<'_, str> {
+    escape(value, |c| matches!(c, '\n' | '\t'))
+}
+
+fn escape(value: &str, keep: fn(char) -> bool) -> Cow<'_, str> {
+    // Unicode calls the second group Bidi_Control.
+    let acts = |c: char| {
+        !keep(c)
+            && (c.is_control()
+                || matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}'
+                    | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+    };
+    if !value.contains(acts) {
+        return value.into();
+    }
+    let mut escaped = String::with_capacity(value.len());
+    for c in value.chars() {
+        if acts(c) {
+            escaped.extend(c.escape_default());
+        } else {
+            escaped.push(c);
+        }
+    }
+    escaped.into()
+}
 
 /// Return the ANSI color for a protocol name.
 pub fn protocol_color(protocol: &str) -> Color {
@@ -28,7 +65,8 @@ pub fn protocol_color(protocol: &str) -> Color {
     }
 }
 
-/// Colorize an entire summary line based on the protocol name.
+/// Colorize an entire summary line based on the protocol name. The line holds
+/// packet text, so it is made safe for the terminal first.
 ///
 /// Color map (Wireshark-inspired):
 /// - TCP → green
@@ -38,7 +76,7 @@ pub fn protocol_color(protocol: &str) -> Color {
 /// - Ethernet/802.11/SLL/IPv4/IPv6 → white
 /// - Unknown/other → red
 pub fn colorize(protocol: &str, line: &str) -> ColoredString {
-    line.color(protocol_color(protocol))
+    terminal_text(line).color(protocol_color(protocol))
 }
 
 #[cfg(test)]
@@ -46,6 +84,17 @@ mod tests {
     use colored::Color;
 
     use super::*;
+
+    #[test]
+    fn terminal_text_escapes_only_what_a_terminal_acts_on() {
+        let printable = "caf\u{e9} \u{65e5}\u{672c} \\ \"x\" \u{1f525}";
+        assert!(matches!(terminal_text(printable), Cow::Borrowed(text) if text == printable));
+        assert_eq!(
+            terminal_text("a\x1b[31m\x07\r\n\t\x7f\u{9b}\u{202e}\u{2066}\u{200f}z"),
+            r"a\u{1b}[31m\u{7}\r\n\t\u{7f}\u{9b}\u{202e}\u{2066}\u{200f}z"
+        );
+        assert_eq!(terminal_lines("a\tb\r\nc\x1b"), "a\tb\\r\nc\\u{1b}");
+    }
 
     #[test]
     fn tcp_lines_are_green() {
