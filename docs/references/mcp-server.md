@@ -416,6 +416,13 @@ segment for each header block and each body and encodes the TShark ASCII
 rendering, in which a dot replaces tabs and bytes outside printable ASCII. An
 empty stream has no segments.
 
+Both modes choose the `client` in the same way: the side that sent the SYN or
+received the SYN+ACK. If neither was recorded, it is the sender of the first HTTP
+request or, without a request, the receiver of the first HTTP response. Only
+messages at the start of a TCP segment count, and only requests with a common
+method. Without any of these it is the sender of the first recorded packet, which
+can be the actual server.
+
 #### `get_certificates`
 
 Extract TLS certificate information.

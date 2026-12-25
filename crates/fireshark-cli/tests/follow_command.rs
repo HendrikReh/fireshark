@@ -203,6 +203,62 @@ fn every_http_line_shows_its_direction() {
 }
 
 #[test]
+fn payload_and_http_agree_on_the_client() {
+    if !fireshark_tshark::is_available() {
+        return;
+    }
+    let (web, other) = ("198.51.100.20:80", "198.51.100.20:7777");
+    let streams = [
+        ("192.0.2.10:51514", web, vec!["<<< 71", ">>> 96"]),
+        ("192.0.2.10:51515", web, vec!["<<< 71", ">>> 96"]),
+        ("192.0.2.10:51516", web, vec![">>> 96"]),
+        ("192.0.2.10:51517", web, vec!["<<< 71", ">>> 96"]),
+        ("192.0.2.10:51518", web, vec!["<<< 71"]),
+        ("192.0.2.10:51519", web, vec!["<<< 71", ">>> 96"]),
+        ("192.0.2.10:51520", other, vec!["<<< 10", ">>> 14"]),
+        // Neither a handshake nor HTTP: the sender of the first packet
+        (other, "192.0.2.10:51521", vec![">>> 10", "<<< 14"]),
+        ("192.0.2.10:51522", web, vec!["<<< 96", ">>> 71"]),
+        ("192.0.2.10:51523", other, vec!["<<< 10", ">>> 14"]),
+    ];
+    for (id, (client, server, sizes)) in streams.into_iter().enumerate() {
+        let follow = |mode: &str| {
+            let output = Command::cargo_bin("fireshark")
+                .unwrap()
+                .arg("follow")
+                .arg(support::repo_root().join("fixtures/smoke/http-server-first.pcap"))
+                .args([&id.to_string(), mode])
+                .assert()
+                .success()
+                .stdout(contains(format!("Stream {id}: {client} <-> {server}\n")));
+            String::from_utf8(output.get_output().stdout.clone()).unwrap()
+        };
+        let payload = follow("--payload");
+        let shown: Vec<_> = payload
+            .lines()
+            .filter_map(|line| line.strip_suffix(" bytes"))
+            .collect();
+        assert_eq!(shown, sizes, "stream {id}");
+
+        // Responses have 71 bytes and requests 96. The other segments are not HTTP.
+        let expected: Vec<_> = sizes
+            .iter()
+            .filter_map(|size| match size.split_at(4) {
+                (label, "71") => Some(format!("{label}HTTP/1.1 200 OK")),
+                (label, "96") => Some(format!("{label}POST /next HTTP/1.1")),
+                _ => None,
+            })
+            .collect();
+        let http = follow("--http");
+        let shown: Vec<_> = http
+            .lines()
+            .filter(|line| line.contains("HTTP/1.1"))
+            .collect();
+        assert_eq!(shown, expected, "stream {id}");
+    }
+}
+
+#[test]
 fn follow_command_shows_stream_packets() {
     let fixture = support::repo_root().join("fixtures/smoke/minimal.pcap");
     let mut cmd = Command::cargo_bin("fireshark").unwrap();

@@ -555,6 +555,68 @@ async fn http_payload_has_one_segment_per_header_and_body() {
 }
 
 #[tokio::test]
+async fn both_payload_modes_agree_on_the_client() {
+    if !fireshark_tshark::is_available() {
+        return;
+    }
+    let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
+    let client = ().serve(transport).await.unwrap();
+    let path = support::repo_root().join("fixtures/smoke/http-server-first.pcap");
+    let opened = client
+        .call_tool(request("open_capture", serde_json::json!({"path": path})))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    let (web, other) = ("198.51.100.20:80", "198.51.100.20:7777");
+    let (up, down) = ("client_to_server", "server_to_client");
+    let streams = [
+        ("192.0.2.10:51514", web, vec![down, up]),
+        ("192.0.2.10:51515", web, vec![down, up]),
+        ("192.0.2.10:51516", web, vec![up]),
+        ("192.0.2.10:51517", web, vec![down, up]),
+        ("192.0.2.10:51518", web, vec![down]),
+        ("192.0.2.10:51519", web, vec![down, up]),
+        ("192.0.2.10:51520", other, vec![down, up]),
+        // Neither a handshake nor HTTP: the sender of the first packet
+        (other, "192.0.2.10:51521", vec![up, down]),
+        ("192.0.2.10:51522", web, vec![down, up]),
+        ("192.0.2.10:51523", other, vec![down, up]),
+    ];
+    for (id, (from, to, expected)) in streams.into_iter().enumerate() {
+        for mode in ["tcp", "http"] {
+            let payload = client
+                .call_tool(request(
+                    "get_stream_payload",
+                    serde_json::json!({
+                        "session_id": opened["session_id"], "stream_id": id, "mode": mode
+                    }),
+                ))
+                .await
+                .unwrap()
+                .structured_content
+                .unwrap();
+            let mut directions: Vec<_> = payload["segments"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| s["direction"].as_str().unwrap())
+                .collect();
+            // HTTP mode has a segment for each header and each body.
+            directions.dedup();
+            assert_eq!(payload["client"], from, "stream {id}, mode {mode}");
+            assert_eq!(payload["server"], to, "stream {id}, mode {mode}");
+            if mode == "http" && [from, to].contains(&other) {
+                assert!(directions.is_empty());
+            } else {
+                assert_eq!(directions, expected, "stream {id}, mode {mode}");
+            }
+        }
+    }
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
 async fn stdio_server_handles_open_capture_tool() {
     let fixture = support::repo_root().join("fixtures/smoke/minimal.pcap");
     let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();

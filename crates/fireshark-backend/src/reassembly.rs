@@ -12,7 +12,7 @@ use std::io::{BufWriter, Seek};
 use std::net::SocketAddr;
 use std::path::Path;
 
-use fireshark_core::{DecodedFrame, Layer, PipelineError, TrackingPipeline};
+use fireshark_core::{DecodedFrame, Layer, Packet, PipelineError, TrackingPipeline};
 use fireshark_dissectors::CaptureDecoder;
 use fireshark_file::CaptureReader;
 use pcap_file::pcap::{PcapHeader, PcapPacket, PcapWriter};
@@ -43,7 +43,41 @@ pub struct SelectedStream {
     input: File,
     id: u32,
     count: usize,
-    endpoints: (SocketAddr, SocketAddr),
+    client: SocketAddr,
+    server: SocketAddr,
+}
+
+/// How a frame shows which side of its stream is the client, best evidence first.
+/// HTTP counts only if the message starts at the start of a TCP segment.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum ClientEvidence {
+    /// The client sends the SYN and receives the SYN+ACK.
+    Handshake,
+    HttpRequest,
+    HttpResponse,
+    /// None of these. Take the sender for the client.
+    Sender,
+}
+
+impl ClientEvidence {
+    /// Return the evidence in this packet and whether its sender is the client.
+    fn find(packet: &Packet) -> (Self, bool) {
+        packet
+            .layers()
+            .iter()
+            .find_map(|layer| match layer {
+                Layer::Tcp(tcp) if tcp.flags.syn => Some((Self::Handshake, !tcp.flags.ack)),
+                // The dissector checks only the first word. Other protocols use it too.
+                Layer::Http(http) if http.is_request && http.version.starts_with("HTTP/") => {
+                    Some((Self::HttpRequest, true))
+                }
+                Layer::Http(http) if http.status_code.is_some() => {
+                    Some((Self::HttpResponse, false))
+                }
+                _ => None,
+            })
+            .unwrap_or((Self::Sender, true))
+    }
 }
 
 impl SelectedStream {
@@ -68,7 +102,7 @@ impl SelectedStream {
         id: u32,
     ) -> Result<Self, ReassemblyError> {
         let mut writer = stream_writer()?;
-        let mut endpoints = None;
+        let mut sides: Option<(ClientEvidence, SocketAddr, SocketAddr)> = None;
         let mut count = 0;
         for result in frames {
             let frame = result?;
@@ -76,20 +110,23 @@ impl SelectedStream {
             if decoded.stream_id() != Some(id) {
                 continue;
             }
-            if endpoints.is_none() {
-                let (src, dst, 6) = decoded
-                    .packet()
-                    .transport_endpoints()
-                    .ok_or(ReassemblyError::Endpoints(id))?
-                else {
-                    return Err(ReassemblyError::NotTcp(id));
-                };
-                endpoints = Some((src, dst));
+            let (src, dst, 6) = decoded
+                .packet()
+                .transport_endpoints()
+                .ok_or(ReassemblyError::Endpoints(id))?
+            else {
+                return Err(ReassemblyError::NotTcp(id));
+            };
+            let (evidence, from_client) = ClientEvidence::find(decoded.packet());
+            // The first frame with the best evidence decides.
+            if sides.is_none_or(|(best, ..)| evidence < best) {
+                let (client, server) = if from_client { (src, dst) } else { (dst, src) };
+                sides = Some((evidence, client, server));
             }
             write_frame(&mut writer, decoded)?;
             count += 1;
         }
-        let endpoints = endpoints.ok_or(ReassemblyError::Missing(id))?;
+        let (_, client, server) = sides.ok_or(ReassemblyError::Missing(id))?;
         let input = writer
             .into_writer()
             .into_inner()
@@ -98,10 +135,16 @@ impl SelectedStream {
             input,
             id,
             count,
-            endpoints,
+            client,
+            server,
         })
     }
 
+    /// Reassemble the stream. The native frames decide which side is the client, so
+    /// it is the same in every mode: the side that sent the SYN or received the
+    /// SYN+ACK. If neither was recorded, it is the sender of the first HTTP request
+    /// or, without a request, the receiver of the first response. Without any of
+    /// these it is the sender of the first packet, which can be the actual server.
     pub fn follow(&mut self, mode: FollowMode) -> Result<StreamPayload, ReassemblyError> {
         let (tshark, _) = fireshark_tshark::discover()?;
         self.input.rewind()?;
@@ -113,11 +156,11 @@ impl SelectedStream {
             self.id,
             mode,
         )?;
-        let (src, dst) = self.endpoints;
+        let (client, server) = (self.client, self.server);
         // TShark has no HTTP nodes when there were no HTTP messages.
         if http && payload.segments.is_empty() && payload.client == ":0" && payload.server == ":0" {
-            payload.client = src.to_string();
-            payload.server = dst.to_string();
+            payload.client = client.to_string();
+            payload.server = server.to_string();
             return Ok(payload);
         }
         let parse = |text: &str| {
@@ -125,8 +168,19 @@ impl SelectedStream {
                 .map_err(|_| ReassemblyError::Endpoints(self.id))
         };
         let pair = (parse(&payload.client)?, parse(&payload.server)?);
-        if pair != (src, dst) && pair != (dst, src) {
+        if pair == (client, server) {
+            return Ok(payload);
+        }
+        if pair != (server, client) {
             return Err(ReassemblyError::Endpoints(self.id));
+        }
+        // TShark starts with the sender of the first packet or HTTP message.
+        std::mem::swap(&mut payload.client, &mut payload.server);
+        for segment in &mut payload.segments {
+            segment.direction = match segment.direction {
+                Direction::ClientToServer => Direction::ServerToClient,
+                Direction::ServerToClient => Direction::ClientToServer,
+            };
         }
         Ok(payload)
     }
@@ -173,4 +227,26 @@ fn write_frame(
         data,
     ))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_frames_decide_which_side_is_the_client() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/smoke/http-server-first.pcap");
+        for id in 0..10 {
+            let SelectedStream { client, server, .. } = SelectedStream::open(&path, id).unwrap();
+            // Stream 7 has neither a handshake nor HTTP and starts with the server.
+            let (user, service) = if id == 7 {
+                (server, client)
+            } else {
+                (client, server)
+            };
+            assert_eq!(user.to_string(), format!("192.0.2.10:{}", 51514 + id));
+            assert_eq!(service.ip().to_string(), "198.51.100.20", "stream {id}");
+        }
+    }
 }

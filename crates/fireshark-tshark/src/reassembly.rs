@@ -15,9 +15,10 @@ pub enum FollowMode {
 /// Direction of data flow within a stream segment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Direction {
-    /// Data sent from the connection initiator (Node 0).
+    /// Data sent from the client. In TShark's own output that is Node 0: the sender
+    /// of the first packet in TCP mode, of the first HTTP message in HTTP mode.
     ClientToServer,
-    /// Data sent from the responder (Node 1).
+    /// Data sent from the server (Node 1).
     ServerToClient,
 }
 
