@@ -146,7 +146,9 @@ pub fn run_reassembly(
                 Direction::ServerToClient => "<<<",
             };
             let text = String::from_utf8_lossy(&segment.data);
-            out!("{dir_label} {}", color::terminal_lines(&text));
+            for line in text.lines() {
+                outln!("{dir_label} {}", color::terminal_lines(line));
+            }
         }
     }
 

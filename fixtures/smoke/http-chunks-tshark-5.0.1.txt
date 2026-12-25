@@ -1,0 +1,61 @@
+
+===================================================================
+Follow: http,ascii
+Filter: tcp.stream eq 0
+Node 0: 192.0.2.10:51514
+Node 1: 198.51.100.20:80
+89
+POST /first HTTP/1.1
+Host: example.com
+Content-Type: text/plain
+Content-Length: 13
+
+
+13
+one
+.7
+
+3
+two
+	66
+HTTP/1.1 200 OK
+Content-Type: text/plain
+Content-Length: 162
+
+
+	162
+first
+
+.starts with a tab
+42
+.17
+caf.. ...
+===================================================================
+Node 1: text
+
+lonereturn
+no line break at the end
+90
+POST /second HTTP/1.1
+Host: example.com
+Content-Type: text/plain
+Content-Length: 11
+
+
+11
+three
+four
+
+	65
+HTTP/1.1 200 OK
+Content-Type: text/plain
+Content-Length: 75
+
+
+	75
+
+five
+===================================================================
+
+
+===================================================================

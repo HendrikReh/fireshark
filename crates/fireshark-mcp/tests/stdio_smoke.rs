@@ -501,6 +501,60 @@ async fn payload_uses_the_open_session_stream_even_if_the_file_changes() {
 }
 
 #[tokio::test]
+async fn http_payload_has_one_segment_per_header_and_body() {
+    if !fireshark_tshark::is_available() {
+        return;
+    }
+    let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
+    let client = ().serve(transport).await.unwrap();
+    let opened = client
+        .call_tool(request(
+            "open_capture",
+            serde_json::json!({"path": support::repo_root().join("fixtures/smoke/http-chunks.pcap")}),
+        ))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    let payload = client
+        .call_tool(request(
+            "get_stream_payload",
+            serde_json::json!({"session_id": opened["session_id"], "stream_id": 0, "mode": "http"}),
+        ))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    let segments = payload["segments"].as_array().unwrap();
+    let shape: Vec<_> = segments
+        .iter()
+        .map(|s| {
+            (
+                s["direction"].as_str().unwrap(),
+                s["data_len"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    let (client_data, server_data) = ("client_to_server", "server_to_client");
+    assert_eq!(
+        shape,
+        [
+            (client_data, 89),
+            (client_data, 13),
+            (server_data, 66),
+            (server_data, 162),
+            (client_data, 90),
+            (client_data, 11),
+            (server_data, 65),
+            (server_data, 75),
+        ]
+    );
+    // "three\nfour\n"
+    assert_eq!(segments[5]["data_hex"], "74687265650a666f75720a");
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
 async fn stdio_server_handles_open_capture_tool() {
     let fixture = support::repo_root().join("fixtures/smoke/minimal.pcap");
     let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();

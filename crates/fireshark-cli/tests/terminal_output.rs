@@ -159,7 +159,7 @@ mod tshark {
         let line = "=====";
         let script = format!(
             "cat >/dev/null; printf '1\\t0\\n{line}\\nFollow: http,ascii\\nFilter: x\\n\
-             Node 0: 192.0.2.10:51514\\nNode 1: 198.51.100.20:443\\n{line}\\nGET /\\033[2J\\n\\tbody\\rover\\tx\\n{line}\\n'"
+             Node 0: 192.0.2.10:51514\\nNode 1: 198.51.100.20:443\\n10\\nGET /\\033[2J\\n\\n\\t15\\none\\nbody\\rover\\tx\\n{line}\\n'"
         );
         let path = stand_in(dir.path(), &script);
         let output = fireshark()
@@ -173,7 +173,7 @@ mod tshark {
         let text = String::from_utf8(output.stdout).unwrap();
         assert!(text.contains(">>> GET /\\u{1b}[2J\n"), "{text}");
         // Tabs only indent a body, so they stay readable.
-        assert!(text.contains("<<< body\\rover\tx\n"), "{text}");
+        assert!(text.contains("<<< one\n<<< body\\rover\tx\n"), "{text}");
     }
 
     #[test]
