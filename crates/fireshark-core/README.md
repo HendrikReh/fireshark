@@ -31,12 +31,12 @@ Each protocol has a plain struct with public fields:
 | `ArpLayer` | operation, sender/target protocol addresses |
 | `Ipv4Layer` | source, destination, protocol, TTL, ID, DSCP, ECN, flags, checksum |
 | `Ipv6Layer` | source, destination, next_header, traffic_class, flow_label, hop_limit |
-| `TcpLayer` | ports, seq, ack, data_offset, flags (`TcpFlags`), window |
+| `TcpLayer` | ports, seq, ack, data_offset, flags (`TcpFlags`), flag_bits, window, urgent_pointer |
 | `UdpLayer` | ports, length |
-| `IcmpLayer` | v6, type, code, detail (`IcmpDetail`) |
+| `IcmpLayer` | v6, type, code, detail (`IcmpDetail`), quoted (`QuotedPacket`: addresses, protocol and ports of the packet that an error is about) |
 | `DnsLayer` | transaction_id, is_response, opcode, rcode, question_count, answer_count, query_name, query_type, answers |
 | `DnsAnswer` | name, record_type, ttl, data (`DnsAnswerData`) |
-| `DnsAnswerData` | A (IPv4), Aaaa (IPv6), Other (raw bytes) |
+| `DnsAnswerData` | A (IPv4), Aaaa (IPv6), Name (CNAME, NS, PTR), Mx, Soa, Srv, Txt, Other (raw bytes) |
 | `TlsClientHelloLayer` | record_version, client_version, cipher_suites, compression_methods, sni, alpn, supported_versions, signature_algorithms, key_share_groups |
 | `TlsServerHelloLayer` | record_version, server_version, cipher_suite, compression_method, selected_version, alpn, key_share_group |
 | `HttpLayer` | method, uri, host, status_code, content_type |

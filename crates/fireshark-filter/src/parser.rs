@@ -64,6 +64,17 @@ impl<'a> Cursor<'a> {
             .map_or(self.input_len, |token| token.position)
     }
 
+    fn count_term(&mut self) -> Result<(), FilterError> {
+        self.terms += 1;
+        if self.terms > MAX_TERMS {
+            return Err(FilterError::new(
+                format!("filter has more than {MAX_TERMS} terms"),
+                self.current_position(),
+            ));
+        }
+        Ok(())
+    }
+
     fn expect_advance(&mut self, context: &str) -> Result<&SpannedToken, FilterError> {
         if self.pos >= self.tokens.len() {
             return Err(FilterError::new(
@@ -139,13 +150,7 @@ fn parse_unary(cursor: &mut Cursor<'_>) -> Result<Expr, FilterError> {
 
 fn parse_atom(cursor: &mut Cursor<'_>) -> Result<Expr, FilterError> {
     if cursor.peek() != Some(&Token::LParen) {
-        cursor.terms += 1;
-        if cursor.terms > MAX_TERMS {
-            return Err(FilterError::new(
-                format!("filter has more than {MAX_TERMS} terms"),
-                cursor.current_position(),
-            ));
-        }
+        cursor.count_term()?;
     }
     let token = cursor.peek().ok_or_else(|| {
         FilterError::new("unexpected end of expression", cursor.current_position())
@@ -274,6 +279,12 @@ fn parse_atom(cursor: &mut Cursor<'_>) -> Result<Expr, FilterError> {
                 cursor.advance(); // consume the operator
                 let value = parse_value(cursor)?;
                 Ok(Expr::Compare(field, op, value))
+            } else if cursor.peek() == Some(&Token::BitAnd) {
+                cursor.advance();
+                parse_masked(cursor, field)
+            } else if matches!(cursor.peek(), Some(Token::Ident(word)) if word == "in") {
+                cursor.advance();
+                parse_set(cursor, field)
             } else if cursor.peek() == Some(&Token::Contains) {
                 cursor.advance();
                 let value = parse_string_value(cursor)?;
@@ -297,9 +308,107 @@ fn parse_atom(cursor: &mut Cursor<'_>) -> Result<Expr, FilterError> {
             }
         }
 
+        Token::FrameSlice { offset, length } => {
+            let (offset, length) = (*offset, *length);
+            cursor.advance();
+            parse_frame_bytes(cursor, offset, length)
+        }
+
         _ => Err(FilterError::new(
             format!("unexpected token {:?}", token),
             cursor.current_position(),
+        )),
+    }
+}
+
+/// Parse the rest of `field & mask`, alone or compared with an integer. Alone,
+/// it asks whether any of the selected bits is set.
+fn parse_masked(cursor: &mut Cursor<'_>, field: String) -> Result<Expr, FilterError> {
+    let mask = parse_integer(cursor, "mask")?;
+    let Some(op) = peek_cmp_op(cursor) else {
+        return Ok(Expr::Masked(field, mask, CmpOp::Gt, 0));
+    };
+    cursor.advance();
+    Ok(Expr::Masked(
+        field,
+        mask,
+        op,
+        parse_integer(cursor, "integer")?,
+    ))
+}
+
+/// Parse the rest of `field in {a, b}` as `field == a or field == b`.
+fn parse_set(cursor: &mut Cursor<'_>, field: String) -> Result<Expr, FilterError> {
+    let open = cursor.expect_advance("'{'")?;
+    if open.token != Token::LBrace {
+        return Err(FilterError::new(
+            "expected '{' after 'in', as in 'tcp.port in {80, 443}'",
+            open.position,
+        ));
+    }
+    let member = |cursor: &mut Cursor<'_>| {
+        parse_value(cursor).map(|value| Expr::Compare(field.clone(), CmpOp::Eq, value))
+    };
+    let first = member(cursor)?;
+    let mut rest = Vec::new();
+    loop {
+        let next = cursor.expect_advance("',' or '}'")?;
+        match next.token {
+            Token::Comma => {
+                cursor.count_term()?;
+                rest.push(member(cursor)?);
+            }
+            Token::RBrace => return Ok(join(first, rest, Expr::Or)),
+            _ => return Err(FilterError::new("expected ',' or '}'", next.position)),
+        }
+    }
+}
+
+/// Parse the rest of `frame[offset:length] == bytes`.
+fn parse_frame_bytes(
+    cursor: &mut Cursor<'_>,
+    offset: usize,
+    length: usize,
+) -> Result<Expr, FilterError> {
+    let operator = cursor.expect_advance("'==' or '!='")?;
+    let equal = match operator.token {
+        Token::Eq => true,
+        Token::Neq => false,
+        _ => {
+            return Err(FilterError::new(
+                "bytes can only be compared with '==' or '!='",
+                operator.position,
+            ));
+        }
+    };
+    let value = cursor.expect_advance("bytes")?;
+    match &value.token {
+        Token::Bytes(bytes) if bytes.len() == length => Ok(Expr::FrameBytes {
+            offset,
+            bytes: bytes.clone(),
+            equal,
+        }),
+        Token::Bytes(bytes) => Err(FilterError::new(
+            format!(
+                "comparing {length} bytes of the frame with {} bytes",
+                bytes.len()
+            ),
+            value.position,
+        )),
+        other => Err(FilterError::new(
+            format!("expected bytes, got {other:?}"),
+            value.position,
+        )),
+    }
+}
+
+fn parse_integer(cursor: &mut Cursor<'_>, context: &str) -> Result<u64, FilterError> {
+    let token = cursor.expect_advance(context)?;
+    match token.token {
+        Token::Integer(n) => Ok(n),
+        _ => Err(FilterError::new(
+            format!("expected {context}, got {:?}", token.token),
+            token.position,
         )),
     }
 }

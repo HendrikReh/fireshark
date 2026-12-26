@@ -4,7 +4,7 @@ Wireshark-style display filter language for the fireshark packet analyzer.
 
 ## Overview
 
-Parses and evaluates filter expressions against decoded packets. Hand-written lexer and recursive descent parser. Supports string operators (`contains`, `matches`) via the `regex` crate.
+Parses and evaluates filter expressions against decoded packets. Hand-written lexer and recursive descent parser. Supports string operators (`contains`, `matches`) via the `regex` crate, sets, bit masks and byte slices.
 
 ## Usage
 
@@ -52,6 +52,21 @@ ip.src contains "192.168"         # works on any field via string conversion
 
 `contains` performs a case-insensitive substring search. `matches` evaluates a regular expression (powered by the `regex` crate). Both operators work on any field type -- non-string fields are converted to their string representation before matching.
 
+### Sets, bits and bytes
+
+```
+tcp.port in {80, 443}                 # same as tcp.port == 80 or tcp.port == 443
+ip.src in {10.0.0.0/8, 192.168.0.1}   # numbers, addresses, subnets or quoted text
+tcp.flags & 0x12 == 0x02              # SYN without ACK
+tcp.flags & 0x04                      # true if any of the selected bits is set
+frame[0:4] == 0a:0d:0d:0a             # 4 bytes from offset 0
+frame[23] != 06                       # one byte
+```
+
+`&` works on integer fields. `tcp.flags` holds all 12 flag bits, as in Wireshark. Byte
+slices start at the first recorded byte of the frame, which belongs to the link header. A
+frame that ends before the selected bytes counts as different.
+
 ### Shorthands
 
 ```
@@ -71,7 +86,7 @@ not arp
 (tcp or udp) and port 53
 ```
 
-A filter can have up to 65,536 comparisons and 128 levels of parentheses and `not`. Larger
+A filter can have up to 65,536 comparisons, counting each member of a set, and 128 levels of parentheses and `not`. Larger
 ones are an error.
 
 ## Supported Fields
@@ -81,7 +96,7 @@ ones are an error.
 | Frame | `frame.len`, `frame.cap_len` |
 | IPv4 | `ip.src`, `ip.dst`, `ip.ttl`, `ip.id`, `ip.proto`, `ip.dscp`, `ip.ecn`, `ip.checksum`, `ip.flags.df`, `ip.flags.mf`, `ip.frag_offset` |
 | IPv6 | `ip.src`, `ip.dst` (dual-stack), `ipv6.hlim`, `ipv6.flow`, `ipv6.tc`, `ipv6.nxt` |
-| TCP | `tcp.srcport`, `tcp.dstport`, `tcp.port`, `tcp.seq`, `tcp.ack`, `tcp.window`, `tcp.hdr_len`, `tcp.flags.{syn,ack,fin,rst,psh,urg,ece,cwr}`, `tcp.stream` |
+| TCP | `tcp.srcport`, `tcp.dstport`, `tcp.port`, `tcp.seq`, `tcp.ack`, `tcp.window`, `tcp.hdr_len`, `tcp.urgent_pointer`, `tcp.flags`, `tcp.flags.{syn,ack,fin,rst,psh,urg,ece,cwr}`, `tcp.stream` |
 | UDP | `udp.srcport`, `udp.dstport`, `udp.port`, `udp.length`, `udp.stream` |
 | ICMP | `icmp.type`, `icmp.code` |
 | ARP | `arp.opcode`, `arp.spa`, `arp.tpa` |

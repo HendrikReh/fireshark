@@ -10,7 +10,7 @@ Fireshark is a packet analyzer built for LLMs and humans, written in Rust. It is
 |---|---|
 | `fireshark-core` | Domain types (`Layer`, `Packet`, `Frame`, `Pipeline`, `StreamTracker`, `TrackingPipeline`), summaries, decode issues |
 | `fireshark-dissectors` | Protocol decoders: Ethernet, 802.11 (Radiotap or bare), PPP framing, Linux cooked (SLL, SLL2), ARP, IPv4, IPv6, TCP, UDP, ICMP, DNS, TLS ClientHello, TLS ServerHello, HTTP |
-| `fireshark-filter` | Display filter language: lexer, parser, evaluator (including `tcp.stream`/`udp.stream`, `contains`/`matches` string operators, `dns.qname`/`tls.sni` string-typed fields). Depends on `regex` crate |
+| `fireshark-filter` | Display filter language: lexer, parser, evaluator (including `tcp.stream`/`udp.stream`, `contains`/`matches` string operators, `in {…}` sets, `&` bit masks, `frame[offset:length]` byte slices, `dns.qname`/`tls.sni` string-typed fields). Depends on `regex` crate |
 | `fireshark-file` | pcap and pcapng file ingestion |
 | `fireshark-cli` | Thin CLI binary (`fireshark`) with 7 commands: `summary`, `detail`, `stats`, `issues`, `audit`, `follow`, `diff`. Supports `--json` flag on `summary`, `detail`, `stats`, `issues`, `audit`. Audit supports `--profile security|dns|quality` |
 | `fireshark-backend` | Backend abstraction: native pipeline and tshark subprocess adapters |
@@ -91,13 +91,13 @@ Uses **bd** (beads) — see AGENTS.md for full workflow. Do not use markdown TOD
 Native dissectors own the packet facts fireshark reasons over. tshark owns breadth, reassembly, and deep long-tail protocol coverage.
 
 **Keep native** — the control plane:
-- Ethernet, 802.11 MAC header, ARP, IPv4 base header, IPv6 base header, TCP base header, UDP, ICMP common fields
+- Ethernet, 802.11 MAC header, ARP, IPv4 base header, IPv6 base header, TCP base header, UDP, ICMP common fields (errors with the addresses and ports they quote, neighbor and router discovery)
 - Checksum validation (IPv4, TCP, UDP, ICMP, ICMPv6)
 - Layer byte spans for hex dump coloring
 - Typed fields that drive display filters (`tcp.flags.syn`, `dns.qname`, `tls.sni`)
 - Stream identity (`StreamKey` from IP+port, `StreamTracker` metadata)
 - Audit heuristic inputs (flag accumulation, endpoint counting, DNS query analysis)
-- DNS query name + basic A/AAAA answers (audit engine depends on `query_name`)
+- DNS query name + contents of common answer records: A, AAAA, CNAME, MX, NS, PTR, SOA, SRV, TXT (audit engine depends on `query_name`)
 - TLS ClientHello/ServerHello metadata (SNI, ALPN, cipher suites, versions)
 
 **Delegate to tshark** — the data plane:
@@ -106,7 +106,7 @@ Native dissectors own the packet facts fireshark reasons over. tshark owns bread
 - TLS certificate extraction (`get_certificates`)
 - IPv6 extension header chains, fragmentation reassembly
 - TCP options parsing (MSS, window scale, SACK, timestamps)
-- DNS rich record decoding (CNAME chains, authority/additional sections, EDNS, DNSSEC)
+- DNS rich record decoding (other record types, authority/additional sections, EDNS, DNSSEC)
 - TLS beyond handshake metadata (certificates, session tickets, encrypted extensions)
 - 802.11 decryption, fragment reassembly, management frame contents, Radiotap radio metadata
 - Broad protocol identification (3,000+ protocols)

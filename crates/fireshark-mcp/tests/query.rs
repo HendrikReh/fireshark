@@ -36,6 +36,45 @@ fn get_packet_returns_layers_and_issues() {
 }
 
 #[test]
+fn packet_details_explain_icmp_messages_and_dns_answers() {
+    let layer = |fixture: &str, index: usize| {
+        let fixture = support::repo_root().join("fixtures/smoke").join(fixture);
+        let capture = AnalyzedCapture::open(&fixture).unwrap();
+        let packet = get_packet(&capture, index).unwrap();
+        serde_json::to_value(packet.layers.last().unwrap()).unwrap()
+    };
+    let redirect = layer("icmp-details.pcap", 0);
+    assert_eq!(
+        redirect["detail"],
+        serde_json::json!({"type": "Redirect", "gateway": "192.0.2.1"})
+    );
+    assert_eq!(
+        redirect["quoted"],
+        serde_json::json!({
+            "source": "192.0.2.10", "destination": "198.51.100.20", "protocol": 17,
+            "source_port": 40000, "destination_port": 53
+        })
+    );
+    let neighbor = layer("icmp-details.pcap", 16);
+    assert_eq!(
+        neighbor["detail"],
+        serde_json::json!({
+            "type": "NeighborAdvertisement", "target": "2001:db8::2", "router": true,
+            "solicited": true, "replaces": true, "mac": "02:00:00:00:00:01"
+        })
+    );
+    assert!(neighbor["quoted"].is_null());
+    assert_eq!(layer("icmp-details.pcap", 22)["urgent_pointer"], 5);
+    assert!(layer("icmp-details.pcap", 23)["urgent_pointer"].is_null());
+
+    let answers = layer("dns-records.pcap", 0)["answers"].clone();
+    assert_eq!(answers[0]["data"], "www.example.com");
+    assert_eq!(answers[1]["data"], "192.0.2.1");
+    let damaged = layer("dns-records.pcap", 7)["answers"].clone();
+    assert_eq!(damaged[0]["data"], "6 bytes");
+}
+
+#[test]
 fn tcp_layer_view_exposes_new_fields() {
     let fixture = support::repo_root().join("fixtures/smoke/minimal.pcap");
     let capture = AnalyzedCapture::open(&fixture).unwrap();
@@ -121,7 +160,9 @@ fn tcp_packet(index: usize) -> DecodedFrame {
                         ece: false,
                         cwr: false,
                     },
+                    flag_bits: 0,
                     window: 1024,
+                    urgent_pointer: 0,
                 }),
             ],
             Vec::new(),

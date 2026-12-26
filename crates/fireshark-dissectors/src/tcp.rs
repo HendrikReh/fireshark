@@ -25,7 +25,7 @@ pub fn parse(bytes: &[u8], offset: usize) -> Result<Layer, DecodeError> {
         });
     }
 
-    let flag_bits = bytes[13];
+    let flag_bits = u16::from_be_bytes([bytes[12], bytes[13]]) & 0x0FFF;
     let flags = TcpFlags {
         fin: (flag_bits & 0x01) != 0,
         syn: (flag_bits & 0x02) != 0,
@@ -44,6 +44,8 @@ pub fn parse(bytes: &[u8], offset: usize) -> Result<Layer, DecodeError> {
         ack: u32::from_be_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]),
         data_offset,
         flags,
+        flag_bits,
         window: u16::from_be_bytes([bytes[14], bytes[15]]),
+        urgent_pointer: u16::from_be_bytes([bytes[18], bytes[19]]),
     }))
 }

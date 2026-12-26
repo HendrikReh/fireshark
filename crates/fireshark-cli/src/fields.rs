@@ -3,6 +3,8 @@
 //! Values are formatted for people. Clients that need raw typed fields should
 //! use the MCP packet tools.
 
+use std::net::SocketAddr;
+
 use fireshark_core::{
     DnsAnswerData, DnsLayer, HelloPart, HttpLayer, IcmpDetail, IcmpLayer, Ipv4Layer, Layer, Packet,
     SllLayer, TcpFlags, TlsClientHelloLayer, TlsServerHelloLayer, WifiLayer, cipher_suite_name,
@@ -89,18 +91,24 @@ pub fn layer_fields(layer: &Layer) -> Vec<Field> {
             field("Traffic class", l.traffic_class),
             field("Flow label", format!("0x{:05x}", l.flow_label)),
         ],
-        Layer::Tcp(l) => vec![
-            field("Source port", l.source_port),
-            field("Destination port", l.destination_port),
-            field("Flags", tcp_flags(&l.flags)),
-            field("Sequence", l.seq),
-            field("Acknowledgment", l.ack),
-            field("Window", l.window),
-            field(
-                "Header length",
-                format!("{} bytes", usize::from(l.data_offset) * 4),
-            ),
-        ],
+        Layer::Tcp(l) => {
+            let mut fields = vec![
+                field("Source port", l.source_port),
+                field("Destination port", l.destination_port),
+                field("Flags", tcp_flags(&l.flags)),
+                field("Sequence", l.seq),
+                field("Acknowledgment", l.ack),
+                field("Window", l.window),
+                field(
+                    "Header length",
+                    format!("{} bytes", usize::from(l.data_offset) * 4),
+                ),
+            ];
+            if l.flags.urg {
+                fields.push(field("Urgent pointer", l.urgent_pointer));
+            }
+            fields
+        }
         Layer::Udp(l) => vec![
             field("Source port", l.source_port),
             field("Destination port", l.destination_port),
@@ -274,9 +282,95 @@ fn icmp(l: &IcmpLayer) -> Vec<Field> {
         Some(IcmpDetail::Other { rest_of_header }) => {
             fields.push(field("Rest of header", format!("0x{rest_of_header:08x}")));
         }
+        Some(_) => fields.extend(icmp_contents(l)),
         None => {}
     }
+    fields.extend(quoted_packet(l));
     fields
+}
+
+/// Messages other than the common ones above. The text renderer uses these
+/// fields too, so both views stay the same.
+pub(crate) fn icmp_contents(l: &IcmpLayer) -> Vec<Field> {
+    let mac = |address: Option<[u8; 6]>| optional("MAC address", address.map(format_mac));
+    let fields = match l.detail {
+        Some(IcmpDetail::Redirect { gateway }) => vec![Some(field("Gateway", gateway))],
+        Some(IcmpDetail::ParameterProblem { pointer }) => {
+            vec![Some(field("Error at", format!("Byte {pointer}")))]
+        }
+        Some(IcmpDetail::RouterSolicitation { link_address }) => vec![mac(link_address)],
+        Some(IcmpDetail::RouterAdvertisement {
+            hop_limit,
+            managed,
+            other_config,
+            lifetime_seconds,
+            link_address,
+        }) => vec![
+            Some(field("Lifetime", format!("{lifetime_seconds} s"))),
+            Some(field("Hop limit", hop_limit)),
+            Some(field(
+                "DHCPv6",
+                match (managed, other_config) {
+                    (true, _) => "For addresses",
+                    (false, true) => "For other settings",
+                    (false, false) => "Not used",
+                },
+            )),
+            mac(link_address),
+        ],
+        Some(IcmpDetail::NeighborSolicitation {
+            target,
+            link_address,
+        }) => vec![Some(field("Target", target)), mac(link_address)],
+        Some(IcmpDetail::NeighborAdvertisement {
+            target,
+            router,
+            solicited,
+            replaces,
+            link_address,
+        }) => {
+            let flags = [
+                (router, "Router"),
+                (solicited, "Solicited"),
+                (replaces, "Override"),
+            ];
+            let set = flags.into_iter().filter(|(set, _)| *set);
+            vec![
+                Some(field("Target", target)),
+                list("Flags", set.map(|(_, name)| name.to_string()).collect()),
+                mac(link_address),
+            ]
+        }
+        Some(IcmpDetail::RouteRedirect {
+            next_hop,
+            destination,
+        }) => vec![
+            Some(field("Next hop", next_hop)),
+            Some(field("Redirected", destination)),
+        ],
+        _ => Vec::new(),
+    };
+    fields.into_iter().flatten().collect()
+}
+
+pub(crate) fn quoted_packet(l: &IcmpLayer) -> Option<Field> {
+    let packet = l.quoted?;
+    let protocol = ip_protocol_name(packet.protocol);
+    let protocol = match protocol {
+        "Unknown" => format!("protocol {}", packet.protocol),
+        name => name.to_string(),
+    };
+    let (source, destination) = match packet.ports {
+        Some((source, destination)) => (
+            SocketAddr::new(packet.source, source).to_string(),
+            SocketAddr::new(packet.destination, destination).to_string(),
+        ),
+        None => (packet.source.to_string(), packet.destination.to_string()),
+    };
+    Some(field(
+        "Caused by",
+        format!("{source} → {destination}, {protocol}"),
+    ))
 }
 
 fn dns(l: &DnsLayer) -> Vec<Field> {
@@ -299,12 +393,15 @@ fn dns(l: &DnsLayer) -> Vec<Field> {
         .answers
         .iter()
         .map(|answer| match &answer.data {
-            DnsAnswerData::A(address) => format!("A {address} (TTL {})", answer.ttl),
-            DnsAnswerData::Aaaa(address) => format!("AAAA {address} (TTL {})", answer.ttl),
             DnsAnswerData::Other(bytes) => format!(
                 "{} record, {} bytes",
                 dns_qtype_name(answer.record_type),
                 bytes.len()
+            ),
+            data => format!(
+                "{} {data} (TTL {})",
+                dns_qtype_name(answer.record_type),
+                answer.ttl
             ),
         })
         .collect();

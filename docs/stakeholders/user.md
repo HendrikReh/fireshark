@@ -595,6 +595,35 @@ fireshark summary capture.pcap -f 'tls.sni matches "^cdn\d+\.example\.com"'
 fireshark summary capture.pcap -f 'ip.src contains "192.168"'
 ```
 
+#### Sets, Bits and Bytes
+
+| Syntax | Meaning |
+|--------|---------|
+| `field in {a, b}` | The field equals one of the values |
+| `field & mask` | At least one of the bits in the mask is set |
+| `field & mask == value` | The bits in the mask have this value |
+| `frame[offset:length] == 0a:0d` | The frame has these bytes at the offset, counted from 0 |
+
+```bash
+# Several ports at once
+fireshark summary capture.pcap -f 'tcp.port in {80, 443, 8080}'
+
+# Several addresses and subnets
+fireshark summary capture.pcap -f 'ip.src in {10.0.0.0/8, 192.168.1.5}'
+
+# SYN set and ACK not set
+fireshark summary capture.pcap -f 'tcp.flags & 0x12 == 0x02'
+
+# EtherType IPv6 in an Ethernet capture, without relying on a decoder
+fireshark summary capture.pcap -f 'frame[12:2] == 86:dd'
+```
+
+Put the filter in single quotes, since the shell gives `&`, `{` and `[` a meaning of
+their own. A mask works on integer fields and can be written as `0x12` or `18`.
+Bytes are pairs of hexadecimal digits, compared with `==` or `!=`. `frame[12]`
+selects a single byte. A frame that is too short for the selected bytes counts as
+different.
+
 #### Supported Fields
 
 **Frame fields:**
@@ -648,6 +677,8 @@ fireshark summary capture.pcap -f 'ip.src contains "192.168"'
 | `tcp.ack` | integer | Acknowledgment number |
 | `tcp.window` | integer | Window size |
 | `tcp.hdr_len` | integer | Header length in bytes |
+| `tcp.urgent_pointer` | integer | Urgent pointer, meaningful if the URG flag is set |
+| `tcp.flags` | integer | All 12 flag bits, for use with `&` (FIN=0x01, SYN=0x02, RST=0x04, PSH=0x08, ACK=0x10, URG=0x20, ECE=0x40, CWR=0x80, AE=0x100) |
 | `tcp.flags.syn` | boolean | SYN flag |
 | `tcp.flags.ack` | boolean | ACK flag |
 | `tcp.flags.fin` | boolean | FIN flag |
@@ -814,8 +845,8 @@ Each decoded protocol layer is shown with all extracted fields:
 - **IPv6** -- source, destination, next header, hop limit, traffic class, flow label
 - **TCP** -- ports, sequence, acknowledgment, flags (SYN/ACK/FIN/RST/PSH/URG/ECE/CWR), window, data offset
 - **UDP** -- ports, length
-- **ICMP** -- type (with name), code, and type-specific detail (echo ID/seq, next hop MTU, ICMPv6 packet too big MTU)
-- **DNS** -- transaction ID, query/response, opcode, question count, answer count, query name, query type, A/AAAA answer records
+- **ICMP** -- type (with name), code, and type-specific detail: echo ID/seq, MTU, redirect gateway, position of a parameter problem, and IPv6 neighbor and router discovery with the announced MAC address. Error messages show the addresses and ports of the packet that caused them
+- **DNS** -- transaction ID, query/response, opcode, question count, answer count, query name, query type, and the contents of A, AAAA, CNAME, MX, NS, PTR, SOA, SRV and TXT answers. Other or damaged records are listed by type and size
 - **TLS ClientHello** -- record version, client version, cipher suites, SNI, ALPN, supported versions, signature algorithms, key share groups
 - **TLS ServerHello** -- record version, server version, cipher suite, selected version, ALPN, key share group
 - **HTTP** -- method, URI, host, status code, content type

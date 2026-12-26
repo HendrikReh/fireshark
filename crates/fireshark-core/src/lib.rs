@@ -17,8 +17,8 @@ pub use frame::{
 pub use issues::{DecodeIssue, DecodeIssueKind};
 pub use layer::{
     ArpLayer, DnsAnswer, DnsAnswerData, DnsLayer, EthernetLayer, HttpLayer, IcmpDetail, IcmpLayer,
-    Ipv4Layer, Ipv6Layer, Layer, QuicLayer, SllLayer, TcpFlags, TcpLayer, TlsClientHelloLayer,
-    TlsServerHelloLayer, UdpLayer, WifiLayer, format_mac,
+    Ipv4Layer, Ipv6Layer, Layer, QuicLayer, QuotedPacket, SllLayer, TcpFlags, TcpLayer,
+    TlsClientHelloLayer, TlsServerHelloLayer, UdpLayer, WifiLayer, format_mac,
 };
 pub use names::{
     cipher_suite_name, dns_qtype_name, dns_rcode_name, named_group_name, sig_alg_name,

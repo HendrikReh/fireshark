@@ -39,7 +39,9 @@ fn summary_renders_endpoints_for_tcp_packets() {
                     ece: false,
                     cwr: false,
                 },
+                flag_bits: 0,
                 window: 1024,
+                urgent_pointer: 0,
             }),
         ],
         vec![],
@@ -203,7 +205,9 @@ fn ipv4_tcp_packet(layers: Vec<Layer>) -> (Packet, Frame) {
             ack: 0,
             data_offset: 5,
             flags: default_tcp_flags(),
+            flag_bits: 0,
             window: 1024,
+            urgent_pointer: 0,
         }),
     ];
     all_layers.extend(layers);

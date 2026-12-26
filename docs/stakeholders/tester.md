@@ -109,6 +109,8 @@ Small pcap/pcapng files used by file reader, CLI, and MCP integration tests.
 | `minimal.pcap` | pcap | Minimal valid capture with one or more packets |
 | `minimal.pcapng` | pcapng | Minimal valid pcapng capture |
 | `fuzz-2006-06-26-2594.pcap` | pcap | Regression capture from fuzzing |
+| `icmp-details.pcap` | pcap | ICMP errors, neighbor discovery and TCP flag bits, valid and damaged |
+| `dns-records.pcap` | pcap | DNS answers with common record types, valid and damaged |
 
 ## Writing a New Test
 
@@ -247,8 +249,8 @@ cargo +nightly fuzz run fuzz_capture_reader -- -max_total_time=60
 ### fireshark-dissectors (70 tests)
 
 - Full decode of Ethernet + ARP, IPv4, IPv6 packets
-- Transport protocol decoding: TCP (SYN, SYN-ACK, RST, options), UDP (including malformed length rejection), ICMP (echo, dest unreachable)
-- Application-layer decoding: DNS (query, response, A/AAAA answers, multiple questions, truncated body issue tracking), TLS (ClientHello, ServerHello, SNI extraction, cipher suites, heuristic dispatch, truncated handshake issue tracking)
+- Transport protocol decoding: TCP (SYN, SYN-ACK, RST, options), UDP (including malformed length rejection), ICMP (echo, errors with quoted packets, neighbor and router discovery)
+- Application-layer decoding: DNS (query, response, common answer records, multiple questions, truncated body issue tracking), TLS (ClientHello, ServerHello, SNI extraction, cipher suites, heuristic dispatch, truncated handshake issue tracking)
 - Edge cases: truncated headers, malformed fields, zero-length payloads, TTL=0, fragments
 - IPv4 options handling, data offset validation
 

@@ -391,10 +391,10 @@ Native dissectors own the packet facts fireshark reasons over. tshark owns bread
 | ARP | Full (operation, addresses) | No gain | Small parser, feeds endpoint identity |
 | IPv4 | Base header (addresses, TTL, flags, checksum) | Options, reassembly | Core fields drive filters/streams/audit; rare options delegate |
 | IPv6 | Base 40-byte header (addresses, hop limit, flow label) | Extension headers, fragmentation | Fixed header is simple; extension chains are complex and rare |
-| TCP | Base header (ports, flags, seq/ack, window, data_offset) | Options, reassembly, conversation details | Base fields are critical for streams/audit; reassembly is hard |
+| TCP | Base header (ports, flags, seq/ack, window, data_offset, urgent pointer) | Options, reassembly, conversation details | Base fields are critical for streams/audit; reassembly is hard |
 | UDP | Full (ports, length) | No need | Tiny, feeds DNS/app dispatch |
-| ICMP | Common types (echo, destination unreachable) | Exotic type-specific payloads | Common cases serve diagnostics; long tail is niche |
-| DNS | Query name + basic A/AAAA answers | Full RR semantics, compression following, EDNS, DNSSEC | Audit engine needs `query_name`; rich records delegate |
+| ICMP | Echo, errors with the addresses and ports they quote, neighbor and router discovery | Exotic type-specific payloads, other discovery options | Common cases serve diagnostics; long tail is niche |
+| DNS | Query name + contents of common answer types (A, AAAA, CNAME, MX, NS, PTR, SOA, SRV, TXT) | Authority and additional sections, other record types, EDNS, DNSSEC | Audit engine needs `query_name`; rich records delegate |
 | TLS | ClientHello/ServerHello metadata (SNI, ALPN, versions, ciphers) | Certificates, session tickets, full record parsing | Hello metadata serves filters/triage; deep TLS delegates. `CaptureDecoder` joins only a hello split across segments, within fixed memory limits |
 | Checksums | IPv4/TCP/UDP/ICMP/ICMPv6 validation | N/A | Must be native — operates on raw bytes |
 | HTTP | First-packet method, URI, host, status_code, content_type | Full reassembly, chunked encoding, multipart | First-packet heuristic covers common cases; deep HTTP delegates |
@@ -539,6 +539,7 @@ All ANSI color output, protocol-to-color mapping, hex dump formatting, and times
 | **Monitoring** | An optional macOS helper owns libpcap. Its bounded worker also accepts offline replay. See [monitoring](../monitoring.md). |
 | **No native TCP/IP reassembly** | Each packet is decoded independently by the native pipeline. Stream tracking identifies conversations by 5-tuple, but native TCP stream reassembly or IP fragment reassembly is not implemented (non-initial fragments skip transport decoding). The tshark backend provides TCP stream reassembly via `follow --payload` and `follow --http`. |
 | **String filter operators** | Filter language supports `contains` (case-insensitive substring) and `matches` (regex) operators on any field type via string conversion. String-typed fields: `dns.qname`, `tls.sni`. |
+| **Filter sets, masks and slices** | `in {…}` accepts single values and subnets but no ranges. `&` works on integer fields. Byte slices exist for `frame` only, not for single protocols. |
 | **No IPv6 CIDR filtering** | IPv4 CIDR (`ip.dst == 10.0.0.0/8`, `src 10.0.0.0/8`) is supported. IPv6 CIDR is not implemented -- only exact IPv6 address matching works. |
 | **No MAC address filtering** | `eth.type` is filterable as an integer, but there is no `eth.src` or `eth.dst` field for MAC address comparison. |
 | **Limited application-layer dissectors** | DNS over UDP port 53, TLS ClientHello/ServerHello over any TCP port, and HTTP first-packet parsing via ASCII signature heuristic are supported. No TCP-based DNS. |
@@ -555,7 +556,7 @@ Delivered the foundational offline analysis stack:
 - **Complete:** pcap/pcapng reading with timestamp and original wire length extraction
 - **Complete:** Protocol dissection for Ethernet, ARP, IPv4, IPv6, TCP, UDP, ICMP, DNS, TLS ClientHello, TLS ServerHello, HTTP (11 protocols)
 - **Complete:** Application-layer dispatch by port number (DNS over UDP port 53) and heuristic dispatch (TLS on any TCP port)
-- **Complete:** DNS response parsing with A/AAAA answer records
+- **Complete:** DNS response parsing with the contents of common answer records
 - **Complete:** TLS handshake analysis: SNI extraction, cipher suites, ALPN, supported versions, signature algorithms, key share groups
 - **Complete:** Color-coded CLI with commands: `summary`, `detail`, `stats`, `issues`, `audit`, `follow`
 - **Complete:** Display filter language with lexer, parser, evaluator (including TLS filter fields, `tcp.stream`/`udp.stream`)

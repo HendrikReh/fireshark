@@ -14,6 +14,12 @@ pub fn evaluate(expr: &Expr, decoded: &DecodedFrame) -> bool {
         Expr::Not(e) => !evaluate(e, decoded),
         Expr::HasProtocol(p) => has_protocol(p, decoded),
         Expr::Compare(field, op, value) => compare_field(field, op, value, decoded),
+        Expr::Masked(field, mask, op, value) => compare_masked(field, *mask, op, *value, decoded),
+        Expr::FrameBytes {
+            offset,
+            bytes,
+            equal,
+        } => (frame_bytes(*offset, bytes.len(), decoded) == Some(bytes)) == *equal,
         Expr::Shorthand(kind) => evaluate_shorthand(kind, decoded),
         Expr::BareField(field) => evaluate_bare_field(field, decoded),
     }
@@ -48,6 +54,26 @@ fn compare_field(field: &str, op: &CmpOp, value: &Value, decoded: &DecodedFrame)
         Some(resolved) => compare_values(&resolved, op, value),
         None => false,
     }
+}
+
+fn compare_masked(field: &str, mask: u64, op: &CmpOp, value: u64, decoded: &DecodedFrame) -> bool {
+    let masked = match resolve_field(field, decoded) {
+        Some(FieldValue::Integer(n)) => FieldValue::Integer(n & mask),
+        Some(FieldValue::PortPair(source, destination)) => {
+            let bits = |port: u16| (u64::from(port) & mask) as u16;
+            FieldValue::PortPair(bits(source), bits(destination))
+        }
+        _ => return false,
+    };
+    compare_values(&masked, op, &Value::Integer(value))
+}
+
+/// Bytes of the recorded frame, or `None` if it ends before the last of them.
+fn frame_bytes(offset: usize, length: usize, decoded: &DecodedFrame) -> Option<&[u8]> {
+    decoded
+        .frame()
+        .data()
+        .get(offset..offset.checked_add(length)?)
 }
 
 fn evaluate_shorthand(kind: &ShorthandKind, decoded: &DecodedFrame) -> bool {

@@ -15,6 +15,7 @@ use fireshark_core::{
 };
 
 use crate::color::{self, terminal_text};
+use crate::fields::{Field, icmp_contents, quoted_packet};
 
 pub fn render_layer<W: Write>(w: &mut W, layer: &Layer) -> io::Result<()> {
     match layer {
@@ -25,15 +26,7 @@ pub fn render_layer<W: Write>(w: &mut W, layer: &Layer) -> io::Result<()> {
         Layer::Wifi(_) | Layer::Sll(_) => {
             let title = format!("▸ {}", layer.name());
             writeln!(w, "{}", title.color(color::protocol_color(layer.name())))?;
-            for field in crate::fields::layer_fields(layer) {
-                writeln!(
-                    w,
-                    "    {:<13}{}",
-                    format!("{}:", field.name),
-                    terminal_text(&field.values.join(", "))
-                )?;
-            }
-            Ok(())
+            render_fields(w, crate::fields::layer_fields(layer))
         }
         Layer::Arp(l) => render_arp(w, l),
         Layer::Ipv4(l) => render_ipv4(w, l),
@@ -176,7 +169,23 @@ fn render_tcp<W: Write>(w: &mut W, l: &TcpLayer) -> io::Result<()> {
         "    Data Offset: {} ({} bytes)",
         l.data_offset,
         usize::from(l.data_offset) * 4
-    )
+    )?;
+    if l.flags.urg {
+        writeln!(w, "    Urgent Pointer: {}", l.urgent_pointer)?;
+    }
+    Ok(())
+}
+
+fn render_fields<W: Write>(w: &mut W, fields: impl IntoIterator<Item = Field>) -> io::Result<()> {
+    for field in fields {
+        writeln!(
+            w,
+            "    {:<13}{}",
+            format!("{}:", field.name),
+            terminal_text(&field.values.join(", "))
+        )?;
+    }
+    Ok(())
 }
 
 fn render_udp<W: Write>(w: &mut W, l: &UdpLayer) -> io::Result<()> {
@@ -219,8 +228,10 @@ fn render_icmp<W: Write>(w: &mut W, l: &IcmpLayer) -> io::Result<()> {
         Some(IcmpDetail::Other { rest_of_header }) => {
             writeln!(w, "    Rest of Header: 0x{rest_of_header:08x}")
         }
+        Some(_) => render_fields(w, icmp_contents(l)),
         None => Ok(()),
-    }
+    }?;
+    render_fields(w, quoted_packet(l))
 }
 
 fn render_dns<W: Write>(w: &mut W, l: &DnsLayer) -> io::Result<()> {
@@ -265,12 +276,6 @@ fn render_dns<W: Write>(w: &mut W, l: &DnsLayer) -> io::Result<()> {
     }
     for answer in &l.answers {
         match &answer.data {
-            DnsAnswerData::A(addr) => {
-                writeln!(w, "    Answer: A {} (TTL {})", addr, answer.ttl)?;
-            }
-            DnsAnswerData::Aaaa(addr) => {
-                writeln!(w, "    Answer: AAAA {} (TTL {})", addr, answer.ttl)?;
-            }
             DnsAnswerData::Other(bytes) => {
                 writeln!(
                     w,
@@ -279,6 +284,13 @@ fn render_dns<W: Write>(w: &mut W, l: &DnsLayer) -> io::Result<()> {
                     bytes.len()
                 )?;
             }
+            data => writeln!(
+                w,
+                "    Answer: {} {} (TTL {})",
+                dns_qtype_name(answer.record_type),
+                terminal_text(&data.to_string()),
+                answer.ttl
+            )?,
         }
     }
     Ok(())

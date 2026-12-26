@@ -85,6 +85,9 @@ pub fn dns_qtype_name(qtype: u16) -> &'static str {
         15 => "MX",
         16 => "TXT",
         28 => "AAAA",
+        33 => "SRV",
+        64 => "SVCB",
+        65 => "HTTPS",
         _ => "Unknown",
     }
 }

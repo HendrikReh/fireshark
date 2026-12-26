@@ -25,6 +25,15 @@ pub enum Expr {
     Not(Box<Expr>),
     HasProtocol(Protocol),
     Compare(FieldPath, CmpOp, Value),
+    /// Compare the bits of an integer field that a mask selects.
+    Masked(FieldPath, u64, CmpOp, u64),
+    /// Whether the frame has these bytes at an offset or, if not `equal`, has
+    /// others or ends before them.
+    FrameBytes {
+        offset: usize,
+        bytes: Vec<u8>,
+        equal: bool,
+    },
     Shorthand(ShorthandKind),
     /// Truthy check: boolean field -> true test; non-boolean -> presence check.
     BareField(FieldPath),
