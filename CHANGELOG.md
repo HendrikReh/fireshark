@@ -1,0 +1,157 @@
+# Changelog
+
+This file lists the notable changes in each published version of Fireshark, newest first. Each version number links to its release page with the downloads and full release notes.
+
+Versions that are missing here, such as 0.6 or 0.10, were never published. Their changes are listed under the next published version.
+
+## Unreleased
+
+No changes yet.
+
+## [1.0.3] - 2026-12-26
+
+### Added
+
+- Filters for sets, bits and bytes: `tcp.port in {80, 443}`, `tcp.flags & 0x12 == 0x02` and `frame[12:2] == 86:dd`. The fields `tcp.flags` and `tcp.urgent_pointer` are new.
+- ICMP errors show the packet that caused them, with addresses and ports. Redirects, parameter problems, and IPv6 neighbor and router messages show their contents.
+- CNAME, MX, NS, PTR, SOA, SRV and TXT answers in DNS show their contents.
+
+### Changed
+
+- Long live recordings save their status less often, so the counters of a running recording can be a few seconds old. The final status is exact.
+- MCP: in `http` mode, `get_stream_payload` returns one segment for each header block and body, instead of one for each line. ICMP messages that were reported as `other` can now have their own type.
+- Rust crates: `TcpLayer` and `IcmpLayer` have new fields. `IcmpDetail`, `DnsAnswerData` and the filter's `Expr` have new variants.
+
+### Fixed
+
+- Live recordings no longer drop packets that arrive in bursts. In one test, v1.0.2 lost 7,221 of 16,000 packets.
+- The audit counts all failed DNS lookups instead of stopping at 100, and DNS answers no longer count as signs of tunneling. A connection counts as half-open only if the server replied to the first packet.
+- `follow --http` labels every line with the side that sent it, and names the same client as `follow --payload`.
+- Filters accept addresses that start with `::` and text such as `ü`. A filter with more than 65,536 comparisons gives an error instead of a crash.
+- Fireshark no longer reads past the declared end of a TLS hello, and it checks UDP checksums over the declared length.
+- Control characters in names, headers and certificates are shown as text, so a packet cannot change your terminal.
+- The TShark time limit also ends its child processes. TShark output is limited to 1 GiB, and names are never looked up on the network.
+- MCP: `open_capture` refuses folders and named pipes, which could block the server.
+
+## [1.0.2] - 2026-12-23
+
+### Added
+
+- Linux captures made with `tcpdump -i any`, in both versions of the "cooked" format. Earlier versions skipped every packet.
+- Filters for them: `sll`, `sll.pkttype`, `sll.hatype`, `sll.src.eth`, `sll.etype` and `sll.ifindex`.
+
+### Changed
+
+- The audit no longer treats packets that the recording cut short as damaged. `fireshark issues` still lists them as truncated.
+- Rust crates: `Layer` has a new variant, `Sll`.
+
+## [1.0.1] - 2026-12-23
+
+### Changed
+
+- A filter with a misspelled field is now an error, for example `unknown field 'tcp.prot'`. It used to show no packets.
+- Rust crates: `IcmpLayer` has a new field `v6`, and `IcmpDetail` a new variant `PacketTooBig`.
+
+### Fixed
+
+- Packets that were cut short, or whose checksum was left to the network card, are no longer reported as checksum mismatches.
+- Damaged ICMP and ICMPv6 packets are now reported.
+- ICMPv6 messages have the right names. Time Exceeded was shown as Destination Unreachable, and many other types as Unknown.
+
+## [1.0.0] - 2026-12-23
+
+The first stable release with a native Mac app. If you are coming from 0.9.0, read the entries for both release candidates too. The license and the audit results changed.
+
+### Changed
+
+- Live recording is labelled experimental.
+
+### Fixed
+
+- `fireshark case` also verifies cases exported by RC2.
+
+## [1.0.0-rc.2] - 2026-12-23
+
+### Added
+
+- The Mac app decodes the packet you select. Click a layer to show its fields and highlight its bytes.
+- The packet list in the app has protocol chips, an **Issues** chip, sortable columns, **Show Conversation** and **Filter by**. Captures also open by drag and drop and from **Open Recent**.
+- Wi-Fi and PPP decoding, with new `wlan` filters. Encrypted Wi-Fi frames stop at the 802.11 header.
+- MCP: support for the 2026-07-28 protocol. Older clients still work.
+- `detail --json`.
+
+### Changed
+
+- The Mac app requires macOS 26. RC1 is the last version for macOS 14 and 15.
+- Search in the app matches every word, so `tls 443` narrows the list. RC1 searched for the whole phrase.
+- Ethernet packets without a readable IP or ARP header show their MAC addresses. These addresses also count in top endpoints and capture comparisons.
+- Building from source needs Rust 1.89. The app also needs Swift 6.2.3.
+
+### Fixed
+
+- Server names in TLS handshakes that are split across packets are no longer missed.
+- Piping output to a command that stops early, such as `head`, no longer causes a crash.
+- A monitor that stopped cleanly is no longer sometimes reported as interrupted.
+
+## [1.0.0-rc.1] - 2026-12-18
+
+### Added
+
+- A native Mac app for pcap and pcapng files, with a sample capture and a light and a dark theme.
+- `fireshark history` reads the process details in Apple packet captures and links DNS, TLS and QUIC activity to the original packets.
+- `fireshark index` searches many captures by time, app, name or connection.
+- `fireshark case` exports a query with its findings and the capture's checksum, so another analyst can replay and verify it.
+- `fireshark monitor` records live traffic. It is off by default and needs an explicit grant.
+- `fireshark search` and `fireshark certificates`.
+- QUIC decoding, and captures that mix link types.
+- MCP: 15 more tools, 34 in total.
+
+### Changed
+
+- **The license is now the [Fireshark Noncommercial License](LICENSE)**, which does not permit commercial use. Versions up to 0.9.0 use Apache-2.0, and copies you received under it keep those terms.
+- The audit reports credentials only when it sees them, for example an FTP `PASS` command. An ordinary HTTP request is LOW. 0.9.0 reported a HIGH finding for any traffic on ports such as 80 or 21.
+- TCP connections that reuse the same addresses and ports get their own stream IDs, so stream numbers can change.
+
+## [0.9.0] - 2026-03-19
+
+### Added
+
+- HTTP decoding of the first packet of a message, with the filter fields `http.method`, `http.uri`, `http.host`, `http.status_code` and `http.content_type`.
+- `follow --payload` and `follow --http` show the contents of a stream. They need TShark.
+- `fireshark diff` compares two captures.
+- `--json` for `summary`, `stats`, `issues` and `audit`.
+- The filter operators `contains` and `matches`.
+- `audit --profile security|dns|quality`, and a new check for many failed DNS lookups.
+- Checksum validation for IPv4, TCP and UDP.
+- MCP: tools to compare captures, read stream contents and TLS certificates, and escalate a finding with notes.
+
+### Changed
+
+- Rust crates: the DNS and TLS `parse()` functions return `(Layer, Vec<DecodeIssue>)`. `AnalyzedCapture` and `AuditEngine` moved from `fireshark-mcp` to `fireshark-backend`. `CaptureComparison` has the new fields `missing_protocols` and `missing_ports`.
+
+### Fixed
+
+- Compressed DNS names and IPv6 extension headers are read correctly.
+- TShark is stopped after five minutes instead of running without a limit.
+
+## [0.5.1] - 2026-03-17
+
+The first published version.
+
+### Added
+
+- Reading pcap and pcapng files, with decoders for Ethernet, ARP, IPv4, IPv6, TCP, UDP, ICMP, DNS and TLS handshakes.
+- The commands `summary`, `detail`, `stats`, `issues`, `audit` and `follow`.
+- Display filters in the style of Wireshark, including `tcp.stream` and `udp.stream`.
+- A local MCP server for AI assistants.
+- An audit for port scans, cleartext credentials, DNS tunneling and unusual connections.
+- An optional TShark backend for more protocols.
+
+[1.0.3]: https://github.com/HendrikReh/fireshark/releases/tag/v1.0.3
+[1.0.2]: https://github.com/HendrikReh/fireshark/releases/tag/v1.0.2
+[1.0.1]: https://github.com/HendrikReh/fireshark/releases/tag/v1.0.1
+[1.0.0]: https://github.com/HendrikReh/fireshark/releases/tag/v1.0.0
+[1.0.0-rc.2]: https://github.com/HendrikReh/fireshark/releases/tag/v1.0.0-rc.2
+[1.0.0-rc.1]: https://github.com/HendrikReh/fireshark/releases/tag/v1.0.0-rc.1
+[0.9.0]: https://github.com/HendrikReh/fireshark/releases/tag/v0.9.0
+[0.5.1]: https://github.com/HendrikReh/fireshark/releases/tag/v0.5.1
