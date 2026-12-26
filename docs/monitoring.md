@@ -1,6 +1,6 @@
 # Monitoring on Apple silicon
 
-**Live recording is experimental.** Its recording, retention and export steps were tested with replayed captures. Recording from a live interface, long sessions, and sleep and wake have not been verified. Don't rely on it as your only record of an incident.
+**Live recording is experimental.** On an M4 Pro Mac mini, recordings of loopback traffic and of ten minutes of Wi-Fi matched `tcpdump`, and counting packets on Wi-Fi for eight hours lost none. Sleep and wake, rates above about 0.7 Gbit/s and other Macs have not been tested. Don't rely on it as your only record of an incident.
 
 Monitoring is opt-in. Save a JSON grant in a trusted, private location. Choose an absolute path for a new worker directory under an existing private parent. An existing worker directory must belong to you with mode 0700. Use a separate directory for each trust boundary.
 

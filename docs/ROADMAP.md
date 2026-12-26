@@ -6,7 +6,7 @@
 
 Give people and assistants the same way to answer that question. An analyst should be able to select a time window, compare an app's behavior with a previous version, examine individual connections and hand a second analyst a reproducible case. A trace from another machine may support only host-level conclusions. Show what was recorded, what was inferred and where coverage ends.
 
-[Fireshark v1.0.2](releases/v1.0.2.md) is the current stable release. It has a [native offline viewer](../apps/Fireshark/README.md), indexed history and case verification. Live recording is included as an experimental feature. Its [validation](#after-v10--validated-live-recording) remains open. The following releases describe intended outcomes. Beads tracks work that has started or been reported. Use `bd ready` to list what is open. The planned releases below have no Beads issues yet.
+[Fireshark v1.0.3](releases/v1.0.3.md) is the current stable release. It has a [native offline viewer](../apps/Fireshark/README.md), indexed history and case verification. Live recording is included as an experimental feature. Its [validation](#after-v10--validated-live-recording) remains open. The following releases describe intended outcomes. Beads tracks work that has started or been reported. Use `bd ready` to list what is open. The planned releases below have no Beads issues yet.
 
 | Release | Outcome | Priority |
 |---|---|---|
@@ -80,7 +80,7 @@ The [storage pressure study](benchmarks/monitor-pressure.md) measured 31.7% fewe
 
 [Removing a redundant packet database write](benchmarks/monitor-window.md) reduced p95 window query time from 619 to 28 ms across 24 simultaneous recording groups. Storage rose by 304,528 frames in those groups and fell in separate alternating groups. Single-recorder paced replay remained lossless. Native sync outliers and higher loss publication waits remain under investigation.
 
-Live recording shipped as experimental because it has only been tested with replayed captures. Network Extension metadata is evaluated through optional local reports.
+Live recording shipped as experimental because it had only been tested with replayed captures. Network Extension metadata is evaluated through optional local reports.
 
 Offer two independent retention choices.
 
@@ -95,9 +95,10 @@ Separate kernel capture drops, queue loss, decode failures and expiry. Preserve 
 
 These checks were planned as v1.0 release gates. They now decide when the experimental label comes off.
 
-- Record from a real interface and compare the result with an independent capture.
-- Measure eight hours of energy use, and recovery after sleep and wake.
-- Record at a sustained line rate against known counts.
+- **Done:** Record from a real interface and compare the result with an independent capture. Loopback traffic and ten minutes of Wi-Fi matched `tcpdump`.
+- **Done:** Measure eight hours of energy use. Counting 2.7 million packets on an M4 Pro took 1.07 mW on average and lost none.
+- Check recovery after sleep and wake.
+- Record at a sustained line rate against known counts. At about 0.7 Gbit/s, at most 0.13% of the packets were lost.
 - Repeat the measurements on a base 16 GiB Mac next to the M4 Pro.
 
 ## v1.1 through v2.0 — Investigation and review

@@ -41,4 +41,4 @@ Each run has a deadline and may write up to 1 GiB. Name lookups are off (`-n`), 
 
 ---
 
-**Version:** 1.0.2 | **Last updated:** 2026-12-23 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Version:** 1.0.3 | **Last updated:** 2026-12-26 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>

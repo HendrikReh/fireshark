@@ -14,9 +14,9 @@
 
 ### Apple silicon downloads
 
-[Download the Mac app](https://github.com/HendrikReh/fireshark/releases/download/v1.0.2/Fireshark-v1.0.2-macOS-arm64.zip) for macOS 26 or newer. On macOS 14 or 15, use [RC1](https://github.com/HendrikReh/fireshark/releases/tag/v1.0.0-rc.1). Unzip the download and move **Fireshark.app** to Applications. Use **Try Sample** to inspect a synthetic capture, **⌘O** to open a file, and the moon or sun icon to change appearance. The app and its bundled decoder are signed with Developer ID and notarized by Apple. See the [viewer guide](../../apps/Fireshark/README.md) for local build instructions.
+[Download the Mac app](https://github.com/HendrikReh/fireshark/releases/download/v1.0.3/Fireshark-v1.0.3-macOS-arm64.zip) for macOS 26 or newer. On macOS 14 or 15, use [RC1](https://github.com/HendrikReh/fireshark/releases/tag/v1.0.0-rc.1). Unzip the download and move **Fireshark.app** to Applications. Use **Try Sample** to inspect a synthetic capture, **⌘O** to open a file, and the moon or sun icon to change appearance. The app and its bundled decoder are signed with Developer ID and notarized by Apple. See the [viewer guide](../../apps/Fireshark/README.md) for local build instructions.
 
-The [tools archive](https://github.com/HendrikReh/fireshark/releases/download/v1.0.2/fireshark-v1.0.2-aarch64-apple-darwin.zip) includes `fireshark`, `fireshark-mcp` and `fireshark-collector`. Keep them together on your PATH. Run `fireshark --version` to check for `1.0.2`. See [release notes and checksums](../releases/v1.0.2.md) and [monitoring limits](../monitoring.md).
+The [tools archive](https://github.com/HendrikReh/fireshark/releases/download/v1.0.3/fireshark-v1.0.3-aarch64-apple-darwin.zip) includes `fireshark`, `fireshark-mcp` and `fireshark-collector`. Keep them together on your PATH. Run `fireshark --version` to check for `1.0.3`. See [release notes and checksums](../releases/v1.0.3.md) and [monitoring limits](../monitoring.md).
 
 ### Prerequisites
 
@@ -27,7 +27,7 @@ The downloads need none of these. To build the Mac viewer yourself, use macOS 26
 ### Build the published tools
 
 ```bash
-git clone --branch v1.0.2 --depth 1 https://github.com/HendrikReh/fireshark.git
+git clone --branch v1.0.3 --depth 1 https://github.com/HendrikReh/fireshark.git
 cd fireshark
 cargo build --locked --workspace --release
 ```
@@ -1252,4 +1252,4 @@ shortened them do not count. `fireshark issues` still lists them.
 
 ---
 
-**Version:** 1.0.2 | **Last updated:** 2026-12-23 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Version:** 1.0.3 | **Last updated:** 2026-12-26 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
