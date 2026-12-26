@@ -1,6 +1,7 @@
 //! Protocol layer types used throughout the dissection pipeline.
 
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::fmt;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TcpFlags {
@@ -30,6 +31,45 @@ pub enum IcmpDetail {
     /// ICMPv6 only.
     PacketTooBig {
         mtu: u32,
+    },
+    /// ICMP for IPv4 only. The quoted packet names the redirected destination.
+    Redirect {
+        gateway: Ipv4Addr,
+    },
+    /// Position in the quoted packet of the byte that caused the error.
+    ParameterProblem {
+        pointer: u32,
+    },
+    /// The variants from here to `RouteRedirect` are IPv6 neighbor discovery
+    /// (RFC 4861). `link_address` is the MAC address that the sender announces.
+    RouterSolicitation {
+        link_address: Option<[u8; 6]>,
+    },
+    RouterAdvertisement {
+        hop_limit: u8,
+        /// Addresses are available from DHCPv6.
+        managed: bool,
+        /// Other settings are available from DHCPv6.
+        other_config: bool,
+        /// Zero when the sender is not a default router.
+        lifetime_seconds: u16,
+        link_address: Option<[u8; 6]>,
+    },
+    NeighborSolicitation {
+        target: Ipv6Addr,
+        link_address: Option<[u8; 6]>,
+    },
+    NeighborAdvertisement {
+        target: Ipv6Addr,
+        router: bool,
+        solicited: bool,
+        /// Replaces an address that the receiver already knows.
+        replaces: bool,
+        link_address: Option<[u8; 6]>,
+    },
+    RouteRedirect {
+        next_hop: Ipv6Addr,
+        destination: Ipv6Addr,
     },
     Other {
         rest_of_header: u32,
@@ -131,7 +171,12 @@ pub struct TcpLayer {
     pub ack: u32,
     pub data_offset: u8,
     pub flags: TcpFlags,
+    /// All 12 flag bits as sent, with the AE bit and the three reserved ones
+    /// that `flags` leaves out.
+    pub flag_bits: u16,
     pub window: u16,
+    /// Has a meaning only when the URG flag is set.
+    pub urgent_pointer: u16,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -148,6 +193,18 @@ pub struct IcmpLayer {
     pub type_: u8,
     pub code: u8,
     pub detail: Option<IcmpDetail>,
+    /// The packet that an error message is about.
+    pub quoted: Option<QuotedPacket>,
+}
+
+/// The start of a packet that an ICMP error message quotes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct QuotedPacket {
+    pub source: IpAddr,
+    pub destination: IpAddr,
+    pub protocol: u8,
+    /// Source and destination port, if the quote includes a TCP or UDP header.
+    pub ports: Option<(u16, u16)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -162,7 +219,73 @@ pub struct DnsAnswer {
 pub enum DnsAnswerData {
     A(Ipv4Addr),
     Aaaa(Ipv6Addr),
+    /// The name in a CNAME, NS or PTR record.
+    Name(String),
+    Mx {
+        preference: u16,
+        exchange: String,
+    },
+    Soa {
+        primary: String,
+        /// Address of the administrator, with a dot in place of the at sign.
+        mailbox: String,
+        serial: u32,
+        refresh: u32,
+        retry: u32,
+        expire: u32,
+        minimum: u32,
+    },
+    Srv {
+        priority: u16,
+        weight: u16,
+        port: u16,
+        target: String,
+    },
+    Txt(Vec<String>),
+    /// Contents that are not decoded, or that do not fit the record type.
     Other(Vec<u8>),
+}
+
+/// The contents as `dig` prints them.
+impl fmt::Display for DnsAnswerData {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::A(address) => address.fmt(f),
+            Self::Aaaa(address) => address.fmt(f),
+            Self::Name(name) => f.write_str(name),
+            Self::Mx {
+                preference,
+                exchange,
+            } => write!(f, "{preference} {exchange}"),
+            Self::Soa {
+                primary,
+                mailbox,
+                serial,
+                refresh,
+                retry,
+                expire,
+                minimum,
+            } => write!(
+                f,
+                "{primary} {mailbox} {serial} {refresh} {retry} {expire} {minimum}"
+            ),
+            Self::Srv {
+                priority,
+                weight,
+                port,
+                target,
+            } => write!(f, "{priority} {weight} {port} {target}"),
+            Self::Txt(texts) => {
+                for (i, text) in texts.iter().enumerate() {
+                    let space = if i == 0 { "" } else { " " };
+                    let text = text.replace('\\', "\\\\").replace('"', "\\\"");
+                    write!(f, "{space}\"{text}\"")?;
+                }
+                Ok(())
+            }
+            Self::Other(bytes) => write!(f, "{} bytes", bytes.len()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

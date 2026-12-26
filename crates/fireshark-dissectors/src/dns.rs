@@ -150,22 +150,11 @@ fn parse_answers(bytes: &[u8], start: usize, count: u16) -> Vec<DnsAnswer> {
             break;
         }
 
-        let data = match record_type {
-            1 if rdlength == 4 => DnsAnswerData::A(Ipv4Addr::new(
-                bytes[pos],
-                bytes[pos + 1],
-                bytes[pos + 2],
-                bytes[pos + 3],
-            )),
-            28 if rdlength == 16 => {
-                let mut octets = [0u8; 16];
-                octets.copy_from_slice(&bytes[pos..pos + 16]);
-                DnsAnswerData::Aaaa(Ipv6Addr::from(octets))
-            }
-            _ => DnsAnswerData::Other(bytes[pos..pos + rdlength].to_vec()),
-        };
+        let end = pos + rdlength;
+        let data = parse_data(bytes, pos, end, record_type)
+            .unwrap_or_else(|| DnsAnswerData::Other(bytes[pos..end].to_vec()));
 
-        pos += rdlength;
+        pos = end;
 
         answers.push(DnsAnswer {
             name,
@@ -176,6 +165,75 @@ fn parse_answers(bytes: &[u8], start: usize, count: u16) -> Vec<DnsAnswer> {
     }
 
     answers
+}
+
+/// Decode the contents of a record, which lie from `start` to `end`. Returns
+/// `None` for other record types and for contents that do not fit the type.
+fn parse_data(bytes: &[u8], start: usize, end: usize, record_type: u16) -> Option<DnsAnswerData> {
+    let data = bytes.get(start..end)?;
+    // Names can point back into the whole message, so a name can also start in
+    // this record and end after it. The callers compare where it ended.
+    let name = |at: usize| {
+        let (name, consumed) = parse_name(bytes, at)?;
+        let name = if name.is_empty() { ".".into() } else { name };
+        Some((name, at + consumed))
+    };
+    let last_name = |at: usize| match name(at)? {
+        (name, next) if next == end => Some(name),
+        _ => None,
+    };
+    let short = |at: usize| Some(u16::from_be_bytes([*data.get(at)?, *data.get(at + 1)?]));
+
+    Some(match record_type {
+        1 => DnsAnswerData::A(Ipv4Addr::from(<[u8; 4]>::try_from(data).ok()?)),
+        28 => DnsAnswerData::Aaaa(Ipv6Addr::from(<[u8; 16]>::try_from(data).ok()?)),
+        2 | 5 | 12 => DnsAnswerData::Name(last_name(start)?),
+        6 => {
+            let (primary, next) = name(start)?;
+            let (mailbox, next) = name(next)?;
+            let numbers: [u8; 20] = bytes.get(next..end)?.try_into().ok()?;
+            let number = |i: usize| {
+                u32::from_be_bytes([
+                    numbers[i * 4],
+                    numbers[i * 4 + 1],
+                    numbers[i * 4 + 2],
+                    numbers[i * 4 + 3],
+                ])
+            };
+            DnsAnswerData::Soa {
+                primary,
+                mailbox,
+                serial: number(0),
+                refresh: number(1),
+                retry: number(2),
+                expire: number(3),
+                minimum: number(4),
+            }
+        }
+        15 => DnsAnswerData::Mx {
+            preference: short(0)?,
+            exchange: last_name(start + 2)?,
+        },
+        16 => DnsAnswerData::Txt(parse_texts(data)?),
+        33 => DnsAnswerData::Srv {
+            priority: short(0)?,
+            weight: short(2)?,
+            port: short(4)?,
+            target: last_name(start + 6)?,
+        },
+        _ => return None,
+    })
+}
+
+/// Parse the texts of a TXT record. Each starts with its length.
+fn parse_texts(mut data: &[u8]) -> Option<Vec<String>> {
+    let mut texts = Vec::new();
+    while let [len, rest @ ..] = data {
+        let (text, rest) = rest.split_at_checked(usize::from(*len))?;
+        texts.push(String::from_utf8_lossy(text).into_owned());
+        data = rest;
+    }
+    (!texts.is_empty()).then_some(texts)
 }
 
 /// Maximum number of compression pointer hops to prevent infinite loops.

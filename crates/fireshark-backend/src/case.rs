@@ -16,8 +16,8 @@ const ETHERNET_SCHEMA: u32 = 1;
 // Bump whenever decoding, rules or thresholds change, including between releases.
 const RULES_VERSION: &str = "native-audit-3";
 /// Up to v1.0.1 and in v1.0.2. See [`RuleSet`]. These versions also read some
-/// lengths differently, see [`CaptureDecoder::with_v1_0_2_lengths`], and took
-/// each byte of a filter text for a character.
+/// lengths differently, see [`CaptureDecoder::with_v1_0_2_lengths`], and filters,
+/// see [`fireshark_filter::compile_v1_0_2`].
 const RULES_V1: &str = "native-audit-1";
 const RULES_V2: &str = "native-audit-2";
 // Both the original Ethernet exporter and the first schema 2 builds
@@ -306,8 +306,7 @@ impl CaseManifest {
         };
         let filter = match &query.filter {
             Some(filter) if rule_set < RuleSet::Current => {
-                let bytes_as_text: String = filter.bytes().map(char::from).collect();
-                Some(fireshark_filter::compile(&bytes_as_text)?)
+                Some(fireshark_filter::compile_v1_0_2(filter)?)
             }
             Some(filter) => Some(fireshark_filter::compile(filter)?),
             None => None,

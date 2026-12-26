@@ -225,4 +225,4 @@ See the [RFC compliance audit](references/rfc-compliance-audit.md).
 
 ## Deferred beyond v1.0
 
-IP and TCP option parsing, DNSSEC, bitwise filter operators and MCP resources or prompts remain candidates for future investigations. Reassess them against specific analyst needs.
+IP and TCP option parsing, a list of the IPv6 extension headers, DNS authority and additional sections, EDNS, DNSSEC and MCP resources or prompts remain candidates for future investigations. Reassess them against specific analyst needs.

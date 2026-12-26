@@ -138,7 +138,7 @@ tshark --version   # must be >= 3.0.0
 - **Checksum validation** — IPv4 header, TCP, UDP, ICMP and ICMPv6 checksums verified; packets cut by the recording and checksums left to the network card are not reported; zero checksums skipped for NIC offload (IPv4) or flagged as invalid (IPv6 UDP per RFC 8200)
 - **IPv6 extension headers** — Hop-by-Hop, Routing, Fragment, and Destination Options headers are skipped to reach transport; AH/ESP stop the walk (IPsec not decoded)
 - **TLS handshake analysis** — heuristic dispatch on any TCP port, SNI extraction, cipher suites, ALPN, supported versions, signature algorithms, key share groups
-- **DNS response parsing** — A/AAAA answer records with typed answer data; RFC 1035 compression pointer following with loop detection
+- **DNS response parsing** — A, AAAA, CNAME, MX, NS, PTR, SOA, SRV and TXT answers with typed answer data; RFC 1035 compression pointer following with loop detection
 - **Stream tracking** — TCP/UDP conversation tracking with canonical 5-tuple keys, stream IDs, and per-stream statistics
 - **Color-coded CLI** — Wireshark-style protocol coloring in summary output
 - **Packet detail view** — decoded layer tree with color-coded hex dump (`fireshark detail`)
@@ -293,6 +293,15 @@ cargo run -p fireshark-cli -- summary capture.pcap -f 'dns.qname contains "evil"
 
 # String filter: regex match
 cargo run -p fireshark-cli -- summary capture.pcap -f 'tls.sni matches ".*\.example\.com"'
+
+# Several ports, addresses or names
+cargo run -p fireshark-cli -- summary capture.pcap -f 'tcp.port in {80, 443, 8080}'
+
+# Bits of a number: SYN set and ACK not set
+cargo run -p fireshark-cli -- summary capture.pcap -f 'tcp.flags & 0x12 == 0x02'
+
+# Raw bytes of the frame: 2 bytes from offset 12
+cargo run -p fireshark-cli -- summary capture.pcap -f 'frame[12:2] == 86:dd'
 ```
 
 ### Follow a Stream

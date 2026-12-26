@@ -45,7 +45,9 @@ fn transport_ports_returns_tcp_ports() {
                 ece: false,
                 cwr: false,
             },
+            flag_bits: 0,
             window: 1024,
+            urgent_pointer: 0,
         })],
         vec![],
     );

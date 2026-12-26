@@ -16,6 +16,36 @@ pub fn compile(input: &str) -> Result<CompiledFilter, FilterError> {
     parse(input).map(CompiledFilter)
 }
 
+/// Compile a filter that v1.0.2 or earlier saved, with the meaning it had there.
+/// Those versions took each byte for a character, and a field they did not know
+/// matched nothing.
+pub fn compile_v1_0_2(input: &str) -> Result<CompiledFilter, FilterError> {
+    let bytes_as_text: String = input.bytes().map(char::from).collect();
+    let mut filter = compile(&bytes_as_text)?;
+    forget_added_fields(&mut filter.0);
+    Ok(filter)
+}
+
+fn forget_added_fields(expr: &mut ast::Expr) {
+    match expr {
+        ast::Expr::And(l, r) | ast::Expr::Or(l, r) => {
+            forget_added_fields(l);
+            forget_added_fields(r);
+        }
+        ast::Expr::Not(e) => forget_added_fields(e),
+        ast::Expr::Compare(field, ..) | ast::Expr::BareField(field) => {
+            if fields::ADDED_AFTER_V1_0_2.contains(&field.as_str()) {
+                field.clear(); // no field has an empty name
+            }
+        }
+        // Syntax that those versions rejected, or that names no field.
+        ast::Expr::Masked(..)
+        | ast::Expr::FrameBytes { .. }
+        | ast::Expr::HasProtocol(_)
+        | ast::Expr::Shorthand(_) => {}
+    }
+}
+
 /// Compile a filter that someone typed. Unlike [`compile`], this rejects unknown
 /// field names, which would otherwise silently match nothing.
 pub fn compile_known(input: &str) -> Result<CompiledFilter, FilterError> {
@@ -49,11 +79,13 @@ fn collect_field_names(expr: &ast::Expr, unknown: &mut Vec<String>) {
             collect_field_names(r, unknown);
         }
         ast::Expr::Not(e) => collect_field_names(e, unknown),
-        ast::Expr::Compare(field, _, _) | ast::Expr::BareField(field) => {
+        ast::Expr::Compare(field, ..)
+        | ast::Expr::Masked(field, ..)
+        | ast::Expr::BareField(field) => {
             if !fields::KNOWN_FIELDS.contains(&field.as_str()) {
                 unknown.push(field.clone());
             }
         }
-        ast::Expr::HasProtocol(_) | ast::Expr::Shorthand(_) => {}
+        ast::Expr::FrameBytes { .. } | ast::Expr::HasProtocol(_) | ast::Expr::Shorthand(_) => {}
     }
 }

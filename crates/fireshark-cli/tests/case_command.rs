@@ -300,13 +300,16 @@ fn replay_accepts_cases_with_the_old_checksum_reports() {
     let mut mixed = old.clone();
     mixed["frames"][2]["issues"] = serde_json::json!([]);
     verify(&mixed).failure().stderr(contains("replay"));
-    // Older versions also saved filters with unknown fields.
+    // Older versions also saved filters with unknown fields, which matched
+    // nothing. That holds for fields added since.
     let mut unknown = old.clone();
-    unknown["query"]["filter"] = "tcp.prot == 5".into();
     for row in unknown["frames"].as_array_mut().unwrap() {
         row["matches_filter"] = false.into();
     }
-    verify(&unknown).success();
+    for filter in ["tcp.prot == 5", "tcp.flags", "tcp.urgent_pointer == 0"] {
+        unknown["query"]["filter"] = filter.into();
+        verify(&unknown).success();
+    }
 
     let current = dir.path().join("current.json");
     let export = |filter: &str| {

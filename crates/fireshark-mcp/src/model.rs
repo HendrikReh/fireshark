@@ -1,5 +1,5 @@
 use fireshark_core::{
-    DecodeIssue, DecodeIssueKind, DnsAnswerData, Layer, cipher_suite_name, format_mac,
+    DecodeIssue, DecodeIssueKind, IcmpDetail, Layer, cipher_suite_name, format_mac,
     named_group_name, sig_alg_name, wifi_frame_name,
 };
 use schemars::JsonSchema;
@@ -20,11 +20,138 @@ pub struct TcpFlagsView {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type")]
 pub enum IcmpDetailView {
-    EchoRequest { identifier: u16, sequence: u16 },
-    EchoReply { identifier: u16, sequence: u16 },
-    DestinationUnreachable { next_hop_mtu: u16 },
-    PacketTooBig { mtu: u32 },
-    Other { rest_of_header: u32 },
+    EchoRequest {
+        identifier: u16,
+        sequence: u16,
+    },
+    EchoReply {
+        identifier: u16,
+        sequence: u16,
+    },
+    DestinationUnreachable {
+        next_hop_mtu: u16,
+    },
+    PacketTooBig {
+        mtu: u32,
+    },
+    Redirect {
+        gateway: String,
+    },
+    ParameterProblem {
+        pointer: u32,
+    },
+    RouterSolicitation {
+        mac: Option<String>,
+    },
+    RouterAdvertisement {
+        hop_limit: u8,
+        managed: bool,
+        other_config: bool,
+        lifetime_seconds: u16,
+        mac: Option<String>,
+    },
+    NeighborSolicitation {
+        target: String,
+        mac: Option<String>,
+    },
+    NeighborAdvertisement {
+        target: String,
+        router: bool,
+        solicited: bool,
+        replaces: bool,
+        mac: Option<String>,
+    },
+    RouteRedirect {
+        next_hop: String,
+        destination: String,
+    },
+    Other {
+        rest_of_header: u32,
+    },
+}
+
+impl From<IcmpDetail> for IcmpDetailView {
+    fn from(detail: IcmpDetail) -> Self {
+        let mac = |address: Option<[u8; 6]>| address.map(format_mac);
+        match detail {
+            IcmpDetail::EchoRequest {
+                identifier,
+                sequence,
+            } => Self::EchoRequest {
+                identifier,
+                sequence,
+            },
+            IcmpDetail::EchoReply {
+                identifier,
+                sequence,
+            } => Self::EchoReply {
+                identifier,
+                sequence,
+            },
+            IcmpDetail::DestinationUnreachable { next_hop_mtu } => {
+                Self::DestinationUnreachable { next_hop_mtu }
+            }
+            IcmpDetail::PacketTooBig { mtu } => Self::PacketTooBig { mtu },
+            IcmpDetail::Redirect { gateway } => Self::Redirect {
+                gateway: gateway.to_string(),
+            },
+            IcmpDetail::ParameterProblem { pointer } => Self::ParameterProblem { pointer },
+            IcmpDetail::RouterSolicitation { link_address } => Self::RouterSolicitation {
+                mac: mac(link_address),
+            },
+            IcmpDetail::RouterAdvertisement {
+                hop_limit,
+                managed,
+                other_config,
+                lifetime_seconds,
+                link_address,
+            } => Self::RouterAdvertisement {
+                hop_limit,
+                managed,
+                other_config,
+                lifetime_seconds,
+                mac: mac(link_address),
+            },
+            IcmpDetail::NeighborSolicitation {
+                target,
+                link_address,
+            } => Self::NeighborSolicitation {
+                target: target.to_string(),
+                mac: mac(link_address),
+            },
+            IcmpDetail::NeighborAdvertisement {
+                target,
+                router,
+                solicited,
+                replaces,
+                link_address,
+            } => Self::NeighborAdvertisement {
+                target: target.to_string(),
+                router,
+                solicited,
+                replaces,
+                mac: mac(link_address),
+            },
+            IcmpDetail::RouteRedirect {
+                next_hop,
+                destination,
+            } => Self::RouteRedirect {
+                next_hop: next_hop.to_string(),
+                destination: destination.to_string(),
+            },
+            IcmpDetail::Other { rest_of_header } => Self::Other { rest_of_header },
+        }
+    }
+}
+
+/// The packet that an ICMP error message is about.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct QuotedPacketView {
+    pub source: String,
+    pub destination: String,
+    pub protocol: u8,
+    pub source_port: Option<u16>,
+    pub destination_port: Option<u16>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -352,6 +479,8 @@ pub enum LayerView {
         data_offset: u8,
         flags: TcpFlagsView,
         window: u16,
+        /// Only when the URG flag is set.
+        urgent_pointer: Option<u16>,
     },
     #[serde(rename = "UDP")]
     Udp {
@@ -364,6 +493,7 @@ pub enum LayerView {
         type_: u8,
         code: u8,
         detail: Option<IcmpDetailView>,
+        quoted: Option<QuotedPacketView>,
     },
     #[serde(rename = "DNS")]
     Dns {
@@ -503,6 +633,7 @@ impl LayerView {
                     cwr: layer.flags.cwr,
                 },
                 window: layer.window,
+                urgent_pointer: layer.flags.urg.then_some(layer.urgent_pointer),
             },
             Layer::Udp(layer) => Self::Udp {
                 source_port: layer.source_port,
@@ -512,30 +643,13 @@ impl LayerView {
             Layer::Icmp(layer) => Self::Icmp {
                 type_: layer.type_,
                 code: layer.code,
-                detail: layer.detail.map(|d| match d {
-                    fireshark_core::IcmpDetail::EchoRequest {
-                        identifier,
-                        sequence,
-                    } => IcmpDetailView::EchoRequest {
-                        identifier,
-                        sequence,
-                    },
-                    fireshark_core::IcmpDetail::EchoReply {
-                        identifier,
-                        sequence,
-                    } => IcmpDetailView::EchoReply {
-                        identifier,
-                        sequence,
-                    },
-                    fireshark_core::IcmpDetail::DestinationUnreachable { next_hop_mtu } => {
-                        IcmpDetailView::DestinationUnreachable { next_hop_mtu }
-                    }
-                    fireshark_core::IcmpDetail::PacketTooBig { mtu } => {
-                        IcmpDetailView::PacketTooBig { mtu }
-                    }
-                    fireshark_core::IcmpDetail::Other { rest_of_header } => {
-                        IcmpDetailView::Other { rest_of_header }
-                    }
+                detail: layer.detail.map(IcmpDetailView::from),
+                quoted: layer.quoted.map(|packet| QuotedPacketView {
+                    source: packet.source.to_string(),
+                    destination: packet.destination.to_string(),
+                    protocol: packet.protocol,
+                    source_port: packet.ports.map(|(source, _)| source),
+                    destination_port: packet.ports.map(|(_, destination)| destination),
                 }),
             },
             Layer::Dns(layer) => Self::Dns {
@@ -554,11 +668,7 @@ impl LayerView {
                         name: a.name.clone(),
                         record_type: a.record_type,
                         ttl: a.ttl,
-                        data: match &a.data {
-                            DnsAnswerData::A(addr) => addr.to_string(),
-                            DnsAnswerData::Aaaa(addr) => addr.to_string(),
-                            DnsAnswerData::Other(bytes) => format!("{} bytes", bytes.len()),
-                        },
+                        data: a.data.to_string(),
                     })
                     .collect(),
             },

@@ -116,6 +116,12 @@ fn resolve_layer_field<'a>(field: &str, decoded: &'a DecodedFrame) -> Option<Fie
             ("tcp.hdr_len", Layer::Tcp(l)) => {
                 return Some(FieldValue::Integer(u64::from(l.data_offset) * 4));
             }
+            ("tcp.urgent_pointer", Layer::Tcp(l)) => {
+                return Some(FieldValue::Integer(u64::from(l.urgent_pointer)));
+            }
+            ("tcp.flags", Layer::Tcp(l)) => {
+                return Some(FieldValue::Integer(u64::from(l.flag_bits)));
+            }
             ("tcp.flags.syn", Layer::Tcp(l)) => return Some(FieldValue::Bool(l.flags.syn)),
             ("tcp.flags.ack", Layer::Tcp(l)) => return Some(FieldValue::Bool(l.flags.ack)),
             ("tcp.flags.fin", Layer::Tcp(l)) => return Some(FieldValue::Bool(l.flags.fin)),
@@ -304,6 +310,8 @@ pub(crate) const KNOWN_FIELDS: &[&str] = &[
     "tcp.ack",
     "tcp.window",
     "tcp.hdr_len",
+    "tcp.urgent_pointer",
+    "tcp.flags",
     "tcp.flags.syn",
     "tcp.flags.ack",
     "tcp.flags.fin",
@@ -357,6 +365,9 @@ pub(crate) const KNOWN_FIELDS: &[&str] = &[
     "http.status_code",
     "http.content_type",
 ];
+
+/// Fields that v1.0.2 did not know and that exist in packets it decoded.
+pub(crate) const ADDED_AFTER_V1_0_2: &[&str] = &["tcp.urgent_pointer", "tcp.flags"];
 
 #[cfg(test)]
 mod tests {

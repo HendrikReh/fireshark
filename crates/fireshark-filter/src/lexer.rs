@@ -45,10 +45,21 @@ pub enum Token {
     Cidr4(Ipv4Addr, u8),
     Bool(bool),
     Str(String),
+    /// Bytes to compare with a slice, as in `0a:0d:0d:0a`.
+    Bytes(Vec<u8>),
     // Structure
     Ident(String),
+    /// `frame[offset:length]`
+    FrameSlice {
+        offset: usize,
+        length: usize,
+    },
+    BitAnd,
     LParen,
     RParen,
+    LBrace,
+    RBrace,
+    Comma,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -80,6 +91,14 @@ pub(crate) fn tokenize_spanned(input: &str) -> Result<Vec<SpannedToken>, FilterE
 
         let start = pos;
 
+        if after_slice_comparison(&tokens) {
+            tokens.push(SpannedToken {
+                token: scan_bytes(input, &mut pos)?,
+                position: start,
+            });
+            continue;
+        }
+
         match bytes[pos] {
             b'(' => {
                 tokens.push(SpannedToken {
@@ -91,6 +110,27 @@ pub(crate) fn tokenize_spanned(input: &str) -> Result<Vec<SpannedToken>, FilterE
             b')' => {
                 tokens.push(SpannedToken {
                     token: Token::RParen,
+                    position: start,
+                });
+                pos += 1;
+            }
+            b'{' | b'}' | b',' => {
+                tokens.push(SpannedToken {
+                    token: match bytes[pos] {
+                        b'{' => Token::LBrace,
+                        b'}' => Token::RBrace,
+                        _ => Token::Comma,
+                    },
+                    position: start,
+                });
+                pos += 1;
+            }
+            b'&' if bytes.get(pos + 1) == Some(&b'&') => {
+                return Err(FilterError::new("unexpected '&&': use 'and'", start));
+            }
+            b'&' => {
+                tokens.push(SpannedToken {
+                    token: Token::BitAnd,
                     position: start,
                 });
                 pos += 1;
@@ -256,6 +296,61 @@ fn colon_address(text: &str, start: usize) -> Result<Token, FilterError> {
         .map_err(|_| FilterError::new(format!("invalid IPv6 address '{text}'"), start))
 }
 
+/// Whether the last tokens are a slice and the operator that compares it. Bytes
+/// must follow, which would otherwise read as numbers, names or addresses.
+fn after_slice_comparison(tokens: &[SpannedToken]) -> bool {
+    let [.., slice, operator] = tokens else {
+        return false;
+    };
+    matches!(slice.token, Token::FrameSlice { .. })
+        && matches!(
+            operator.token,
+            Token::Eq | Token::Neq | Token::Gt | Token::Lt | Token::Gte | Token::Lte
+        )
+}
+
+/// Scan `[offset:length]` or `[offset]`, which selects one byte. Advances `pos`
+/// past the closing bracket.
+fn scan_slice(input: &str, pos: &mut usize) -> Result<Token, FilterError> {
+    let start = *pos;
+    let error = || {
+        FilterError::new(
+            "expected '[offset:length]' with a length of at least 1",
+            start,
+        )
+    };
+    let (inside, _) = input[start + 1..].split_once(']').ok_or_else(error)?;
+    let (offset, length) = inside.split_once(':').unwrap_or((inside, "1"));
+    let number = |text: &str| text.trim().parse::<u32>().ok().map(|n| n as usize);
+    match (number(offset), number(length)) {
+        (Some(offset), Some(length)) if length > 0 => {
+            *pos = start + inside.len() + 2;
+            Ok(Token::FrameSlice { offset, length })
+        }
+        _ => Err(error()),
+    }
+}
+
+/// Scan two-digit hexadecimal bytes separated by colons. Advances `pos` past
+/// the last one.
+fn scan_bytes(input: &str, pos: &mut usize) -> Result<Token, FilterError> {
+    let start = *pos;
+    let rest = &input[start..];
+    let end = rest
+        .find(|c: char| !c.is_ascii_alphanumeric() && c != ':')
+        .unwrap_or(rest.len());
+    *pos += end;
+    rest[..end]
+        .split(':')
+        .map(|byte| match byte.len() {
+            2 => u8::from_str_radix(byte, 16).ok(),
+            _ => None,
+        })
+        .collect::<Option<_>>()
+        .map(Token::Bytes)
+        .ok_or_else(|| FilterError::new("expected bytes such as '0a:0d:0d:0a'", start))
+}
+
 /// Scan a double-quoted string literal starting at `pos` (which points at the
 /// opening `"`). Supports `\"` for a literal quote and `\\` for a literal
 /// backslash. Advances `pos` past the closing `"`.
@@ -324,6 +419,17 @@ fn scan_identifier(input: &str, pos: &mut usize) -> Result<Token, FilterError> {
     }
 
     let text = &input[start..*pos];
+
+    if bytes.get(*pos) == Some(&b'[') {
+        return if text == "frame" {
+            scan_slice(input, pos)
+        } else {
+            Err(FilterError::new(
+                format!("'{text}' has no bytes to select, use 'frame[offset:length]'"),
+                start,
+            ))
+        };
+    }
 
     Ok(match text {
         "and" => Token::And,

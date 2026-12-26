@@ -197,17 +197,7 @@ fn transport_span(layer: &Layer, payload_offset: usize) -> LayerSpan {
     let len = match layer {
         Layer::Tcp(tcp) => usize::from(tcp.data_offset) * 4,
         Layer::Udp(_) => 8,
-        // `detail.is_some()` means 8 bytes were available and consumed (type + code +
-        // checksum + rest-of-header). `None` means only the 4-byte minimum (type + code +
-        // checksum) was present. This correctly represents consumed bytes even for
-        // unrecognized ICMP types, because `IcmpDetail::Other` is still `Some`.
-        Layer::Icmp(icmp) => {
-            if icmp.detail.is_some() {
-                8
-            } else {
-                4
-            }
-        }
+        Layer::Icmp(icmp) => icmp::header_len(icmp.detail),
         _ => 0,
     };
     LayerSpan {

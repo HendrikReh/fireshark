@@ -14,10 +14,10 @@ Decodes raw Ethernet frames into structured, typed protocol layers. Each dissect
 | ARP | operation, sender/target protocol addresses |
 | IPv4 | addresses, TTL, ID, DSCP, ECN, DF/MF flags, fragment offset, checksum |
 | IPv6 | addresses, next header, hop limit, traffic class, flow label |
-| TCP | ports, seq, ack, flags (SYN/ACK/FIN/RST/PSH/URG/ECE/CWR), window, data offset |
+| TCP | ports, seq, ack, flags (SYN/ACK/FIN/RST/PSH/URG/ECE/CWR), window, data offset, urgent pointer |
 | UDP | ports, length |
-| ICMP | type, code, typed detail (echo request/reply, destination unreachable, ICMPv6 packet too big) |
-| DNS | transaction ID, query/response, opcode, question count, answer count, query name, query type, A/AAAA answer records |
+| ICMP | type, code, typed detail (echo, destination unreachable, redirect, parameter problem, ICMPv6 packet too big, neighbor and router discovery), addresses and ports of the packet that an error quotes |
+| DNS | transaction ID, query/response, opcode, question count, answer count, query name, query type, A, AAAA, CNAME, MX, NS, PTR, SOA, SRV and TXT answer records |
 | TLS ClientHello | record version, client version, cipher suites, compression methods, SNI, ALPN, supported versions, signature algorithms, key share groups |
 | TLS ServerHello | record version, server version, cipher suite, compression method, selected version, ALPN, key share group |
 | HTTP | method, URI, host, status code, content type (first-packet parsing via ASCII signature heuristic) |

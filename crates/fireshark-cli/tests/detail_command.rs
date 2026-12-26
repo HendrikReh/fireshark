@@ -267,6 +267,75 @@ fn icmpv6_messages_use_their_own_type_names() {
 }
 
 #[test]
+fn detail_shows_the_contents_of_icmp_messages_and_dns_answers() {
+    for (fixture, packet, expected) in [
+        ("icmp-details.pcap", "1", "Gateway:     192.0.2.1\n"),
+        (
+            "icmp-details.pcap",
+            "2",
+            "Caused by:   192.0.2.10:51514 → 198.51.100.20:443, TCP\n",
+        ),
+        ("icmp-details.pcap", "3", "Error at:    Byte 20\n"),
+        (
+            "icmp-details.pcap",
+            "6",
+            "Caused by:   192.0.2.10 → 198.51.100.20, protocol 47\n",
+        ),
+        (
+            "icmp-details.pcap",
+            "14",
+            "Lifetime:    1800 s\n    Hop limit:   64\n    DHCPv6:      For addresses\n    MAC address: 02:00:00:00:00:01\n",
+        ),
+        (
+            "icmp-details.pcap",
+            "17",
+            "Target:      2001:db8::2\n    Flags:       Router, Solicited, Override\n",
+        ),
+        (
+            "icmp-details.pcap",
+            "19",
+            "Next hop:    fe80::fffe\n    Redirected:  2001:db8::2\n",
+        ),
+        ("icmp-details.pcap", "23", "Urgent Pointer: 5\n"),
+        (
+            "dns-records.pcap",
+            "1",
+            "Answer: CNAME www.example.com (TTL 300)\n",
+        ),
+        (
+            "dns-records.pcap",
+            "7",
+            "Answer: SRV 10 5 5060 sip.example.com (TTL 300)\n",
+        ),
+        ("dns-records.pcap", "8", "Answer: Type 5 (6 bytes)\n"),
+        // Control characters from the network do not reach the terminal.
+        ("dns-records.pcap", "6", "B\\u{1b}\" (TTL 300)\n"),
+    ] {
+        Command::cargo_bin("fireshark")
+            .unwrap()
+            .arg("detail")
+            .arg(support::repo_root().join("fixtures/smoke").join(fixture))
+            .arg(packet)
+            .assert()
+            .success()
+            .stdout(contains(expected));
+    }
+    let packet = detail_json("icmp-details.pcap", "10");
+    assert_eq!(
+        values(&packet, "ICMP", "Caused by"),
+        &serde_json::json!(["[2001:db8::1]:51514 → [2001:db8::2]:443, TCP"])
+    );
+    let packet = detail_json("dns-records.pcap", "4");
+    assert_eq!(
+        values(&packet, "DNS", "Answers"),
+        &serde_json::json!(["MX 10 mail.example.com (TTL 300)", "MX 0 . (TTL 300)"])
+    );
+    // Without the URG flag, the pointer has no meaning.
+    let packet = detail_json("icmp-details.pcap", "24");
+    assert!(!packet.to_string().contains("Urgent pointer"));
+}
+
+#[test]
 fn detail_shows_the_linux_cooked_header() {
     let show = |json: bool| {
         let mut cmd = Command::cargo_bin("fireshark").unwrap();

@@ -68,7 +68,13 @@ PACKETS = [
     packet(6, 58, icmp(135, 0, b"\0" * 4, V6[1])),
 ]
 
-with open(sys.argv[1], "wb") as out:
-    out.write(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
-    for second, (data, cut) in enumerate(PACKETS, 1):
-        out.write(struct.pack("<IIII", second, 0, len(data) - cut, len(data)) + data[: len(data) - cut])
+
+def write(path, packets):
+    with open(path, "wb") as out:
+        out.write(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+        for second, (data, cut) in enumerate(packets, 1):
+            out.write(struct.pack("<IIII", second, 0, len(data) - cut, len(data)) + data[: len(data) - cut])
+
+
+if __name__ == "__main__":
+    write(sys.argv[1], PACKETS)
