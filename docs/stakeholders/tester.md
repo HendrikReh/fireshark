@@ -337,4 +337,4 @@ cargo +nightly fuzz run fuzz_capture_reader -- -max_total_time=60
 
 ---
 
-**Version:** 1.0.2 | **Last updated:** 2026-12-23 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Version:** 1.0.3 | **Last updated:** 2026-12-26 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>

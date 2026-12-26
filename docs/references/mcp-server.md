@@ -468,7 +468,7 @@ A typical LLM analysis session:
 
 ---
 
-**Version:** 1.0.2 | **Last updated:** 2026-12-23 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Version:** 1.0.3 | **Last updated:** 2026-12-26 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
 
 ## Disk-backed captures
 

@@ -2,22 +2,22 @@
 
 ![A great white shark leaping through waves and flames beside the Fireshark wordmark](docs/assets/fireshark-banner.png)
 
-[![Stable](https://img.shields.io/badge/stable-1.0.2-blue)](https://github.com/HendrikReh/fireshark/releases/latest)
+[![Stable](https://img.shields.io/badge/stable-1.0.3-blue)](https://github.com/HendrikReh/fireshark/releases/latest)
 [![Rust](https://img.shields.io/badge/rust-1.89%2B-orange?logo=rust)](https://www.rust-lang.org/)
-[![Tests](https://img.shields.io/badge/tests-687%20passing-brightgreen)](#development)
+[![Tests](https://img.shields.io/badge/tests-747%20passing-brightgreen)](#development)
 
 Fireshark helps you inspect packet captures on your Mac, trace a connection to an observed process, and share evidence another analyst can verify. The SwiftUI viewer, Rust CLI and local MCP server use the same packet decoder.
 
-**[Download the Mac app](https://github.com/HendrikReh/fireshark/releases/download/v1.0.2/Fireshark-v1.0.2-macOS-arm64.zip)** · [Command-line tools](https://github.com/HendrikReh/fireshark/releases/download/v1.0.2/fireshark-v1.0.2-aarch64-apple-darwin.zip) · [Release notes](https://github.com/HendrikReh/fireshark/releases/tag/v1.0.2) · [Website](https://hendrikreh.github.io/fireshark/)
+**[Download the Mac app](https://github.com/HendrikReh/fireshark/releases/download/v1.0.3/Fireshark-v1.0.3-macOS-arm64.zip)** · [Command-line tools](https://github.com/HendrikReh/fireshark/releases/download/v1.0.3/fireshark-v1.0.3-aarch64-apple-darwin.zip) · [Release notes](https://github.com/HendrikReh/fireshark/releases/tag/v1.0.3) · [Website](https://hendrikreh.github.io/fireshark/)
 
-**v1.0.2 runs on Apple silicon.** The app requires macOS 26 or newer. On macOS 14 or 15, use [RC1](https://github.com/HendrikReh/fireshark/releases/tag/v1.0.0-rc.1). Unzip the download, drag **Fireshark.app** to Applications and choose **Try Sample**. Filter for `Resolver` to see two DNS replies. Use **⌘O** to open a pcap or pcapng file. Click the moon or sun, or press **⇧⌘L**, to change the theme. The viewer remembers your choice.
+**v1.0.3 runs on Apple silicon.** The app requires macOS 26 or newer. On macOS 14 or 15, use [RC1](https://github.com/HendrikReh/fireshark/releases/tag/v1.0.0-rc.1). Unzip the download, drag **Fireshark.app** to Applications and choose **Try Sample**. Filter for `Resolver` to see two DNS replies. Use **⌘O** to open a pcap or pcapng file. Click the moon or sun, or press **⇧⌘L**, to change the theme. The viewer remembers your choice.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/fireshark-viewer-dark.png">
   <img src="docs/assets/fireshark-viewer-light.png" alt="Fireshark showing nine packets in the bundled process attribution sample">
 </picture>
 
-The Mac app and all three command-line tools are signed with Developer ID and notarized by Apple. See the [viewer guide](apps/Fireshark/README.md) for a local build and the [checksums](https://github.com/HendrikReh/fireshark/releases/download/v1.0.2/SHA256SUMS) for both downloads. The viewer previews up to 10,000 decoded packets. Live recording is [experimental](docs/monitoring.md): it was tested with replayed captures, not on a live network.
+The Mac app and all three command-line tools are signed with Developer ID and notarized by Apple. See the [viewer guide](apps/Fireshark/README.md) for a local build and the [checksums](https://github.com/HendrikReh/fireshark/releases/download/v1.0.3/SHA256SUMS) for both downloads. The viewer previews up to 10,000 decoded packets. Live recording is [experimental](docs/monitoring.md): it matched `tcpdump` in tests on one Mac, but sleep and wake have not been tested.
 
 The [MCP server](docs/references/mcp-server.md) supports modern discovery and older clients, with output schemas and side-effect hints for all 34 tools.
 
@@ -93,7 +93,7 @@ Both backends matter. `tshark` gives Fireshark reach. The native dissectors give
 
 Native offline analysis requires no Wireshark or libpcap installation. The optional macOS collector links system libpcap. Build the workspace together so the helper resides beside the CLI and MCP server.
 
-The [release](https://github.com/HendrikReh/fireshark/releases/tag/v1.0.2) has separate downloads for the Mac app and command-line tools. Keep the three command-line executables in the same directory. Check the build with `fireshark --version` and `fireshark-mcp --version`.
+The [release](https://github.com/HendrikReh/fireshark/releases/tag/v1.0.3) has separate downloads for the Mac app and command-line tools. Keep the three command-line executables in the same directory. Check the build with `fireshark --version` and `fireshark-mcp --version`.
 
 | Dependency | Version | Required | Purpose |
 |-----------|---------|----------|---------|
@@ -157,7 +157,7 @@ tshark --version   # must be >= 3.0.0
 To build the published viewer from its tag, use macOS 26 or newer and install Rust 1.89 or later, a C compiler, `just` and Swift 6.2.3 or later.
 
 ```bash
-git clone --branch v1.0.2 --depth 1 https://github.com/HendrikReh/fireshark.git
+git clone --branch v1.0.3 --depth 1 https://github.com/HendrikReh/fireshark.git
 cd fireshark
 just viewer
 open target/Fireshark.app
@@ -547,4 +547,4 @@ Copyright 2026 Hendrik Reh <hendrik.reh@blacksmith-consulting.ai>. See [`COPYRIG
 
 ---
 
-**Version:** 1.0.2 | **Last updated:** 2026-12-23 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Version:** 1.0.3 | **Last updated:** 2026-12-26 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
