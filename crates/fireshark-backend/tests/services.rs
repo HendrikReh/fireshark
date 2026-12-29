@@ -259,6 +259,42 @@ fn http_requests_are_paired_with_their_responses() {
 }
 
 #[test]
+fn names_in_quic_are_read_from_the_connection() {
+    let list = list("quic.pcapng", all(), None);
+    let entries = list.groups.iter().flat_map(|g| &g.entries);
+    let found: Vec<_> = entries
+        .filter(|e| e.name_source.is_some())
+        .map(|e| {
+            assert_eq!(e.protocol, "QUIC");
+            assert_eq!(e.name_source, Some(NameSource::Tls));
+            e.name.as_deref().unwrap()
+        })
+        .collect();
+    // The port of left.example also has a connection to another name.
+    assert_eq!(
+        found,
+        [
+            "example.com",
+            "one.example",
+            "two.example",
+            "split.example",
+            "reordered.example",
+            "retry.example",
+            "moved.example",
+            "early.example",
+            "together.example",
+            "left.example",
+            "new.example",
+            "again.example",
+            "cover.example",
+        ]
+    );
+    // Damaged, cut, only the first half, and without a name.
+    let unknown = list.groups.iter().find(|g| g.name == "198.51.100.30");
+    assert_eq!(first_frames(unknown.unwrap()), [33, 34, 35, 37]);
+}
+
+#[test]
 fn the_server_is_found_without_the_start_of_a_connection() {
     let entry = &group("198.51.100.110").entries[0];
     assert_eq!(entry.client.as_deref(), Some("192.0.2.10:50012"));

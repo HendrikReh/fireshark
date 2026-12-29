@@ -109,7 +109,7 @@ fireshark/
   CLAUDE.md               # AI agent conventions
   crates/
     fireshark-core/       # Domain types: Layer, Packet, Frame, Pipeline, StreamTracker, TrackingPipeline, PacketSummary
-    fireshark-dissectors/  # Protocol decoders: Ethernet, 802.11, PPP, Linux cooked, ARP, IPv4, IPv6, TCP, UDP, ICMP, DNS, TLS, HTTP, QUIC long headers
+    fireshark-dissectors/  # Protocol decoders: Ethernet, 802.11, PPP, Linux cooked, ARP, IPv4, IPv6, TCP, UDP, ICMP, DNS, TLS, HTTP, QUIC long headers and client hellos
     fireshark-file/       # pcap and pcapng file ingestion (CaptureReader)
     fireshark-filter/     # Display filter parser and evaluator (including tcp.stream/udp.stream)
     fireshark-monitor/    # Bounded collection, metadata and encrypted packet storage
@@ -120,7 +120,7 @@ fireshark/
     bytes/                # Handcrafted binary blobs for unit tests
     smoke/                # Small pcap/pcapng files for integration tests
   fuzz/
-    fuzz_targets/         # cargo-fuzz targets (decode_packet, capture_reader)
+    fuzz_targets/         # cargo-fuzz targets (decode_packet, capture_reader, quic_hello)
   docs/
     plans/                # Phase design documents
     stakeholders/         # Audience-specific docs (you are here)
@@ -156,7 +156,7 @@ For the full MCP tool API, see [MCP Server Reference](../references/mcp-server.m
 |---|---|
 | `fixtures/bytes/` | One binary file per protocol scenario (`ethernet_ipv4_tcp.bin`, `tcp_syn_ack.bin`, `icmp_dest_unreachable.bin`, etc.) |
 | `fixtures/smoke/` | Small full captures (`minimal.pcap`, `minimal.pcapng`, `fuzz-2006-06-26-2594.pcap`) |
-| `fuzz/fuzz_targets/` | Two fuzz harnesses: `fuzz_decode_packet.rs` (raw bytes through dissector chain) and `fuzz_capture_reader.rs` (arbitrary bytes as pcap file) |
+| `fuzz/fuzz_targets/` | Three fuzz harnesses: `fuzz_decode_packet.rs` (raw bytes through dissector chain), `fuzz_capture_reader.rs` (arbitrary bytes as pcap file) and `fuzz_quic_hello.rs` (encrypted as QUIC packets) |
 | `docs/plans/` | Phase design documents |
 
 ---
@@ -652,12 +652,13 @@ Naming convention: `<link>_<network>_<transport>[_variant].bin`
 
 ### Fuzz testing
 
-Two fuzz targets exist in `fuzz/fuzz_targets/`:
+Three fuzz targets exist in `fuzz/fuzz_targets/`:
 
 | Target | What it feeds | Goal |
 |---|---|---|
 | `fuzz_decode_packet` | Arbitrary bytes as a raw Ethernet frame through `decode_packet()` | No panics on any input |
 | `fuzz_capture_reader` | Arbitrary bytes as a pcap file through `CaptureReader` | No panics on any input |
+| `fuzz_quic_hello` | Arbitrary bytes, encrypted as the first packets of QUIC clients, through `CaptureDecoder` | No panics on any input |
 
 Run fuzz testing:
 

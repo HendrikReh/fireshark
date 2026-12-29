@@ -29,6 +29,8 @@ fn field(name: &'static str, value: impl ToString) -> Field {
     }
 }
 
+pub(crate) const ENCRYPTED_HELLO: &str = "Present, so the server name can be a cover name";
+
 /// Explain why the bytes of a packet do not match its TLS layer.
 pub(crate) fn split_hello(packet: &Packet) -> Option<Field> {
     let note = match packet.hello_part()? {
@@ -424,6 +426,9 @@ fn versions(ids: &[u16]) -> Vec<String> {
 fn client_hello(l: &TlsClientHelloLayer) -> Vec<Field> {
     let mut fields = Vec::new();
     fields.extend(optional("Server name (SNI)", l.sni.as_ref()));
+    if l.encrypted_client_hello {
+        fields.push(field("Encrypted Client Hello", ENCRYPTED_HELLO));
+    }
     fields.extend(list("ALPN", l.alpn.clone()));
     fields.extend(list("Supported versions", versions(&l.supported_versions)));
     fields.extend(list(
@@ -451,9 +456,9 @@ fn client_hello(l: &TlsClientHelloLayer) -> Vec<Field> {
         "Client version",
         named(tls_version_name(l.client_version), l.client_version),
     ));
-    fields.push(field(
+    fields.extend(optional(
         "Record version",
-        named(tls_version_name(l.record_version), l.record_version),
+        l.record_version.map(|id| named(tls_version_name(id), id)),
     ));
     fields
 }

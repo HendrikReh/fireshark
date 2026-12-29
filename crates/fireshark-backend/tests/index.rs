@@ -149,6 +149,7 @@ fn reading_one_frame_matches_the_full_analysis() {
         "split-tls.pcapng",
         "apple-history.pcapng",
         "wifi-ppp.pcapng",
+        "quic.pcapng",
     ]
     .iter()
     .enumerate()

@@ -508,7 +508,8 @@ pub enum LayerView {
         answers: Vec<DnsAnswerView>,
     },
     TlsClientHello {
-        record_version: u16,
+        /// Null for a hello in QUIC, which has no TLS record.
+        record_version: Option<u16>,
         client_version: u16,
         cipher_suites: Vec<CipherSuiteView>,
         compression_methods: Vec<u8>,
@@ -517,6 +518,9 @@ pub enum LayerView {
         supported_versions: Vec<u16>,
         signature_algorithms: Vec<SignatureAlgorithmView>,
         key_share_groups: Vec<NamedGroupView>,
+        /// The client sent an Encrypted Client Hello, so `sni` can be a cover
+        /// name. Browsers also send random bytes in its place.
+        encrypted_client_hello: bool,
     },
     TlsServerHello {
         record_version: u16,
@@ -703,6 +707,7 @@ impl LayerView {
                         name: named_group_name(id).to_string(),
                     })
                     .collect(),
+                encrypted_client_hello: layer.encrypted_client_hello,
             },
             Layer::TlsServerHello(layer) => Self::TlsServerHello {
                 record_version: layer.record_version,

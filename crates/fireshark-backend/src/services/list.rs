@@ -153,7 +153,7 @@ pub enum EntryKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum NameSource {
-    /// The client sent it in its TLS hello.
+    /// The client sent it in its TLS hello, also in QUIC.
     Tls,
     /// The client sent it in an HTTP request.
     Http,

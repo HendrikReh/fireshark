@@ -11,9 +11,16 @@ Versions that are missing here, such as 0.6 or 0.10, were never published. Their
 - `fireshark changes` and the MCP tool `list_changes` compare two recordings and show what each app does differently: new servers, servers that worked and now fail, much more data sent, and first unencrypted web requests. Each change names the packets that show it. `fireshark diff` stays as it is.
 - `fireshark services` and the MCP tool `list_services` group connections and their DNS lookups by server name or by app. They show which connections were refused, unreachable or not answered, and list DNS errors and failed HTTP requests.
 - The Mac app shows the same services in a second view. Bars show when each connection was active, and a double-click lists its packets.
+- Server names in QUIC connections (HTTP/3), which browsers use for many websites. `services`, `changes`, `history`, `detail`, the filter `tls.sni`, the Mac app and the MCP tools show them. Indexes need `--rebuild` to find them.
+- `detail` and MCP show if a client sent an Encrypted Client Hello. The visible server name can then be a cover name.
 - The Mac app lists and searches whole captures, up to 20 million packets instead of the first 10,000. Large files show their progress while they load.
 - The Mac app opens damaged or incomplete files and shows the packets before the damage. It notices when a file has changed since it was opened.
 - `search --text` and the MCP tool `search_packets` also find packets by the name of the recorded process, as the Mac app does.
+
+### Changed
+
+- MCP: `record_version` is `null` for a TLS hello in QUIC, because QUIC has no TLS records.
+- Rust crates: `TlsClientHelloLayer::record_version` is now an `Option`, and `encrypted_client_hello` is new.
 
 ## [1.0.3] - 2026-12-26
 

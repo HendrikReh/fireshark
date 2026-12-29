@@ -127,6 +127,46 @@ fn server_name_filter_finds_a_hello_split_across_packets() {
 }
 
 #[test]
+fn server_name_filter_finds_quic_connections() {
+    let fixture = support::repo_root().join("fixtures/smoke/quic.pcapng");
+    let numbers = |filter: &str| -> Vec<u64> {
+        let mut cmd = Command::cargo_bin("fireshark").unwrap();
+        cmd.arg("summary").arg(&fixture);
+        let output = cmd.args(["--json", "-f", filter]).output().unwrap();
+        assert!(output.status.success());
+        let lines = output.stdout.split(|&b| b == b'\n');
+        lines
+            .filter(|line| !line.is_empty())
+            .map(|line| serde_json::from_slice::<serde_json::Value>(line).unwrap())
+            .map(|row| {
+                assert_eq!(row["protocol"], "QUIC");
+                row["index"].as_u64().unwrap()
+            })
+            .collect()
+    };
+    assert_eq!(numbers("tls.sni == \"split.example\""), [12]);
+    assert_eq!(numbers("quic and tls and not tls.sni"), [37]);
+    // QUIC has no TLS records.
+    assert_eq!(numbers("tls.record_version"), Vec::<u64>::new());
+
+    let detail = |number: &str| {
+        let mut cmd = Command::cargo_bin("fireshark").unwrap();
+        cmd.arg("detail")
+            .arg(&fixture)
+            .arg(number)
+            .assert()
+            .success()
+    };
+    detail("11")
+        .stdout(contains("Starts here and continues in another packet").and(contains("SNI").not()));
+    detail("12")
+        .stdout(contains("SNI: split.example").and(contains("Joined from several packets")));
+    detail("36").stdout(contains(
+        "Encrypted Client Hello: Present, so the server name can be",
+    ));
+}
+
+#[test]
 fn misspelled_filter_fields_are_rejected() {
     let fixture = support::repo_root().join("fixtures/smoke/minimal.pcap");
     for command in ["summary", "search"] {

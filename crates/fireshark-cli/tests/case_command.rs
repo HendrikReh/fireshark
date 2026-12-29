@@ -129,7 +129,7 @@ fn replay_accepts_only_known_producer_versions_and_checks_their_evidence() {
         ("tool_version", serde_json::json!("0.10.1")),
         ("schema_version", serde_json::json!(1)),
         ("schema_version", serde_json::json!(3)),
-        ("rules_version", serde_json::json!("native-audit-4")),
+        ("rules_version", serde_json::json!("native-audit-5")),
     ] {
         let mut unknown = manifest.clone();
         unknown[key] = value;
@@ -144,6 +144,7 @@ fn replay_accepts_only_known_producer_versions_and_checks_their_evidence() {
         ("1.0.0", "native-audit-1"),
         ("1.0.1", "native-audit-1"),
         ("1.0.2", "native-audit-2"),
+        ("1.0.3", "native-audit-3"),
     ] {
         let mut previous = manifest.clone();
         previous["tool_version"] = version.into();
@@ -362,7 +363,7 @@ fn replay_accepts_cases_that_rated_shortened_captures_as_high() {
         .assert()
         .success();
     let current: Value = serde_json::from_slice(&fs::read(&current).unwrap()).unwrap();
-    assert_eq!(current["rules_version"], "native-audit-3");
+    assert_eq!(current["rules_version"], "native-audit-4");
     assert_eq!(current["findings"], without["findings"]);
     // The packets themselves are still listed as truncated.
     assert_eq!(current["frames"], old["frames"]);
@@ -434,6 +435,42 @@ fn replay_accepts_cases_that_read_past_declared_lengths() {
         mixed["tool_version"] = "1.0.2".into();
         mixed["rules_version"] = rules.into();
         verify(&mixed).failure();
+    }
+}
+
+/// The manifest was exported by v1.0.3.
+#[test]
+fn replay_accepts_cases_without_the_hellos_in_quic() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = support::repo_root().join("fixtures/smoke/quic.pcapng");
+    let file = dir.path().join("manifest.json");
+    let old: Value =
+        serde_json::from_slice(include_bytes!("../../../fixtures/smoke/quic-v1.0.3.json")).unwrap();
+    let matching = |manifest: &Value| {
+        let rows = manifest["frames"].as_array().unwrap().iter();
+        rows.filter(|r| r["matches_filter"] == true).count()
+    };
+    let verify = |manifest: &Value| {
+        fs::write(&file, serde_json::to_vec(manifest).unwrap()).unwrap();
+        case().arg("verify").arg(&source).arg(&file).assert()
+    };
+    assert_eq!(old["query"]["filter"], "tls");
+    assert_eq!(matching(&old), 0);
+    verify(&old).success();
+
+    let current = dir.path().join("current.json");
+    let mut export = case();
+    export.arg("export").arg(&source).arg(&current);
+    export.args(["--filter", "tls"]).assert().success();
+    let current: Value = serde_json::from_slice(&fs::read(&current).unwrap()).unwrap();
+    assert_eq!(matching(&current), 15);
+    verify(&current).success();
+
+    // Neither version accepts the results of the other one.
+    for (manifest, rules) in [(&old, "native-audit-4"), (&current, "native-audit-3")] {
+        let mut mixed = manifest.clone();
+        mixed["rules_version"] = rules.into();
+        verify(&mixed).failure().stderr(contains("replay"));
     }
 }
 

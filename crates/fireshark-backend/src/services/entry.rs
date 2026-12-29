@@ -360,15 +360,17 @@ impl Connection {
     }
 
     pub fn label(&self) -> &'static str {
+        // The hello of a QUIC connection is TLS, too.
+        if self.quic {
+            return "QUIC";
+        }
         if self.hello || self.tls.is_some() {
             return match self.tls.map(fireshark_core::tls_version_name) {
                 None | Some("Unknown") => "TLS",
                 Some(version) => version,
             };
         }
-        if self.quic {
-            "QUIC"
-        } else if !self.requests.is_empty() {
+        if !self.requests.is_empty() {
             "HTTP"
         } else if self.protocol == 6 {
             "TCP"

@@ -90,6 +90,27 @@ fn labeled_process_precision_and_coverage() {
 }
 
 #[test]
+fn history_lists_the_hellos_of_quic_clients() {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/smoke/quic.pcapng");
+    let capture = AnalyzedCapture::open(path).unwrap();
+    let report = history(&capture, &HistoryQuery::default()).unwrap();
+    let rows = |i: usize| {
+        let connection = &report.connections[i];
+        let tls = connection.tls.iter();
+        let tls = tls.map(|t| (t.frame_number, t.hello, t.sni.as_deref()));
+        (connection.quic.len(), tls.collect::<Vec<_>>())
+    };
+    assert_eq!(rows(3), (2, vec![(12, "client", Some("split.example"))]));
+    let both = [
+        (26, "client", Some("left.example")),
+        (27, "client", Some("right.example")),
+    ];
+    assert_eq!(rows(9), (4, both.to_vec()));
+    assert_eq!(rows(14), (1, vec![]));
+}
+
+#[test]
 fn a_split_hello_is_listed_once_with_its_server_name() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/smoke/split-tls.pcapng");

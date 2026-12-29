@@ -303,7 +303,8 @@ pub struct DnsLayer {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TlsClientHelloLayer {
-    pub record_version: u16,
+    /// `None` in QUIC, which carries the hello without a TLS record.
+    pub record_version: Option<u16>,
     pub client_version: u16,
     pub cipher_suites: Vec<u16>,
     pub compression_methods: Vec<u8>,
@@ -312,6 +313,9 @@ pub struct TlsClientHelloLayer {
     pub supported_versions: Vec<u16>,
     pub signature_algorithms: Vec<u16>,
     pub key_share_groups: Vec<u16>,
+    /// The client sent an Encrypted Client Hello, so `sni` can be a cover name.
+    /// Browsers also send one filled with random bytes to hide which are real.
+    pub encrypted_client_hello: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

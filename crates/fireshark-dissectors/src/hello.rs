@@ -4,23 +4,19 @@
 //! server name is often in the second. Only the start of a hello is kept, per
 //! direction, until its last byte arrives. Everything else is left to TShark.
 
-use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 
 use fireshark_core::{Frame, Layer, LayerSpan, Packet};
 
+use crate::recent::{Recent, Size};
 use crate::{DecodeProfile, tls};
 
-// Limits for untrusted captures. The oldest hello is dropped first.
-const MAX_FLOWS: usize = 8192;
-const MAX_BYTES: usize = 16 << 20;
 const MAX_EARLY_PARTS: usize = 64;
 
 /// One direction of a connection as seen on one capture interface.
 type Key = (u32, u32, SocketAddr, SocketAddr);
 
 struct Flow {
-    serial: u64,
     /// Sequence number of the first byte.
     start: u32,
     /// Length of the hello, or `None` after a SYN while its start is missing.
@@ -30,11 +26,13 @@ struct Flow {
     early: Vec<(usize, Vec<u8>)>,
 }
 
-impl Flow {
+impl Size for Flow {
     fn bytes(&self) -> usize {
         self.joined.len() + self.early.iter().map(|(_, part)| part.len()).sum::<usize>()
     }
+}
 
+impl Flow {
     /// Bytes that were seen first win over a retransmission.
     fn add(&mut self, offset: usize, bytes: &[u8]) {
         if offset > self.joined.len() {
@@ -58,10 +56,7 @@ impl Flow {
 
 #[derive(Default)]
 pub(crate) struct HelloJoiner {
-    flows: HashMap<Key, Flow>,
-    order: VecDeque<(u64, Key)>,
-    bytes: usize,
-    serial: u64,
+    flows: Recent<Key, Flow>,
 }
 
 impl HelloJoiner {
@@ -96,7 +91,7 @@ impl HelloJoiner {
             .unwrap_or_default();
         let key = (section, interface, source, destination);
         if syn || rst {
-            self.remove(&key);
+            self.flows.remove(&key);
         }
         if syn {
             self.insert(key, first, None);
@@ -108,16 +103,17 @@ impl HelloJoiner {
         if starts_hello && let Some(need) = tls::split_hello_len(bytes) {
             // A frame that the recording cut short really is truncated.
             if frame.captured_len() < frame.original_len() || !packet.start_split_hello() {
-                self.remove(&key);
+                self.flows.remove(&key);
                 return;
             }
-            match self.flows.get_mut(&key) {
-                Some(flow) if flow.start == first => flow.need = Some(need),
-                _ => self.insert(key, first, Some(need)),
+            if self.flows.get(&key).is_some_and(|f| f.start == first) {
+                self.flows.update(&key, |flow| flow.need = Some(need));
+            } else {
+                self.insert(key, first, Some(need));
             }
         }
 
-        let Some(flow) = self.flows.get_mut(&key) else {
+        let Some(flow) = self.flows.get(&key) else {
             return;
         };
         // Data from before the start wraps around to a large offset.
@@ -125,63 +121,36 @@ impl HelloJoiner {
         match flow.need {
             // The connection starts with something else.
             None if offset == 0 => {
-                self.remove(&key);
+                self.flows.remove(&key);
                 return;
             }
             _ if offset >= flow.need.unwrap_or(tls::MAX_HELLO_LEN) => return,
             _ => {}
         }
-        let before = flow.bytes();
-        flow.add(
-            offset,
-            &bytes[..bytes.len().min(tls::MAX_HELLO_LEN - offset)],
-        );
-        self.bytes = self.bytes - before + flow.bytes();
-
-        if let Some(need) = flow.need
-            && let Some(hello) = flow.joined.get(..need)
-        {
-            if let Ok((layer, _)) = tls::parse(hello, 0, profile) {
+        let part = &bytes[..bytes.len().min(tls::MAX_HELLO_LEN - offset)];
+        let joined = self.flows.update(&key, |flow| {
+            flow.add(offset, part);
+            let need = flow.need?;
+            let hello = flow.joined.get(..need)?;
+            Some((need, tls::parse(hello, 0, profile)))
+        });
+        if let Some((need, hello)) = joined.flatten() {
+            if let Ok((layer, _)) = hello {
                 let len = span.len.min(need - offset);
                 packet.finish_split_hello(layer, LayerSpan { len, ..span });
             }
-            self.remove(&key);
+            self.flows.remove(&key);
         }
-        self.evict();
     }
 
     fn insert(&mut self, key: Key, start: u32, need: Option<usize>) {
-        self.remove(&key);
-        self.serial += 1;
-        self.order.push_back((self.serial, key));
-        self.flows.insert(
-            key,
-            Flow {
-                serial: self.serial,
-                start,
-                need,
-                joined: Vec::new(),
-                early: Vec::new(),
-            },
-        );
-        self.evict();
-    }
-
-    fn remove(&mut self, key: &Key) {
-        if let Some(flow) = self.flows.remove(key) {
-            self.bytes -= flow.bytes();
-        }
-    }
-
-    fn evict(&mut self) {
-        while self.order.len() > MAX_FLOWS || self.bytes > MAX_BYTES {
-            let Some((serial, key)) = self.order.pop_front() else {
-                return;
-            };
-            if self.flows.get(&key).is_some_and(|f| f.serial == serial) {
-                self.remove(&key);
-            }
-        }
+        let flow = Flow {
+            start,
+            need,
+            joined: Vec::new(),
+            early: Vec::new(),
+        };
+        self.flows.insert(key, flow);
     }
 }
 
@@ -192,7 +161,6 @@ mod tests {
 
     fn flow() -> Flow {
         Flow {
-            serial: 0,
             start: 0,
             need: None,
             joined: Vec::new(),
@@ -215,26 +183,11 @@ mod tests {
     }
 
     #[test]
-    fn memory_stays_bounded_for_many_unfinished_hellos() {
+    fn early_parts_of_a_hello_are_limited() {
         let mut f = flow();
         for i in 0..1000 {
             f.add(1 + i, b"x");
         }
         assert_eq!(f.early.len(), MAX_EARLY_PARTS);
-
-        let mut joiner = HelloJoiner::default();
-        let address = |port| SocketAddr::from(([192, 0, 2, 1], port));
-        for port in 0..=u16::MAX {
-            let key = (0, 0, address(port), address(443));
-            joiner.insert(key, 0, Some(tls::MAX_HELLO_LEN));
-            let flow = joiner.flows.get_mut(&key).unwrap();
-            flow.add(0, &[0; 8000]);
-            joiner.bytes += 8000;
-            joiner.evict();
-        }
-        assert!(joiner.bytes <= MAX_BYTES && joiner.order.len() <= MAX_FLOWS);
-        let held: usize = joiner.flows.values().map(Flow::bytes).sum();
-        assert_eq!(held, joiner.bytes);
-        assert!(held > MAX_BYTES / 2, "recent hellos must survive");
     }
 }

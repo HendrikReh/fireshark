@@ -15,7 +15,7 @@ use fireshark_core::{
 };
 
 use crate::color::{self, terminal_text};
-use crate::fields::{Field, icmp_contents, quoted_packet};
+use crate::fields::{ENCRYPTED_HELLO, Field, icmp_contents, quoted_packet};
 
 pub fn render_layer<W: Write>(w: &mut W, layer: &Layer) -> io::Result<()> {
     match layer {
@@ -302,12 +302,10 @@ fn render_tls_client_hello<W: Write>(w: &mut W, l: &TlsClientHelloLayer) -> io::
         "{}",
         "▸ TLS ClientHello".color(color::protocol_color("TLS"))
     )?;
-    writeln!(
-        w,
-        "    Record Version: {} (0x{:04x})",
-        tls_version_name(l.record_version),
-        l.record_version
-    )?;
+    if let Some(version) = l.record_version {
+        let name = tls_version_name(version);
+        writeln!(w, "    Record Version: {name} (0x{version:04x})")?;
+    }
     writeln!(
         w,
         "    Client Version: {} (0x{:04x})",
@@ -316,6 +314,9 @@ fn render_tls_client_hello<W: Write>(w: &mut W, l: &TlsClientHelloLayer) -> io::
     )?;
     if let Some(sni) = &l.sni {
         writeln!(w, "    SNI: {}", terminal_text(sni))?;
+    }
+    if l.encrypted_client_hello {
+        writeln!(w, "    Encrypted Client Hello: {ENCRYPTED_HELLO}")?;
     }
     writeln!(w, "    Cipher Suites ({}):", l.cipher_suites.len())?;
     for cs in &l.cipher_suites {
