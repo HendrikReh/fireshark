@@ -137,6 +137,12 @@ struct Capture: Decodable, Sendable {
     }
 }
 
+/// The time of a timestamp such as 2026-12-29T14:13:20.000Z, with its day if needed.
+func clock(_ timestamp: String, day: Bool) -> String {
+    let text = timestamp.replacingOccurrences(of: "Z", with: "").replacingOccurrences(of: "T", with: " ")
+    return day ? text : String(text.split(separator: " ").last ?? "")
+}
+
 /// Which packets to list, and in what order.
 struct Query: Encodable, Equatable, Sendable {
     enum Column: String, CaseIterable, Encodable, Sendable {
@@ -153,6 +159,8 @@ struct Query: Encodable, Equatable, Sendable {
     /// An address, with or without a port, that one end of the packet must have.
     var address: String?
     var conversation: Int?
+    /// A connection, DNS lookup or whole service, chosen in the services view.
+    var scope: Scope?
     /// Later columns order packets that are equal in the earlier ones.
     var sort = [Sort(column: .number)]
     /// A packet whose row in the new list the helper should report.
@@ -160,5 +168,6 @@ struct Query: Encodable, Equatable, Sendable {
 
     var isFiltered: Bool {
         !text.isEmpty || `protocol` != nil || issuesOnly || address != nil || conversation != nil
+            || scope != nil
     }
 }

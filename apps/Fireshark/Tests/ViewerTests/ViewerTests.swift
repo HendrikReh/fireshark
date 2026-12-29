@@ -31,8 +31,8 @@ import Testing
 
 private let root = URL(filePath: #filePath).deletingLastPathComponent()
     .appending(path: "../../../..").standardizedFileURL
-private let cli = root.appending(path: "target/release/fireshark")
-private let fixtures = root.appending(path: "fixtures/smoke")
+let cli = root.appending(path: "target/release/fireshark")
+let fixtures = root.appending(path: "fixtures/smoke")
 
 private func open(_ fixture: String) async throws -> CaptureSession {
     try await CaptureSession.open(fixtures.appending(path: fixture), using: cli)
@@ -196,11 +196,11 @@ private func longCapture(_ times: Int) throws -> URL {
     try await rows(model).map(\.index)
 }
 
-@MainActor private func isReady(_ model: ViewerModel, _ number: Int) -> Bool {
+@MainActor func isReady(_ model: ViewerModel, _ number: Int) -> Bool {
     if case .ready(let detail) = model.detail { detail.index == number } else { false }
 }
 
-@MainActor private func eventually(_ done: () -> Bool) async throws {
+@MainActor func eventually(_ done: () -> Bool) async throws {
     for _ in 0..<500 where !done() { try await Task.sleep(for: .milliseconds(10)) }
     #expect(done())
 }

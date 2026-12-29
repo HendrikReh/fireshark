@@ -11,6 +11,7 @@ mod entry;
 mod list;
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use fireshark_core::{
     DecodedFrame, DnsLayer, FrameOrigin, IcmpLayer, Layer, ProcessReference, QuotedPacket,
@@ -51,6 +52,29 @@ pub struct Services {
 }
 
 impl Services {
+    /// How many entries there are.
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Times of the first and the last packet of an entry.
+    pub(crate) fn time(&self, position: usize) -> Option<(Duration, Duration)> {
+        let entry = self.entries.get(position)?;
+        Some((entry.first?, entry.last?))
+    }
+
+    /// Free what only [`Self::observe`] needs, after the last packet.
+    pub(crate) fn finish(&mut self) {
+        let mut entries = std::mem::take(&mut self.entries);
+        entries.shrink_to_fit();
+        *self = Self {
+            skipped_frames: self.skipped_frames,
+            packets: self.packets,
+            entries,
+            ..Self::default()
+        };
+    }
+
     /// Assign the packet to an entry and return the position of that entry.
     /// Connections need the stream ID of the packet.
     pub fn observe(&mut self, frame: &DecodedFrame) -> usize {

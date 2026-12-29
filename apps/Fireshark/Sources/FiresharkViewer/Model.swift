@@ -7,7 +7,7 @@ final class ViewerModel: ObservableObject {
         case none, loading, ready(PacketDetail), failed(String)
     }
 
-    static let pageSize = 200
+    enum ViewKind: String, CaseIterable { case packets, services }
 
     @Published private(set) var session: CaptureSession?
     @Published private(set) var url: URL?
@@ -22,19 +22,43 @@ final class ViewerModel: ObservableObject {
     @Published var searching = false
     @Published var error: String?
 
+    @Published var view = ViewKind.packets {
+        didSet {
+            guard view != oldValue else { return }
+            refresh()
+            loadDetail()
+        }
+    }
     @Published var query = Query() { didSet { if query != oldValue { refresh() } } }
-    /// The number of packets in the list, and a value that changes with every new list.
-    @Published private(set) var total = 0
-    @Published private(set) var version = 0
+    /// The packet list. Every new list is a new object.
+    @Published private(set) var packets = Pages<Packet>(total: 0) { _ in nil }
     @Published private(set) var selectedRow: Int?
     @Published private(set) var selection: Packet? {
-        didSet { if selection?.id != oldValue?.id { loadDetail() } }
+        didSet { if selection?.id != oldValue?.id, view == .packets { loadDetail() } }
     }
     @Published private(set) var conversationLabel: String?
     @Published private(set) var detail = Detail.none
     /// Layers the user expanded or collapsed, by name, so the choice holds
     /// while stepping through packets.
     @Published var layerChoices: [String: Bool] = [:]
+
+    @Published var serviceOptions = ServiceOptions() {
+        didSet {
+            guard serviceOptions != oldValue else { return }
+            if serviceOptions.by != oldValue.by {
+                openServices = []
+                selectedService = nil
+            }
+            refresh()
+        }
+    }
+    /// The services of the packet list, while their view is open.
+    @Published private(set) var services: ServiceTree?
+    @Published private(set) var selectedService: ServiceSelection? {
+        didSet { if selectedService?.packet != oldValue?.packet, view == .services { loadDetail() } }
+    }
+    /// The IDs of the groups that show their entries.
+    var openServices: Set<Int> = []
 
     /// Tells the table that rows it asked for have arrived.
     var rowsLoaded: (Range<Int>) -> Void = { _ in }
@@ -47,8 +71,8 @@ final class ViewerModel: ObservableObject {
     private var detailTask: Task<Void, Never>?
     private var listTask: Task<Void, Never>?
     private var listIsOld = false
-    private var pages: [Int: [Packet]] = [:]
-    private var loadingPages: Set<Int> = []
+    /// The packet to select in the next list, if it is not the current one.
+    private var wanted: Int?
     private var restarted = false
     /// The session whose helper no longer answers.
     private weak var broken: CaptureSession?
@@ -66,6 +90,9 @@ final class ViewerModel: ObservableObject {
     var sample: URL? { Bundle.main.url(forResource: "apple-history", withExtension: "pcapng") }
     var capture: Capture? { session?.capture }
     var isSearching: Bool { listTask != nil }
+    var total: Int { packets.total }
+    /// The number of the packet in the details.
+    var shownPacket: Int? { view == .packets ? wanted ?? selection?.id : selectedService?.packet }
 
     // MARK: Opening
 
@@ -121,13 +148,17 @@ final class ViewerModel: ObservableObject {
         try Task.checkCancellation()
         // The new filters must not start a search of their own.
         self.session = nil
+        view = .packets
         query = Query()
+        serviceOptions = ServiceOptions()
+        openServices = []
+        selectedService = nil
         selection = nil
         self.session = session
         self.url = url
         restarted = false
         stopped = false
-        show(list)
+        show(list, of: session)
         select(total > 0 ? 0 : nil)
     }
 
@@ -181,19 +212,43 @@ final class ViewerModel: ObservableObject {
         query = Query(conversation: stream, sort: query.sort)
     }
 
+    /// Open the packet list with all packets of a connection, lookup or service.
+    func showPackets(of service: ServiceSelection) {
+        wanted = service.packet
+        query = Query(scope: service.scope(by: serviceOptions.by), sort: query.sort)
+        view = .packets
+    }
+
     private struct List {
-        let query: Query
+        struct Services {
+            let options: ServiceOptions
+            let summary: ServiceSummary
+            let open: [ServiceSummary.Place]
+            let selected: ServiceSummary.Place?
+            /// The page of the selected group, or the first one.
+            let groups: [ServiceGroup]
+        }
         let found: CaptureSession.Found
-        let page: Int
         let rows: [Packet]
+        var services: Services?
     }
 
     /// Read the first visible rows too, so that the table never flashes empty.
     private static func list(_ query: Query, in session: CaptureSession) async throws -> List {
         let found = try await session.find(query)
-        let page = (found.position ?? 0) / pageSize
-        let rows = try await session.rows(page * pageSize..<(page + 1) * pageSize)
-        return List(query: query, found: found, page: page, rows: rows)
+        let rows = try await session.rows(Pages<Packet>.range(around: found.position ?? 0))
+        return List(found: found, rows: rows)
+    }
+
+    private static func services(
+        _ options: ServiceOptions, open: [Int], selected: Int?, in session: CaptureSession
+    ) async throws -> List.Services {
+        let summary = try await session.services(options, locate: open + [selected].compactMap { $0 })
+        let place = selected == nil ? nil : summary.places.last ?? nil
+        let groups = try await session.groups(Pages<ServiceGroup>.range(around: place?.group ?? 0))
+        return List.Services(
+            options: options, summary: summary, open: summary.places.prefix(open.count).compactMap { $0 },
+            selected: place, groups: groups)
     }
 
     /// One request at a time. While it runs, only the latest filters wait.
@@ -206,16 +261,23 @@ final class ViewerModel: ObservableObject {
             while listIsOld, let session {
                 listIsOld = false
                 var query = query
-                query.selected = selection?.id
+                query.selected = wanted ?? selection?.id
+                let open = openServices.sorted(), selected = selectedService?.id
                 do {
-                    let list = try await Self.list(query, in: session)
+                    var list = try await Self.list(query, in: session)
+                    if view == .services {
+                        list.services = try await Self.services(
+                            serviceOptions, open: open, selected: selected, in: session)
+                    }
                     guard session === self.session, !listIsOld else { continue }
-                    // The user chose another packet in the old list.
-                    guard query.selected == selection?.id else {
+                    // The user chose something else in the old list.
+                    guard query.selected == wanted ?? selection?.id, selected == selectedService?.id,
+                        view == .packets || open == openServices.sorted()
+                    else {
                         listIsOld = true
                         continue
                     }
-                    show(list)
+                    show(list, of: session)
                 } catch {
                     failed(session)
                 }
@@ -223,51 +285,72 @@ final class ViewerModel: ObservableObject {
         }
     }
 
-    private func show(_ list: List) {
-        total = list.found.total
-        version += 1
-        pages = [list.page: list.rows]
-        loadingPages = []
+    private func show(_ list: List, of session: CaptureSession) {
+        packets = pages(list.found.total, at: list.found.position ?? 0, list.rows, of: session) {
+            try await session.rows($0)
+        }
+        packets.arrived = { [weak self] range in
+            guard let self else { return }
+            if let selectedRow, range.contains(selectedRow) { selection = packet(at: selectedRow) }
+            rowsLoaded(range)
+        }
         conversationLabel = list.found.conversation?.joined(separator: " ↔ ")
         selectedRow = list.found.position
         // Never describe a packet that the list no longer shows.
-        if selectedRow == nil { selection = nil }
+        selection = selectedRow.flatMap(packet)
+        wanted = nil
+        show(list.services, of: session)
         // The decoder may have stopped before it sent this packet.
-        if case .ready = detail {} else if selection != nil { loadDetail() }
+        if case .ready(let detail) = detail, detail.index == shownPacket {} else { loadDetail() }
     }
 
-    /// A row that is not loaded yet is nil. `rowsLoaded` reports when it arrives.
-    func packet(at row: Int) -> Packet? {
-        guard (0..<total).contains(row) else { return nil }
-        let (page, place) = row.quotientAndRemainder(dividingBy: Self.pageSize)
-        if let packets = pages[page] { return packets.indices.contains(place) ? packets[place] : nil }
-        load(page)
-        return nil
-    }
-
-    private func load(_ page: Int) {
-        // A new list replaces every row, and the table then asks again.
-        guard let session, !stopped, listTask == nil, page * Self.pageSize < total else { return }
-        guard loadingPages.insert(page).inserted else { return }
-        let version = version
-        let range = page * Self.pageSize..<min(total, (page + 1) * Self.pageSize)
-        Task {
-            do {
-                let packets = try await session.rows(range)
-                guard version == self.version else { return }
-                loadingPages.remove(page)
-                // Keep what is near. A capture can have millions of rows.
-                if pages.count >= 64 { pages = pages.filter { abs($0.key - page) < 16 } }
-                pages[page] = packets
-                if let selectedRow, range.contains(selectedRow) { selection = packet(at: selectedRow) }
-                rowsLoaded(range)
-            } catch {
-                failed(session)
-            }
+    private func show(_ list: List.Services?, of session: CaptureSession) {
+        guard let list else { return services = nil }
+        var place = list.selected
+        // Never describe a connection that the list no longer shows. A group is
+        // selected as a whole, even if one of its entries names it.
+        if let old = place, let selectedService {
+            place = .init(group: old.group, entries: old.entries, entry: selectedService.isGroup ? nil : old.entry)
+            if !selectedService.isGroup, old.entry == nil { place = nil }
+        }
+        if place == nil { selectedService = nil }
+        let groups = pages(list.summary.groups, at: place?.group ?? list.selected?.group ?? 0, list.groups, of: session) {
+            try await session.groups($0)
+        }
+        services = ServiceTree(
+            options: list.options, summary: list.summary, groups: groups, open: list.open, selected: place
+        ) { [weak self] group, range in
+            await self?.load(of: session) { try await session.entries(range, of: group) }
         }
     }
 
+    private func pages<Row>(
+        _ total: Int, at position: Int, _ rows: [Row], of session: CaptureSession,
+        read: @escaping @MainActor (Range<Int>) async throws -> [Row]
+    ) -> Pages<Row> {
+        Pages(total: total, at: position, rows: rows) { [weak self] range in
+            await self?.load(of: session) { try await read(range) }
+        }
+    }
+
+    /// Nil while a new list is on its way, because the helper then reads from that one.
+    private func load<Row>(
+        of session: CaptureSession, _ read: @MainActor () async throws -> [Row]
+    ) async -> [Row]? {
+        guard session === self.session, !stopped, listTask == nil else { return nil }
+        do {
+            return try await read()
+        } catch {
+            failed(session)
+            return nil
+        }
+    }
+
+    /// A row that is not loaded yet is nil. `rowsLoaded` reports when it arrives.
+    func packet(at row: Int) -> Packet? { packets[row] }
+
     func select(_ row: Int?) {
+        wanted = nil
         selectedRow = row
         if let row {
             // Otherwise the packet follows as soon as its row is loaded.
@@ -277,20 +360,24 @@ final class ViewerModel: ObservableObject {
         }
     }
 
+    func selectService(_ service: ServiceSelection?) { selectedService = service }
+
     // MARK: Detail
 
     private func loadDetail() {
         detailTask?.cancel()
-        guard let selection, let session else {
+        guard let number = shownPacket, let session else {
             detail = .none
             return
         }
+        // The other view may show the same packet.
+        if case .ready(let detail) = detail, detail.index == number { return }
         // Keep the previous packet visible briefly so arrow keys do not flicker.
         if case .ready = detail {} else { detail = .loading }
         detailTask = Task {
             do {
                 try await Task.sleep(for: .milliseconds(60))
-                let packet = try await session.detail(selection.id)
+                let packet = try await session.detail(number)
                 try Task.checkCancellation()
                 detail = .ready(packet)
             } catch {

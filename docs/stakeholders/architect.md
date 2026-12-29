@@ -237,7 +237,7 @@ MCP client
 
 **Depends on:** `fireshark-core`, `fireshark-file`, `fireshark-dissectors`, `fireshark-filter`, `fireshark-backend`, `fireshark-tshark`, `clap`, `colored`, `serde`, `serde_json`
 
-Note: the CLI does **not** depend on `fireshark-mcp`. The audit command uses `AuditEngine` from `fireshark-backend`, and `browse` uses its `Browser`. A `Browser` reads the capture once and keeps one small row per packet, so searching and sorting need no second read. It reads and decodes the selected packet from the file again.
+Note: the CLI does **not** depend on `fireshark-mcp`. The audit command uses `AuditEngine` from `fireshark-backend`, and `browse` uses its `Browser`. A `Browser` reads the capture once and keeps one small row per packet, so searching and sorting need no second read. It reads and decodes the selected packet from the file again. For the services view, it passes each packet to the same `services::Services` as `fireshark services` and remembers the entry of the packet. It then arranges the entries of the current packet list and sends groups and entries in pages.
 
 **Source:** `crates/fireshark-cli/src/main.rs`
 

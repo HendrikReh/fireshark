@@ -6,6 +6,7 @@
 use std::io::BufRead;
 use std::path::Path;
 
+use fireshark_backend::browse::services::Options;
 use fireshark_backend::browse::{Browser, PacketRow, Query};
 use fireshark_core::format_utc;
 use serde::Deserialize;
@@ -23,6 +24,21 @@ enum Request {
     Find(Query),
     /// Read part of that list.
     Rows { offset: usize, limit: usize },
+    /// Group what the packets of the list belong to, and find some entries in it.
+    Services {
+        #[serde(default)]
+        options: Options,
+        #[serde(default)]
+        locate: Vec<usize>,
+    },
+    /// Read some of these groups.
+    Groups { offset: usize, limit: usize },
+    /// Read some entries of one of them.
+    Entries {
+        group: usize,
+        offset: usize,
+        limit: usize,
+    },
     /// Decode one packet, by its number in the file.
     Detail(u32),
 }
@@ -48,6 +64,17 @@ fn answer(browser: &mut Browser, line: &str) -> Result<Value, Box<dyn std::error
             let rows = browser.rows(offset, limit.min(MAX_ROWS));
             json!({ "rows": rows.into_iter().map(PacketJson::from).collect::<Vec<_>>() })
         }
+        Request::Services { options, locate } => {
+            json!({ "services": browser.services(&options, &locate) })
+        }
+        Request::Groups { offset, limit } => {
+            json!({ "groups": browser.groups(offset, limit.min(MAX_ROWS)) })
+        }
+        Request::Entries {
+            group,
+            offset,
+            limit,
+        } => json!({ "entries": browser.entries(group, offset, limit.min(MAX_ROWS)) }),
         Request::Detail(number) => {
             let packet = browser.decode(number)?;
             json!({ "detail": detail_json(&packet, number as usize) })
