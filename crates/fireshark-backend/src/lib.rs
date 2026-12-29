@@ -38,3 +38,4 @@ pub use reassembly::{
     Direction, FollowMode, HttpExchange, StreamPayload, StreamSegment, TlsCertInfo,
 };
 pub use search::TextSearch;
+pub use services::changes;

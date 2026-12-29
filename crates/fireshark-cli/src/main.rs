@@ -8,6 +8,7 @@ mod audit;
 mod browse;
 mod case;
 mod certificates;
+mod changes;
 mod color;
 mod detail;
 mod diff;
@@ -57,6 +58,8 @@ enum Command {
     History(history::HistoryArgs),
     /// Group connections and DNS lookups by service, with failures
     Services(services::ServicesArgs),
+    /// Compare two recordings: what each app does differently in the second one
+    Changes(changes::ChangesArgs),
     /// Export or verify an offline case against its original capture
     #[command(subcommand)]
     Case(case::CaseCommand),
@@ -242,6 +245,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         Command::Index(args) => index::run(args)?,
         Command::History(args) => history::run(args)?,
         Command::Services(args) => services::run(args)?,
+        Command::Changes(args) => changes::run(args)?,
         Command::Case(command) => command.run()?,
         Command::Browse { path } => browse::run(&path)?,
         Command::Summary {

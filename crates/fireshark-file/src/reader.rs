@@ -38,12 +38,23 @@ impl CaptureReader {
     }
 
     pub fn open(path: impl AsRef<Path>) -> Result<Self, CaptureError> {
-        Self::open_inner(path.as_ref(), false)
+        Self::open_inner(path.as_ref(), false, None)
     }
 
     /// Hash the entire original byte stream and retain pcapng loss and filter metadata.
     pub fn open_for_analysis(path: impl AsRef<Path>) -> Result<Self, CaptureError> {
-        Self::open_inner(path.as_ref(), true)
+        Self::open_inner(path.as_ref(), true, Some(Reports::default()))
+    }
+
+    /// Count lost packets while reading, for files of any size.
+    pub fn open_counting_losses(path: impl AsRef<Path>) -> Result<Self, CaptureError> {
+        Self::open_inner(path.as_ref(), false, Some(Reports::totals_only()))
+    }
+
+    /// The fewest packets that are missing in the part read so far. `None` if the
+    /// file has no counters or was opened without them.
+    pub fn lost_packets(&self) -> Option<u64> {
+        self.position.reports.as_ref()?.lost_packets()
     }
 
     /// Returns evidence only after reading an analysis source to EOF.
@@ -55,7 +66,7 @@ impl CaptureReader {
         input.finish(self.position.reports?)
     }
 
-    fn open_inner(path: &Path, analysis: bool) -> Result<Self, CaptureError> {
+    fn open_inner(path: &Path, hash: bool, reports: Option<Reports>) -> Result<Self, CaptureError> {
         let mut file = File::open(path)?;
         let magic = read_magic_prefix(&mut file)?;
         let mut section_length = [0; 4];
@@ -67,7 +78,7 @@ impl CaptureReader {
         if magic == PCAPNG_MAGIC {
             prefix.extend_from_slice(&section_length);
         }
-        let source = SourceReader::new(file, prefix, analysis);
+        let source = SourceReader::new(file, prefix, hash);
 
         let inner = if magic == PCAPNG_MAGIC {
             ReaderKind::PcapNg(PcapNgReader::new(source)?)
@@ -109,7 +120,7 @@ impl CaptureReader {
                 section_id: 0,
                 data_offset: 0,
                 frame_number: 0,
-                reports: analysis.then(Reports::default),
+                reports,
             },
         })
     }

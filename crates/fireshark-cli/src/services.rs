@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use clap::{Args, ValueEnum};
 use colored::Colorize;
 use fireshark_backend::services::{
-    EntryKind, Failure, FailureKind, GroupBy, GroupKind, HttpExchange, NameSource, Selection,
-    ServiceEntry, ServiceGroup, ServiceQuery, Services, SortBy,
+    EntryKind, GroupBy, GroupKind, HttpExchange, NameSource, Selection, ServiceEntry, ServiceGroup,
+    ServiceQuery, Services, SortBy,
 };
 use fireshark_core::{PipelineError, TrackingPipeline};
 use fireshark_dissectors::CaptureDecoder;
@@ -136,11 +136,11 @@ pub fn run(args: ServicesArgs) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn counted(count: usize, noun: &str) -> String {
+pub fn counted(count: usize, noun: &str) -> String {
     format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
 }
 
-fn duration(milliseconds: f64) -> String {
+pub fn duration(milliseconds: f64) -> String {
     if milliseconds >= 1_000.0 {
         format!("{:.3} s", milliseconds / 1_000.0)
     } else {
@@ -242,7 +242,7 @@ fn write_entry(out: &mut impl Write, entry: &ServiceEntry, group: &ServiceGroup)
     }
     write!(out, "  {}", facts.join(" · "))?;
     for failure in &entry.failures {
-        write!(out, " · {}", describe(failure).red())?;
+        write!(out, " · {}", terminal_text(&failure.to_string()).red())?;
     }
     writeln!(out)?;
     for request in &entry.requests {
@@ -259,19 +259,8 @@ fn write_entry(out: &mut impl Write, entry: &ServiceEntry, group: &ServiceGroup)
     Ok(())
 }
 
-fn describe(failure: &Failure) -> String {
-    let detail = || terminal_text(failure.detail.as_deref().unwrap_or("error"));
-    match failure.kind {
-        FailureKind::Refused => "connection refused".into(),
-        FailureKind::NoReply => "no reply recorded".into(),
-        FailureKind::Unreachable => "unreachable".into(),
-        FailureKind::DnsError => format!("DNS: {}", detail()),
-        FailureKind::HttpError => format!("HTTP {}", detail()),
-    }
-}
-
 /// `name` is the server name of the connection.
-fn describe_request(request: &HttpExchange, name: Option<&str>) -> String {
+pub fn describe_request(request: &HttpExchange, name: Option<&str>) -> String {
     let mut text = match (&request.method, &request.uri) {
         (Some(method), uri) => format!("{method} {}", uri.as_deref().unwrap_or_default()),
         _ => "(request not recorded)".into(),

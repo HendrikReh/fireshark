@@ -14,6 +14,7 @@ Provides a backend-neutral capture model that both CLI and MCP can consume. Two 
 - **`case::CaseManifest`** exports a native analysis snapshot and verifies saved evidence through replay. Both interfaces use this format.
 
 - **`services::Services`** groups connections and DNS lookups by server name or app. It reads one frame at a time and does not keep packets.
+- **`changes::changes`** compares two `Recording`s by app and server. A `Recording` reads a file of any size, or an open capture.
 
 - **`BackendKind`** -- `Native` or `Tshark`, parsed from strings
 - **`BackendCapture`** -- backend-neutral analyzed capture with packets, protocol counts, endpoint counts

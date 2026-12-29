@@ -100,6 +100,15 @@ fireshark services capture.pcap --failures
 fireshark services capture.pcapng --by app --json
 ```
 
+### `changes`
+
+Show what each app does differently [in the second of two recordings](../../docs/stakeholders/user.md#see-what-changed-between-two-recordings).
+
+```bash
+fireshark changes before.pcapng after.pcapng
+fireshark changes before.pcapng after.pcapng --app Zoom --json
+```
+
 ### `case`
 
 Save metadata, queries and findings to a new manifest. Keep the original capture alongside it for [verification](../../docs/stakeholders/user.md#export-and-verify-an-offline-case).
@@ -111,7 +120,7 @@ fireshark case verify capture.pcap case.json
 
 ### `diff`
 
-Compare two capture files to identify new/missing hosts, protocols, and ports.
+Compare two capture files to identify new/missing hosts, protocols, and ports. Use [`changes`](#changes) to compare by app and server.
 
 ```bash
 fireshark diff baseline.pcap suspect.pcap

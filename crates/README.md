@@ -29,8 +29,8 @@ Fireshark is organized as a Cargo workspace with 10 crates. The [SwiftUI viewer]
 | [fireshark-backend](fireshark-backend/) | Backend abstraction + domain logic | `BackendCapture`, `AnalyzedCapture`, `AuditEngine`, `compare` |
 | [fireshark-monitor](fireshark-monitor/) | Replay, flow history and encrypted recording | Monitor worker and grant types |
 | [fireshark-collector](fireshark-collector/) | Separate macOS capture helper | `fireshark-collector` binary |
-| [fireshark-cli](fireshark-cli/) | CLI binary (14 commands) | `fireshark` binary |
-| [fireshark-mcp](fireshark-mcp/) | MCP server (35 tools) | `fireshark-mcp` binary |
+| [fireshark-cli](fireshark-cli/) | CLI binary (15 commands) | `fireshark` binary |
+| [fireshark-mcp](fireshark-mcp/) | MCP server (36 tools) | `fireshark-mcp` binary |
 
 ## Key Rules
 

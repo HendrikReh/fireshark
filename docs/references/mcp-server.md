@@ -1,6 +1,6 @@
 # Fireshark MCP Server Reference
 
-Complete reference for the fireshark MCP server — installation, configuration, and all 35 tools.
+Complete reference for the fireshark MCP server — installation, configuration, and all 36 tools.
 
 ## Table of Contents
 
@@ -10,7 +10,7 @@ Complete reference for the fireshark MCP server — installation, configuration,
   - [Codex](#codex)
   - [Generic MCP Clients](#generic-mcp-clients)
 - [Server Constraints](#server-constraints)
-- [Tools Reference (35 tools)](#tools-reference-35-tools)
+- [Tools Reference (36 tools)](#tools-reference-36-tools)
   - [Monitoring](#monitoring) — recording controls, flow history and incident windows
   - [Session Management](#session-management) — `open_capture`, `describe_capture`, `close_capture`
   - [Packet Queries](#packet-queries) — `list_packets`, `get_packet`, `search_packets`, `list_decode_issues`, `summarize_protocols`, `top_endpoints`
@@ -20,7 +20,7 @@ Complete reference for the fireshark MCP server — installation, configuration,
   - [Disk-backed captures](#disk-backed-captures) — `build_index`, `verify_index`, `query_index`, `index_packet`, `audit_index`
   - [Process History](#process-history) — `process_history`
   - [Offline Cases](#offline-cases) — `export_case`, `verify_case`
-  - [Capture Comparison](#capture-comparison) — `compare_captures`
+  - [Capture Comparison](#capture-comparison) — `list_changes`, `compare_captures`
   - [tshark-Backed Tools](#tshark-backed-tools) — `get_stream_payload`, `get_certificates`
 - [Example Workflow](#example-workflow)
 
@@ -75,7 +75,7 @@ Add to your Codex MCP configuration:
 
 Launch `fireshark-mcp` as a local subprocess with separate stdin and stdout pipes. The server reports `fireshark-mcp` and the workspace version. Use the SDK's `server/discover` negotiation for 2026-07-28. Older clients use `initialize` and `notifications/initialized`. The stdio tests cover 2025-03-26 and 2025-11-25 as well as discovery. Keep the subprocess alive until you close your capture sessions.
 
-All 35 tools advertise an `outputSchema` for their structured JSON results. Annotations describe side effects. Opening and closing sessions, escalating findings, building indexes, starting or stopping recording, pinning and exporting incidents change state. Only `start_monitor` can start collecting from a live source. `export_case` returns the manifest in memory. A read-only tool can still expose sensitive data. Hints never grant access or replace the server's checks.
+All 36 tools advertise an `outputSchema` for their structured JSON results. Annotations describe side effects. Opening and closing sessions, escalating findings, building indexes, starting or stopping recording, pinning and exporting incidents change state. Only `start_monitor` can start collecting from a live source. `export_case` returns the manifest in memory. A read-only tool can still expose sensitive data. Hints never grant access or replace the server's checks.
 
 On macOS 26 with Swift 6.2.3 or newer, run `just mcp-swift-test` from the repository root. The [Swift MCP 1.0 client test](../../tests/SwiftMCP/Tests/InteropTests/InteropTests.swift) uses the nine-frame synthetic capture, verifies denied monitoring, requests a page, follows effective process evidence to frames 3, 5 and 6, and closes the session. Initial builds fetch the locked packages. The test needs no model, capture privileges or live traffic.
 
@@ -90,7 +90,7 @@ On macOS 26 with Swift 6.2.3 or newer, run `just mcp-swift-test` from the reposi
 | Idle timeout | 15 minutes per session |
 | Page size | 1,000 results maximum per paginated response |
 
-## Tools Reference (35 tools)
+## Tools Reference (36 tools)
 
 ### Monitoring
 
@@ -407,9 +407,28 @@ returns a tool error.
 
 ### Capture Comparison
 
+#### `list_changes`
+
+Show what each app does differently in the later of two recordings. Open both files first. The [user guide](../stakeholders/user.md#see-what-changed-between-two-recordings) explains the rules and how to record with app names.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `session_id_before` | string | yes | Session with the earlier recording |
+| `session_id_after` | string | yes | Session with the later recording |
+| `app` | string | no | Keep only the changes of this app, ignoring case |
+| `ignore_new_servers` | string[] | no | Apps whose new servers are not changes, ignoring case. Browsers always belong to them. |
+| `offset`, `limit` | integer | no | Page of changes. The default limit is 100, the maximum 1,000. |
+
+Returns: `before` and `after` with facts about each recording, `by_app`, `limits`, `updated_apps`, `apps_only_before`, `apps_only_after`, `total_changes` and `changes`.
+
+- Each change has a `kind` (`new_server`, `server_fails`, `sends_more` or `unencrypted`), the `app`, a `summary` in one sentence, the `server` with its exact `names`, and the sides `before` and `after`. A side has counts, `failures` and at most 3 `evidence` entries like those of [`list_services`](#list_services). Their `first_frame`, `first_packet_index` and `stream_id` belong to the session of that side.
+- `limits` says in full sentences what makes the result less certain. Read it before drawing conclusions.
+- If `by_app` is false, at least one recording does not name processes. All traffic is then compared together, and `app` is missing.
+- `updated_apps` lists apps whose program has a different build in the later recording.
+
 #### `compare_captures`
 
-Compare two sessions and identify differences.
+Compare two sessions and identify differences in hosts, protocols and ports.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|

@@ -1,4 +1,5 @@
 use fireshark_backend::case::{CaseManifest, CaseQuery, CaseVerification};
+use fireshark_backend::changes::{ChangeList, ChangesQuery, Recording, changes};
 use fireshark_backend::history::{History, HistoryQuery, history};
 use fireshark_backend::index::{AuditPage, Index, Segment};
 use fireshark_backend::services::{ServiceList, ServiceQuery, services};
@@ -683,6 +684,27 @@ impl FiresharkMcpServer {
     }
 
     #[tool(
+        description = "What does each app do differently in the second of two recordings: new servers, servers that worked and now fail, much more data sent, first unencrypted web requests. Each change has a sentence and its packets in both sessions. Read limits before drawing conclusions, and apps_only_after for apps without a comparison. Use compare_captures for plain differences in hosts, protocols and ports.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_changes(
+        &self,
+        Parameters(request): Parameters<ChangesRequest>,
+    ) -> Result<Json<ChangeList>, ErrorData> {
+        let before = self.tools.acquire_capture(&request.session_id_before);
+        let before = before.await.map_err(tool_error)?;
+        let after = self.tools.acquire_capture(&request.session_id_after);
+        let after = after.await.map_err(tool_error)?;
+        tokio::task::spawn_blocking(move || {
+            let [before, after] = [before, after].map(|c| Recording::from_capture(&c));
+            changes(&before, &after, &request.query)
+        })
+        .await
+        .map(Json)
+        .map_err(|e| ErrorData::internal_error(e.to_string(), None))
+    }
+
+    #[tool(
         description = "Get reassembled stream payload via tshark",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -1015,6 +1037,16 @@ struct GetStreamRequest {
 struct CompareCapturesRequest {
     session_id_a: String,
     session_id_b: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+struct ChangesRequest {
+    /// Session with the earlier recording.
+    session_id_before: String,
+    /// Session with the later recording.
+    session_id_after: String,
+    #[serde(flatten)]
+    query: ChangesQuery,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
