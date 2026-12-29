@@ -215,7 +215,7 @@ MCP client
 
 ### fireshark-cli
 
-**Responsibility:** Thin CLI binary (`fireshark`) with 9 subcommands: `summary`, `detail`, `stats`, `issues`, `audit`, `follow`, `diff`, `search`, `certificates`. Supports `--json` flag on `summary`, `detail`, `stats`, `issues`, `audit`, `search`, `certificates` for JSONL output. All presentation logic (color, formatting, hex dump) is confined here.
+**Responsibility:** Thin CLI binary (`fireshark`) with 9 subcommands: `summary`, `detail`, `stats`, `issues`, `audit`, `follow`, `diff`, `search`, `certificates`. A hidden tenth, `browse`, serves the Mac app. Supports `--json` flag on `summary`, `detail`, `stats`, `issues`, `audit`, `search`, `certificates` for JSONL output. All presentation logic (color, formatting, hex dump) is confined here.
 
 **Modules:**
 
@@ -223,7 +223,7 @@ MCP client
 |--------|---------|
 | `summary.rs` | Packet listing with optional display filter, protocol coloring |
 | `detail.rs` | Single-packet layer tree + hex dump, or JSON |
-| `fields.rs` | Labeled layer fields for `detail --json` and the Mac viewer |
+| `fields.rs` | Labeled layer fields for `detail --json` and `browse` |
 | `follow.rs` | Follow stream: all packets in a TCP/UDP conversation by stream ID |
 | `stats.rs` | Capture statistics: packets, streams, duration, protocols, endpoints |
 | `issues.rs` | Decode issue listing |
@@ -231,12 +231,13 @@ MCP client
 | `diff.rs` | Capture comparison: new/missing hosts, protocols, ports |
 | `search.rs` | Multi-criteria packet search (protocol, address, port, text, issues) |
 | `certificates.rs` | TLS certificate extraction via tshark |
+| `browse.rs` | Hidden `browse` command: one session per file for the Mac app, with JSON lines on standard input and output |
 | `hexdump.rs` | Color-coded hex dump using `LayerSpan` data |
 | `color.rs` | Protocol-to-ANSI-color mapping |
 
 **Depends on:** `fireshark-core`, `fireshark-file`, `fireshark-dissectors`, `fireshark-filter`, `fireshark-backend`, `fireshark-tshark`, `clap`, `colored`, `serde`, `serde_json`
 
-Note: the CLI does **not** depend on `fireshark-mcp`. The audit command uses `AuditEngine` from `fireshark-backend`.
+Note: the CLI does **not** depend on `fireshark-mcp`. The audit command uses `AuditEngine` from `fireshark-backend`, and `browse` uses its `Browser`. A `Browser` reads the capture once and keeps one small row per packet, so searching and sorting need no second read. It reads and decodes the selected packet from the file again.
 
 **Source:** `crates/fireshark-cli/src/main.rs`
 

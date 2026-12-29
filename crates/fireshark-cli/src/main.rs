@@ -5,6 +5,7 @@
 mod output;
 
 mod audit;
+mod browse;
 mod case;
 mod certificates;
 mod color;
@@ -28,7 +29,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use fireshark_backend::BackendKind;
+use fireshark_backend::{BackendKind, describe};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -56,6 +57,9 @@ enum Command {
     /// Export or verify an offline case against its original capture
     #[command(subcommand)]
     Case(case::CaseCommand),
+    /// Keep a capture open and answer requests from the Mac app on standard input
+    #[command(hide = true)]
+    Browse { path: PathBuf },
     /// List packets with color-coded protocol summary
     Summary {
         /// Path to a pcap or pcapng capture file
@@ -227,21 +231,6 @@ fn main() -> ExitCode {
     }
 }
 
-/// Join an error with its causes. Some errors already quote their cause.
-fn describe(error: &(dyn Error + 'static)) -> String {
-    let mut message = error.to_string();
-    let mut cause = error.source();
-    while let Some(error) = cause {
-        let text = error.to_string();
-        if !message.contains(&text) {
-            message.push_str(": ");
-            message.push_str(&text);
-        }
-        cause = error.source();
-    }
-    message
-}
-
 fn run() -> Result<(), Box<dyn Error>> {
     let cli = Cli::parse();
 
@@ -250,6 +239,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         Command::Index(args) => index::run(args)?,
         Command::History(args) => history::run(args)?,
         Command::Case(command) => command.run()?,
+        Command::Browse { path } => browse::run(&path)?,
         Command::Summary {
             path,
             filter,

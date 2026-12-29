@@ -4,8 +4,8 @@ mod build;
 mod query;
 pub use query::{ConnectionSummary, Gap, Hit, IndexQuery, SearchPage, Unavailable};
 
-use fireshark_core::{DecodedFrame, Frame, FrameDecoder, FrameOrigin, Layer};
-use fireshark_dissectors::CaptureDecoder;
+use crate::reread::{HELLO_LOOKBACK, decode_again};
+use fireshark_core::{DecodedFrame, Frame, FrameOrigin};
 use rusqlite::{Connection, OpenFlags};
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -20,8 +20,6 @@ const MAGIC: i64 = 0x4653484b;
 const CACHE: &str = "PRAGMA trusted_schema=OFF; PRAGMA temp_store=FILE; PRAGMA cache_size=-16384; PRAGMA mmap_size=0;";
 const MAX_SEGMENTS: usize = 1024;
 const MAX_FRAME: usize = 16 * 1024 * 1024;
-/// Earlier packets of a stream to read for a TLS hello that ends in this one.
-const HELLO_LOOKBACK: usize = 64;
 
 #[derive(Debug, Error)]
 pub enum IndexError {
@@ -273,16 +271,7 @@ impl Index {
             return Err(IndexError::Stale(segment));
         }
         let (packet, stream, frame) = self.read_frame(s, number, &mut file)?;
-        let mut decoder = CaptureDecoder::default();
-        let mut decoded = decoder
-            .decode(&frame)
-            .map_err(|_| IndexError::Invalid("frame no longer decodes"))?;
-        // A segment without a protocol of its own may complete a split hello,
-        // and so may its start if the segments were recorded out of order.
-        if decoded.tcp_payload().is_some()
-            && (decoded.hello_part().is_some()
-                || matches!(decoded.layers().last(), Some(Layer::Tcp(_))))
-        {
+        let decoded = decode_again(&frame, || -> Result<_> {
             let mut earlier = self
                 .db
                 .prepare(
@@ -295,15 +284,12 @@ impl Index {
                 )?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             earlier.reverse();
-            let mut decoder = CaptureDecoder::default();
-            for number in earlier {
-                let (_, _, frame) = self.read_frame(s, number, &mut file)?;
-                let _ = decoder.decode(&frame);
-            }
-            decoded = decoder
-                .decode(&frame)
-                .map_err(|_| IndexError::Invalid("frame no longer decodes"))?;
-        }
+            earlier
+                .into_iter()
+                .map(|number| Ok(self.read_frame(s, number, &mut file)?.2))
+                .collect()
+        })?
+        .map_err(|_| IndexError::Invalid("frame no longer decodes"))?;
         s.check()?;
         Ok((
             packet,

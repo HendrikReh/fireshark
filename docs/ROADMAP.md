@@ -103,7 +103,11 @@ These checks were planned as v1.0 release gates. They now decide when the experi
 
 ## v1.1 through v2.0 — Investigation and review
 
-**v1.1** builds on the [offline viewer](../apps/Fireshark/README.md), which already shows packet lists, decoded packet details, filters and a saved appearance. After the Swift interoperability test, bundle a local MCP helper and manage its lifetime. Keep a session open for the selected file. Page through results, report progress, support cancellation and recover from expiry or a helper restart. The timeline and menu bar work shows coverage, loss and retention. Keep evidence links accessible by keyboard.
+**v1.1** builds on the [offline viewer](../apps/Fireshark/README.md), which already shows packet lists, decoded packet details, filters and a saved appearance.
+
+- **Done:** Keep a session open for the selected file, page through whole captures, report progress, support cancellation and recover from a helper restart. The app uses its own command, `fireshark browse`, instead of a bundled MCP server. Search and packet details use the same Rust code as the CLI and MCP.
+
+The timeline and menu bar work shows coverage, loss and retention. Keep evidence links accessible by keyboard.
 
 **v1.2** compares matched windows around app updates. Show first-seen destinations, directional volume changes, failures and observable DNS, connection and TLS timings. Cite frames, coverage and competing explanations. Require scoped reads, redaction and denial tests before offering **Ask Fireshark**. With persistent sessions and explicit opt-in, use Apple Foundation Models on supported Macs. Treat packet strings as untrusted. Limit the assistant to approved case queries, cite evidence for every claim and separate observations from inferences. Keep ordinary queries available with the model disabled or unavailable.
 

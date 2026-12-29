@@ -96,7 +96,7 @@ struct AboutView: View {
         }
         .padding(24)
         .frame(width: 480)
-        .task { info.decoder = try? await Capture.helperVersion(cli) }
+        .task { info.decoder = try? await CaptureSession.helperVersion(cli) }
         .sheet(isPresented: $showingLicense) { LicenseView() }
     }
 }

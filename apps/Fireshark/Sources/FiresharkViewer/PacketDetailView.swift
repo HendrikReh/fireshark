@@ -13,13 +13,17 @@ struct PacketDetailPane: View {
             case .loading:
                 ProgressView().controlSize(.small)
             case .failed(let reason):
-                ContentUnavailableView(
-                    "Unable to decode this packet", systemImage: "exclamationmark.triangle",
-                    description: Text(reason))
+                ContentUnavailableView {
+                    Label("Unable to decode this packet", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(reason)
+                } actions: {
+                    Button("Read File Again") { model.readAgain() }
+                }
             case .ready(let detail):
                 PacketDetailContent(model: model, detail: detail).id(detail.index)
                     // The previous packet stays up, dimmed, until the next is decoded.
-                    .opacity(detail.index == model.selection ? 1 : 0.4)
+                    .opacity(detail.index == model.selection?.id ? 1 : 0.4)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -59,14 +63,14 @@ private struct PacketDetailContent: View {
             Text("Packet \(detail.index)").font(.headline)
             Text(facts).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail).help(facts)
             Spacer()
-            if let packet = model.selectedPacket, packet.streamId != nil,
-                model.conversation != packet.streamId {
+            if let packet = model.selection, packet.streamId != nil,
+                model.query.conversation != packet.streamId {
                 Button("Show Conversation") { model.showConversation(of: packet) }
                     .help("Show only the packets exchanged between these endpoints")
             }
             Menu("Copy") {
-                Button("Copy Decoded Fields") { copy(detail.text) }
-                Button("Copy Bytes as Hex") { copy(detail.bytes) }
+                Button("Copy Decoded Fields") { copyText(detail.text) }
+                Button("Copy Bytes as Hex") { copyText(detail.bytes) }
             }
             .fixedSize()
         }

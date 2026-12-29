@@ -22,36 +22,38 @@ struct FilterBar: View {
         HStack(spacing: 10) {
             ScrollView(.horizontal) {
                 HStack(spacing: 6) {
-                    chip("All", count: capture.packets.count, color: nil, selected: model.protocolName == nil) {
-                        model.protocolName = nil
+                    chip("All", count: capture.packets, color: nil, selected: model.query.protocol == nil) {
+                        model.query.protocol = nil
                     }
-                    ForEach(model.protocols) { item in
-                        let selected = model.protocolName == item.name
+                    ForEach(capture.protocols) { item in
+                        let selected = model.query.protocol == item.name
                         chip(item.name, count: item.count, color: protocolColor(item.name), selected: selected) {
-                            model.protocolName = selected ? nil : item.name
+                            model.query.protocol = selected ? nil : item.name
                         }
                     }
-                    if model.issueCount > 0 {
-                        chip("Issues", count: model.issueCount, symbol: "exclamationmark.triangle.fill",
-                             color: .orange, selected: model.issuesOnly) { model.issuesOnly.toggle() }
+                    if capture.issues > 0 {
+                        chip("Issues", count: capture.issues, symbol: "exclamationmark.triangle.fill",
+                             color: .orange, selected: model.query.issuesOnly) { model.query.issuesOnly.toggle() }
                             .help("Show only packets that are truncated, malformed or fail a checksum")
                     }
                 }
                 .padding(.vertical, 1)
             }
             .scrollIndicators(.never)
-            if let address = model.address {
-                removable("Address \(address)", help: "Show packets from every address") { model.address = nil }
-            }
-            if let label = model.conversationLabel {
-                removable("Conversation \(label)", help: "Show packets from every conversation") {
-                    model.conversation = nil
+            if let address = model.query.address {
+                removable("Address \(address)", help: "Show packets from every address") {
+                    model.query.address = nil
                 }
             }
-            if model.isFiltered {
-                Text("\(model.rows.count.formatted()) of \(capture.packets.count.formatted())")
+            if model.query.conversation != nil, let label = model.conversationLabel {
+                removable("Conversation \(label)", help: "Show packets from every conversation") {
+                    model.query.conversation = nil
+                }
+            }
+            if model.query.isFiltered {
+                Text("\(model.total.formatted()) of \(capture.packets.formatted())")
                     .monospacedDigit().foregroundStyle(.secondary).fixedSize()
-                    .accessibilityLabel("\(model.rows.count) of \(capture.packets.count) packets match")
+                    .accessibilityLabel("\(model.total) of \(capture.packets) packets match")
                 Button("Clear Filters") { model.clearFilters() }.controlSize(.small).fixedSize()
             }
         }
@@ -93,17 +95,30 @@ struct FilterBar: View {
 
 /// Explains anything that makes the list incomplete.
 struct Notices: View {
+    @ObservedObject var model: ViewerModel
     let capture: Capture
     @ViewState private var showingWarnings = false
 
     var body: some View {
+        if model.stopped, model.opening == nil {
+            row("exclamationmark.triangle") {
+                Text("The decoder stopped. Filters and packets that are not loaded yet do not work.")
+                Button("Read File Again") { model.readAgain() }.controlSize(.small)
+            }
+        }
         if capture.truncated {
             row("info.circle") {
-                Text("Showing the first \(capture.packets.count.formatted()) packets. Filters search only these. "
+                Text("Showing the first \(capture.packets.formatted()) packets. Filters search only these. "
                     + "Use the fireshark command-line tool for the whole capture.")
             }
         }
-        let count = capture.diagnostics.warningCount
+        if let reason = capture.damage {
+            row("exclamationmark.triangle") {
+                Text("The file is damaged or incomplete. Only the packets before the damage are listed.")
+                    .help(reason)
+            }
+        }
+        let count = capture.skipped
         if count > 0 {
             row("exclamationmark.triangle") {
                 Text("\(counted(count, "frame")) could not be decoded and \(count == 1 ? "is" : "are") not listed.")
@@ -129,71 +144,25 @@ struct Notices: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Frames that could not be decoded").font(.headline)
             ScrollView {
-                Text(capture.diagnostics.warnings.joined(separator: "\n"))
+                Text(capture.warnings.joined(separator: "\n"))
                     .font(.callout.monospaced()).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if count > capture.diagnostics.warnings.count {
-                Text("Showing the first \(capture.diagnostics.warnings.count).").foregroundStyle(.secondary)
+            if count > capture.warnings.count {
+                Text("Showing the first \(capture.warnings.count).").foregroundStyle(.secondary)
             }
         }
         .padding().frame(width: 460, height: 240)
     }
 }
 
-struct PacketTable: View {
+struct PacketList: View {
     @ObservedObject var model: ViewerModel
-    @FocusState private var focused: Bool
 
     var body: some View {
-        Table(model.rows, selection: $model.selection, sortOrder: $model.order) {
-            TableColumn("No.", value: \.index) { Text("\($0.index)").monospacedDigit() }
-                .width(min: 40, ideal: 55, max: 80)
-            TableColumn("Time (UTC)", value: \.sortTime) { packet in
-                Text(time(packet)).monospacedDigit().help(packet.timestamp ?? "This frame has no timestamp")
-            }
-            .width(min: 95, ideal: model.spansDays ? 175 : 105)
-            TableColumn("Protocol", value: \.protocol) { packet in
-                HStack(spacing: 6) {
-                    Circle().fill(protocolColor(packet.protocol)).frame(width: 8, height: 8)
-                        .accessibilityHidden(true)
-                    Text(packet.protocol)
-                    if packet.hasIssues == true {
-                        Image(systemName: "exclamationmark.triangle.fill").font(.caption)
-                            .foregroundStyle(.orange).help("This packet has decode issues")
-                            .accessibilityLabel("Has decode issues")
-                    }
-                }
-            }
-            .width(min: 70, ideal: 85, max: 130)
-            TableColumn("Source", value: \.source, comparator: .localizedStandard) { endpoint($0.source) }
-                .width(min: 120, ideal: 155)
-            TableColumn("Destination", value: \.destination, comparator: .localizedStandard) {
-                endpoint($0.destination)
-            }
-            .width(min: 120, ideal: 155)
-            TableColumn("Bytes", value: \.length) { Text("\($0.length)").monospacedDigit() }
-                .width(min: 45, ideal: 60, max: 90)
-            TableColumn("Process", value: \.sortProcess, comparator: .localizedStandard) { packet in
-                let label = packet.frame?.process?.label
-                Text(label ?? "—")
-                    .foregroundStyle(packet.process == nil ? .secondary : .primary)
-                    .help(label ?? "This capture does not record a process for this packet")
-            }
-            .width(min: 80, ideal: 105)
-        }
-        // Arrow keys step through packets as soon as a capture opens.
-        .focused($focused)
-        .onAppear { focused = true }
-        .onChange(of: model.url) { focused = true }
-        // Stripes behind the empty message make it hard to read.
-        .alternatingRowBackgrounds(model.rows.isEmpty ? .disabled : .enabled)
-        .contextMenu(forSelectionType: Packet.ID.self) { ids in
-            if let packet = model.rows.first(where: { ids.contains($0.id) }) { menu(packet) }
-        }
-        .overlay {
-            if model.rows.isEmpty {
-                if model.isFiltered {
+        PacketTable(model: model).overlay {
+            if model.total == 0 {
+                if model.query.isFiltered {
                     ContentUnavailableView {
                         Label("No matching packets", systemImage: "line.3.horizontal.decrease.circle")
                     } description: {
@@ -209,34 +178,9 @@ struct PacketTable: View {
             }
         }
     }
-
-    private func time(_ packet: Packet) -> String {
-        guard let clock = packet.clock else { return "—" }
-        return model.spansDays ? "\(packet.day ?? "") \(clock)" : clock
-    }
-
-    private func endpoint(_ text: String) -> some View {
-        Text(text).monospacedDigit().lineLimit(1).truncationMode(.middle).help(text)
-    }
-
-    @ViewBuilder private func menu(_ packet: Packet) -> some View {
-        Button("Show Conversation") { model.showConversation(of: packet) }.disabled(packet.streamId == nil)
-        Button("Show Only \(packet.protocol)") { model.protocolName = packet.protocol }
-        // PPP link control frames have no addresses, and a Wi-Fi acknowledgment
-        // has only a destination.
-        let hasSource = !packet.source.isEmpty, hasDestination = !packet.destination.isEmpty
-        if hasSource || hasDestination {
-            Divider()
-            if hasSource { Button("Filter by \(packet.source)") { model.address = packet.source } }
-            if hasDestination { Button("Filter by \(packet.destination)") { model.address = packet.destination } }
-            Divider()
-            if hasSource { Button("Copy Source") { copy(packet.source) } }
-            if hasDestination { Button("Copy Destination") { copy(packet.destination) } }
-        }
-    }
 }
 
-@MainActor func copy(_ text: String) {
+@MainActor func copyText(_ text: String) {
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(text, forType: .string)
 }
