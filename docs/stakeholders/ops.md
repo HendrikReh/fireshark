@@ -128,14 +128,14 @@ Connect from any MCP-compatible client (e.g., Claude Desktop, an LLM agent) by w
 
 A session is created by calling `open_capture` with a file path. The server returns a `session_id` that must be passed to all subsequent queries. Sessions are closed explicitly with `close_capture` or automatically after 15 minutes of inactivity.
 
-### MCP Tool Families (34 tools)
+### MCP Tool Families (35 tools)
 
 | Family | Tools |
 |--------|-------|
 | Session | `open_capture`, `describe_capture`, `close_capture` |
 | Packet queries | `list_packets`, `get_packet`, `search_packets`, `list_decode_issues`, `summarize_protocols`, `top_endpoints` |
 | Streams | `list_streams`, `get_stream`, `get_stream_payload` |
-| Capture overview | `summarize_capture` |
+| Capture overview | `summarize_capture`, `list_services` |
 | Comparison | `compare_captures` |
 | Process history | `process_history` |
 | [Monitoring](../monitoring.md) | `start_monitor`, `monitor_status`, `stop_monitor`, `monitor_flows`, `packet_window`, `pin_incident`, `export_incident` |

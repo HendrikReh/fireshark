@@ -1,6 +1,7 @@
 use fireshark_backend::case::{CaseManifest, CaseQuery, CaseVerification};
 use fireshark_backend::history::{History, HistoryQuery, history};
 use fireshark_backend::index::{AuditPage, Index, Segment};
+use fireshark_backend::services::{ServiceList, ServiceQuery, services};
 use rmcp::{
     ErrorData, Json, ServerHandler, ServiceExt,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
@@ -374,6 +375,26 @@ impl FiresharkMcpServer {
             .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
             .map(Json)
             .map_err(|e| ErrorData::invalid_params(e, None))
+    }
+
+    #[tool(
+        description = "Group a capture by service: which client talked to which server name, when, how much, and what failed. Each group lists its connections, DNS lookups and plaintext HTTP requests. Start here for an overview. Names with source dns are inferred.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_services(
+        &self,
+        Parameters(request): Parameters<ServicesRequest>,
+    ) -> Result<Json<ServiceList>, ErrorData> {
+        let filter = parse_filter_opt(&request.filter)?;
+        let capture = self
+            .tools
+            .acquire_capture(&request.session_id)
+            .await
+            .map_err(tool_error)?;
+        tokio::task::spawn_blocking(move || services(&capture, &request.query, filter.as_ref()))
+            .await
+            .map(Json)
+            .map_err(|e| ErrorData::internal_error(e.to_string(), None))
     }
 
     #[tool(
@@ -873,6 +894,16 @@ struct HistoryRequest {
     session_id: String,
     #[serde(flatten)]
     query: HistoryQuery,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+struct ServicesRequest {
+    session_id: String,
+    /// Display filter. Keeps connections and lookups with a matching packet.
+    /// Their numbers cover all of their packets.
+    filter: Option<String>,
+    #[serde(flatten)]
+    query: ServiceQuery,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

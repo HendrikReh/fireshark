@@ -32,7 +32,7 @@ import Testing
     #expect(peer.serverInfo?.name == "fireshark-mcp")
 
     let tools = try await client.listTools().tools
-    #expect(tools.count == 34)
+    #expect(tools.count == 35)
     #expect(tools.allSatisfy { $0.outputSchema != nil && $0.annotations.readOnlyHint != nil })
     #expect(tools.first { $0.name == "process_history" }?.annotations.readOnlyHint == true)
     #expect(tools.first { $0.name == "start_monitor" }?.annotations.readOnlyHint == false)

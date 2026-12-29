@@ -21,6 +21,7 @@ mod json;
 mod monitor;
 mod render;
 mod search;
+mod services;
 mod stats;
 mod summary;
 
@@ -54,6 +55,8 @@ enum Command {
     Index(index::IndexCommand),
     /// Query offline process and application history with packet evidence
     History(history::HistoryArgs),
+    /// Group connections and DNS lookups by service, with failures
+    Services(services::ServicesArgs),
     /// Export or verify an offline case against its original capture
     #[command(subcommand)]
     Case(case::CaseCommand),
@@ -238,6 +241,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         Command::Monitor(action) => monitor::run(action)?,
         Command::Index(args) => index::run(args)?,
         Command::History(args) => history::run(args)?,
+        Command::Services(args) => services::run(args)?,
         Command::Case(command) => command.run()?,
         Command::Browse { path } => browse::run(&path)?,
         Command::Summary {

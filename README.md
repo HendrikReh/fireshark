@@ -19,7 +19,7 @@ Fireshark helps you inspect packet captures on your Mac, trace a connection to a
 
 The Mac app and all three command-line tools are signed with Developer ID and notarized by Apple. See the [viewer guide](apps/Fireshark/README.md) for a local build and the [checksums](https://github.com/HendrikReh/fireshark/releases/download/v1.0.3/SHA256SUMS) for both downloads. The viewer previews up to 10,000 decoded packets. Live recording is [experimental](docs/monitoring.md): it matched `tcpdump` in tests on one Mac, but sleep and wake have not been tested.
 
-The [MCP server](docs/references/mcp-server.md) supports modern discovery and older clients, with output schemas and side-effect hints for all 34 tools.
+The [MCP server](docs/references/mcp-server.md) supports modern discovery and older clients, with output schemas and side-effect hints for all 35 tools.
 
 ## Table of Contents
 
@@ -139,6 +139,7 @@ tshark --version   # must be >= 3.0.0
 - **IPv6 extension headers** — Hop-by-Hop, Routing, Fragment, and Destination Options headers are skipped to reach transport; AH/ESP stop the walk (IPsec not decoded)
 - **TLS handshake analysis** — heuristic dispatch on any TCP port, SNI extraction, cipher suites, ALPN, supported versions, signature algorithms, key share groups
 - **DNS response parsing** — A, AAAA, CNAME, MX, NS, PTR, SOA, SRV and TXT answers with typed answer data; RFC 1035 compression pointer following with loop detection
+- **Groups by service** — `fireshark services` lists connections with the DNS lookups before them under the name of the server, and shows what was refused, unreachable or not answered
 - **Stream tracking** — TCP/UDP conversation tracking with canonical 5-tuple keys, stream IDs, and per-stream statistics
 - **Color-coded CLI** — Wireshark-style protocol coloring in summary output
 - **Packet detail view** — decoded layer tree with color-coded hex dump (`fireshark detail`)
@@ -149,7 +150,7 @@ tshark --version   # must be >= 3.0.0
 - **Display filters** — Wireshark-style expression language (`-f "tcp and port 443"`, `tcp.stream == 0`) with string operators (`contains`, `matches` for regex); misspelled field names are rejected
 - **JSON export** — `--json` flag on `summary`, `detail`, `stats`, `issues`, `audit`, `search`, `certificates` for JSONL output (one JSON object per line, no color codes)
 - **Capture comparison** — `fireshark diff <file1> <file2>` shows new/missing hosts, protocols, and ports between two captures
-- **MCP server** — offline capture analysis for LLM-driven workflows and security audits with 34 tools across sessions, packets, streams, audit, comparison, and TLS
+- **MCP server** — offline capture analysis for LLM-driven workflows and security audits with 35 tools across sessions, packets, streams, audit, comparison, and TLS
 - **Fuzz testing** — cargo-fuzz infrastructure with two fuzz targets
 
 ## Quick Start
@@ -344,10 +345,10 @@ Shows a decoded layer tree with field values and a color-coded hex dump where ea
 | `fireshark-filter` | Display filter language: lexer, parser, evaluator (including `tcp.stream`/`udp.stream`, `contains`/`matches` string operators) |
 | `fireshark-monitor` | Shared worker, flow history and encrypted packet recording |
 | `fireshark-collector` | Isolated macOS libpcap helper |
-| `fireshark-cli` | 13 CLI commands including `monitor`, `index`, `history`, `case`, `summary`, `detail`, `stats`, `issues`, `audit`, `follow`, `diff`, `search`, `certificates` |
+| `fireshark-cli` | 14 CLI commands including `monitor`, `index`, `history`, `services`, `case`, `summary`, `detail`, `stats`, `issues`, `audit`, `follow`, `diff`, `search`, `certificates` |
 | `fireshark-backend` | Backend abstraction, `AnalyzedCapture`, `AuditEngine`, native pipeline and tshark subprocess adapters |
 | `fireshark-tshark` | tshark subprocess discovery, execution, and output normalization |
-| `fireshark-mcp` | MCP server (34 tools) for LLM-driven capture analysis, security audits, stream reassembly, certificate extraction, finding escalation, and capture comparison |
+| `fireshark-mcp` | MCP server (35 tools) for LLM-driven capture analysis, security audits, stream reassembly, certificate extraction, finding escalation, and capture comparison |
 
 Other directories:
 
@@ -369,7 +370,7 @@ cargo run -p fireshark-mcp
 | Session | `open_capture`, `describe_capture`, `close_capture` |
 | Packet queries | `list_packets`, `get_packet`, `search_packets`, `list_decode_issues`, `summarize_protocols`, `top_endpoints` |
 | Streams | `list_streams`, `get_stream`, `get_stream_payload` |
-| Capture overview | `summarize_capture` |
+| Capture overview | `summarize_capture`, `list_services` |
 | Comparison | `compare_captures` |
 | Process history | `process_history` |
 | [Monitoring](docs/monitoring.md) | `start_monitor`, `monitor_status`, `stop_monitor`, `monitor_flows`, `packet_window`, `pin_incident`, `export_incident` |
@@ -448,7 +449,7 @@ A typical analysis session through MCP:
 
 | Surface | Packet limit | Behavior |
 |---------|-------------|----------|
-| `summary`, `detail`, `stats`, `issues`, `follow`, `search` | None -- streaming | Processes any capture size |
+| `summary`, `detail`, `stats`, `issues`, `follow`, `search`, `services` | None -- streaming | Processes any capture size |
 | `audit`, `case`, `history` | 100,000 (configurable via `--max-packets`) | Rejects capture if exceeded |
 | `index` and disk-backed MCP tools | 1–1,024 sources, 16 MiB per frame | Query pages up to 1,000 rows |
 | In-memory MCP sessions | 100,000 (configurable via `max_packets` parameter in `open_capture`) | Rejects capture if exceeded |
@@ -529,7 +530,7 @@ Detailed documentation by audience:
 | [Tester Guide](docs/stakeholders/tester.md) | Test architecture, fixtures, coverage by crate, fuzz workflow |
 | [DevOps Guide](docs/stakeholders/devops.md) | CI pipeline, release checklist, dependency inventory |
 | [Ops Guide](docs/stakeholders/ops.md) | Deployment, MCP server operation, runtime requirements, troubleshooting |
-| [MCP Server Reference](docs/references/mcp-server.md) | MCP installation, all 34 tools with parameters, example workflow |
+| [MCP Server Reference](docs/references/mcp-server.md) | MCP installation, all 35 tools with parameters, example workflow |
 | [CLI / MCP Feature Parity](docs/references/feature-parity.md) | Side-by-side comparison of CLI and MCP capabilities |
 | [RFC Compliance Audit](docs/references/rfc-compliance-audit.md) | Canonical RFC-level protocol compliance audit summary and source list |
 | [Roadmap](docs/ROADMAP.md) | Version history, planned features, current metrics |

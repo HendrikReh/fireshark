@@ -323,6 +323,64 @@ intervals between the merged timestamp ranges of available segments.
 These intervals alone cannot distinguish quiet traffic from missing capture.
 Drop reports, skipped frames and absent clocks are separate evidence limits.
 
+### Group a capture by service
+
+`fireshark services` shows which servers a capture is about, and what failed.
+Each group holds the connections to one server name with the DNS lookups before
+them. Try it with the [synthetic example](../../fixtures/smoke/services.pcap).
+
+```bash
+fireshark services fixtures/smoke/services.pcap
+fireshark services fixtures/smoke/services.pcap --failures
+fireshark services fixtures/smoke/services.pcap --name api.example -f "tcp.port == 8443"
+fireshark services fixtures/smoke/services.pcap --sort bytes --limit 5 --json
+fireshark services fixtures/smoke/apple-history.pcapng --by app
+```
+
+```
+www.example
+  1 connection · 12 packets · 1048 bytes · 11.0 ms · from 2027-01-15T08:00:07.140Z
+  1 failed
+  HTTP     192.0.2.10:50010 → 198.51.100.100:80  12 packets · 1048 bytes · 11.0 ms · stream 12 · HTTP 404, 503
+           GET / → 200 · 1.0 ms
+           GET /missing → 404 · 2.0 ms
+           GET /broken → 503 · 2.0 ms
+           GET /unanswered → no response recorded
+```
+
+**Names.** The name comes from the TLS hello or the HTTP `Host` header if the
+client sent one. The first name in a connection counts. Otherwise Fireshark looks
+for DNS answers that gave the same client this address and were still valid. Such a
+name is marked as inferred. If several names fit, the IP address stays the title and
+the names are listed beside it. All addresses and ports of a name share one group,
+and names that differ, such as `www.example` and `api.example`, stay apart.
+
+**Lookups.** A lookup is listed with the connections of the same client to the name
+it asked for, whether it came before or after them. If there are none, it is listed
+with the next connection to an address from its answer. All other lookups are in
+"DNS lookups without a connection". ARP, ping and other packets without a connection
+are in "Other traffic". ICMP errors count to the connection that they quote.
+
+**Failures.** Fireshark reports only what the capture shows:
+
+- **connection refused**: the server answered the first TCP packet with a reset.
+- **no reply recorded**: a TCP connection or DNS query has no reply in the capture.
+  The reply may exist if the recording has gaps.
+- **unreachable**: an ICMP message said that the server cannot be reached.
+- **DNS** errors such as NXDOMAIN, and **HTTP** status codes from 400 to 599.
+
+A reset after a reply is shown as "reset later". Many programs close connections
+this way, so it is not a failure.
+
+**Selection.** With `-f`, a connection or lookup is listed if one of its packets
+matches. Its numbers still cover all its packets. Use `--offset` and `--limit` for
+more groups, and `--entry-offset` and `--entry-limit` for more connections in each
+group. `--by app` needs a capture with process data and uses the app that a helper
+worked for, if it was recorded.
+
+Requests inside TLS and QUIC are encrypted and not listed, and names in QUIC are not
+read. The command reads files of any size, but not live recordings.
+
 ### Investigate a process on macOS
 
 Use an existing Apple pcapng trace. The [synthetic example](../../fixtures/smoke/apple-history.pcapng)
@@ -1044,12 +1102,12 @@ Server: { status: "closed" }
 
 | Surface | Packet limit | Behavior |
 |---------|-------------|----------|
-| `summary`, `detail`, `stats`, `issues`, `follow` | None -- streaming | Processes any capture size |
+| `summary`, `detail`, `stats`, `issues`, `follow`, `services` | None -- streaming | Processes any capture size |
 | `audit`, `case` and `history` CLI commands | 100,000 (configurable via `--max-packets`) | Rejects capture if exceeded |
 | MCP `open_capture` | 100,000 (configurable via `max_packets` parameter) | Rejects capture if exceeded |
 | tshark backend | 1 GiB of tshark output | Reports an error if exceeded |
 
-The streaming CLI commands (`summary`, `detail`, `stats`, `issues`, `follow`) iterate packets one at a time and have no memory limit. The `audit`, `case` and `history` commands and MCP tools load all packets into memory for indexing and cross-referencing, so they enforce a configurable packet limit (default 100,000).
+The streaming CLI commands (`summary`, `detail`, `stats`, `issues`, `follow`) iterate packets one at a time and have no memory limit. `services` also reads one packet at a time and keeps only a summary of each connection. The `audit`, `case` and `history` commands and MCP tools load all packets into memory for indexing and cross-referencing, so they enforce a configurable packet limit (default 100,000).
 
 To analyze larger captures:
 

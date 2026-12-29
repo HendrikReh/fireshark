@@ -90,6 +90,16 @@ Available profiles: `security`, `dns`, `quality`. Omitting `--profile` runs all 
 
 Query [process and app history](../../docs/stakeholders/user.md#investigate-a-process-on-macos) with `fireshark history trace.pcapng --process TraceHelper --json`.
 
+### `services`
+
+List connections and their DNS lookups [by service](../../docs/stakeholders/user.md#group-a-capture-by-service), and show which of them failed.
+
+```bash
+fireshark services capture.pcap
+fireshark services capture.pcap --failures
+fireshark services capture.pcapng --by app --json
+```
+
 ### `case`
 
 Save metadata, queries and findings to a new manifest. Keep the original capture alongside it for [verification](../../docs/stakeholders/user.md#export-and-verify-an-offline-case).
@@ -127,6 +137,7 @@ fireshark audit capture.pcap --json
 | `follow.rs` | Follow stream command: packets by conversation ID |
 | `stats.rs` | Capture statistics: packets, streams, duration, protocols, endpoints |
 | `issues.rs` | Decode issue listing |
+| `services.rs` | Connections and DNS lookups by service or app |
 | `audit.rs` | Security audit heuristics |
 | `browse.rs` | Hidden `browse` command: one session per file for the Mac app |
 | `diff.rs` | Capture comparison: new/missing hosts, protocols, ports |
