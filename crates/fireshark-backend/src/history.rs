@@ -1,14 +1,14 @@
 //! Offline process history over one immutable capture snapshot.
-use std::collections::{BTreeMap, HashMap};
-use std::net::IpAddr;
+use std::collections::HashMap;
 use std::time::Duration;
 
 use fireshark_core::{
-    DecodedFrame, DnsAnswerData, FrameOrigin, HelloPart, Layer, PacketDirection, ProcessReference,
+    DecodedFrame, FrameOrigin, HelloPart, Layer, PacketDirection, ProcessReference,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::resolutions::{MAX_CANDIDATES, Resolutions};
 use crate::{AnalyzedCapture, ProcessIdentity};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
@@ -175,83 +175,23 @@ impl Coverage {
     }
 }
 
-const MAX_CANDIDATES: usize = 32;
-
-struct Resolution {
-    time: Duration,
-    candidate: DnsCandidate,
-}
-
-// Direction in the key is client -> answer address, independent of the resolver.
-// The table never supplies process identities.
-type DnsKey = (u32, u32, IpAddr, IpAddr);
-#[derive(Default)]
-struct DnsHistory(HashMap<DnsKey, BTreeMap<String, Resolution>>);
-
-impl DnsHistory {
-    fn observe(&mut self, frame: &DecodedFrame, o: &FrameOrigin) {
-        let Some((_, client, 17)) = frame.packet().transport_endpoints() else {
-            return;
-        };
-        let Some(Layer::Dns(dns)) = frame.packet().layers().last() else {
-            return;
-        };
-        let Some(time) = frame.frame().timestamp() else {
-            return;
-        };
-        if !dns.is_response || dns.rcode != 0 || o.metadata.direction == PacketDirection::Outbound {
-            return;
-        }
-        for answer in &dns.answers {
-            let address = match answer.data {
-                DnsAnswerData::A(v) => IpAddr::V4(v),
-                DnsAnswerData::Aaaa(v) => IpAddr::V6(v),
-                _ => continue,
-            };
-            let names = self
-                .0
-                .entry((o.section_id, o.interface_id, client.ip(), address))
-                .or_default();
-            names.insert(
-                answer.name.clone(),
-                Resolution {
-                    time,
-                    candidate: DnsCandidate {
-                        name: answer.name.clone(),
-                        address: address.to_string(),
-                        ttl_seconds: answer.ttl,
-                        frame_number: o.frame_number,
-                    },
-                },
-            );
-        }
-    }
-
-    fn candidates(&self, frame: &DecodedFrame, o: &FrameOrigin) -> Vec<DnsCandidate> {
-        let Some((src, dst, _)) = frame.packet().transport_endpoints() else {
-            return vec![];
-        };
-        let Some(now) = frame.frame().timestamp() else {
-            return vec![];
-        };
-        let (client, peer) = match o.metadata.direction {
-            PacketDirection::Inbound => (dst, src),
-            PacketDirection::Outbound => (src, dst),
-            PacketDirection::Unknown => return vec![],
-        };
-        let key = (o.section_id, o.interface_id, client.ip(), peer.ip());
-        self.0
-            .get(&key)
-            .into_iter()
-            .flat_map(|names| names.values())
-            .filter(|r| {
-                now.checked_sub(r.time)
-                    .is_some_and(|age| age.as_secs() < u64::from(r.candidate.ttl_seconds))
-            })
-            .take(MAX_CANDIDATES + 1)
-            .map(|r| r.candidate.clone())
-            .collect()
-    }
+fn dns_candidates(
+    resolutions: &Resolutions,
+    frame: &DecodedFrame,
+    o: &FrameOrigin,
+) -> Vec<DnsCandidate> {
+    let Some((src, dst, _)) = frame.packet().transport_endpoints() else {
+        return vec![];
+    };
+    let Some(now) = frame.frame().timestamp() else {
+        return vec![];
+    };
+    let (client, peer) = match o.metadata.direction {
+        PacketDirection::Inbound => (dst, src),
+        PacketDirection::Outbound => (src, dst),
+        PacketDirection::Unknown => return vec![],
+    };
+    resolutions.candidates(o, client.ip(), peer.ip(), now)
 }
 
 struct Group {
@@ -263,7 +203,7 @@ struct Group {
 }
 
 impl Group {
-    fn new(frame: &DecodedFrame, o: &FrameOrigin, dns: &DnsHistory) -> Self {
+    fn new(frame: &DecodedFrame, o: &FrameOrigin, dns: &Resolutions) -> Self {
         let m = &o.metadata;
         let summary = frame.summary();
         let transport = match frame.packet().transport_endpoints() {
@@ -271,7 +211,7 @@ impl Group {
             Some((_, _, 17)) => "UDP".to_owned(),
             _ => summary.protocol,
         };
-        let mut dns_candidates = dns.candidates(frame, o);
+        let mut dns_candidates = dns_candidates(dns, frame, o);
         let dns_candidates_truncated = dns_candidates.len() > MAX_CANDIDATES;
         dns_candidates.truncate(MAX_CANDIDATES);
         let row = Connection {
@@ -421,7 +361,7 @@ pub fn history(capture: &AnalyzedCapture, query: &HistoryQuery) -> Result<Histor
     };
     let offset = query.offset.unwrap_or_default();
     let limit = query.limit.unwrap_or(100).clamp(1, 1000);
-    let mut dns = DnsHistory::default();
+    let mut dns = Resolutions::default();
     let mut groups = Vec::new();
     let mut positions = HashMap::new();
     let mut total_connections = 0;
@@ -453,7 +393,9 @@ pub fn history(capture: &AnalyzedCapture, query: &HistoryQuery) -> Result<Histor
                 groups[i].observe(frame, o, index);
             }
         }
-        dns.observe(frame, o);
+        if o.metadata.direction != PacketDirection::Outbound {
+            dns.observe(frame, o, |_, answer| answer.name.clone());
+        }
     }
     Ok(History {
         source_sha256: source.sha256.clone(),

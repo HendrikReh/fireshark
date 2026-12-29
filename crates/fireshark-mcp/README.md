@@ -12,7 +12,7 @@ Exposes fireshark's capture analysis capabilities through the Model Context Prot
 cargo run -p fireshark-mcp
 ```
 
-Run `fireshark-mcp --version` to check the release. The server speaks MCP over stdin/stdout. It supports 2026-07-28 discovery and older initialization handshakes. All 34 tools advertise output schemas and side-effect hints. Use `just mcp-swift-test` on macOS 26+ to exercise the [offline Swift client](../../docs/references/mcp-server.md#generic-mcp-clients).
+Run `fireshark-mcp --version` to check the release. The server speaks MCP over stdin/stdout. It supports 2026-07-28 discovery and older initialization handshakes. All 35 tools advertise output schemas and side-effect hints. Use `just mcp-swift-test` on macOS 26+ to exercise the [offline Swift client](../../docs/references/mcp-server.md#generic-mcp-clients).
 
 ## Tools
 
@@ -52,6 +52,7 @@ Run `fireshark-mcp --version` to check the release. The server speaks MCP over s
 | Tool | Description |
 |------|-------------|
 | `summarize_capture` | Single-call capture summary: packets, streams, protocols, endpoints, timestamps, audit findings |
+| `list_services` | Connections, DNS lookups and plaintext HTTP requests [by service or app](../../docs/references/mcp-server.md#list_services), with failures |
 
 ### Offline Cases
 

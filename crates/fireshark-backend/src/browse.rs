@@ -560,7 +560,7 @@ fn ranks(texts: &[Arc<str>]) -> Vec<u32> {
 
 /// Compare like the Finder: numbers by value and letters without case, so that
 /// 10.0.0.9 comes before 10.0.0.10.
-fn natural(a: &str, b: &str) -> Ordering {
+pub(crate) fn natural(a: &str, b: &str) -> Ordering {
     let (mut a, mut b) = (a, b);
     loop {
         let (x, y) = (digits(a), digits(b));

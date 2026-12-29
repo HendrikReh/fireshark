@@ -11,6 +11,7 @@ The CLI and MCP server share the same monitoring worker. Only the optional macOS
 | Capture statistics | `stats` | `summarize_capture` + `summarize_protocols` + `top_endpoints` | Parity |
 | Decode issue listing | `issues` | `list_decode_issues` | Parity |
 | Process and app history | `history` | `process_history` | Parity |
+| Connections and lookups by service or app | `services` | `list_services` | Parity |
 | Disk-backed captures | `index` | `build_index`, `verify_index`, `query_index`, `index_packet`, `audit_index` | Parity |
 | Monitoring and retention | `monitor` | [Monitoring](mcp-server.md#monitoring) | CLI generates keys locally. MCP uses a fixed operator grant. |
 | Offline case handoff | `case export`, `case verify` | `export_case`, `verify_case` | Parity |
@@ -38,7 +39,7 @@ The CLI and MCP server share the same monitoring worker. Only the optional macOS
 
 ## Command Reference
 
-### CLI (13 commands)
+### CLI (14 commands)
 
 | Command | Purpose |
 |---------|---------|
@@ -50,20 +51,21 @@ The CLI and MCP server share the same monitoring worker. Only the optional macOS
 | `monitor` | Control authorized recording, inspect history and preserve incidents |
 | `index` | Build and verify disk-backed indexes, query and audit frames |
 | `history` | Query offline process and application observations |
+| `services` | Group connections and DNS lookups by service or app, with failures |
 | `case` | Export a JSON manifest or verify it against the original source |
 | `follow` | Follow a TCP/UDP stream (with optional reassembly) |
 | `diff` | Compare two capture files |
 | `search` | Multi-criteria packet search |
 | `certificates` | Extract TLS certificates (requires tshark) |
 
-### MCP (34 tools)
+### MCP (35 tools)
 
 | Family | Tools |
 |--------|-------|
 | Session | `open_capture`, `describe_capture`, `close_capture` |
 | Packet queries | `list_packets`, `get_packet`, `search_packets`, `list_decode_issues`, `summarize_protocols`, `top_endpoints` |
 | Streams | `list_streams`, `get_stream`, `get_stream_payload` |
-| Overview | `summarize_capture` |
+| Overview | `summarize_capture`, `list_services` |
 | Comparison | `compare_captures` |
 | Process history | `process_history` |
 | [Monitoring](../monitoring.md) | `start_monitor`, `monitor_status`, `stop_monitor`, `monitor_flows`, `packet_window`, `pin_incident`, `export_incident` |

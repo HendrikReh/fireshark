@@ -92,6 +92,21 @@ fn detail_escapes_dns_and_tls_names() {
     assert!(text.contains(r"SNI: \u{1b}xample.com"), "{text}");
 }
 
+#[test]
+fn services_escape_names_and_requests() {
+    let request = http(b"GET /\x1b[2J HTTP/1.1\r\nHost: x\x1b[31m.example\r\n\r\n");
+    let text = run(fireshark().arg("services").arg(request.path()));
+    assert!(text.contains("\nx\\u{1b}[31m.example"), "{text}");
+    assert!(text.contains(r"GET /\u{1b}[2J"), "{text}");
+
+    let dns = with_escape(
+        include_bytes!("../../../fixtures/bytes/ethernet_ipv4_udp_dns.bin"),
+        b"example",
+    );
+    let text = run(fireshark().arg("services").arg(dns.path()));
+    assert!(text.contains(r"A \u{1b}xample"), "{text}");
+}
+
 /// Commands that print what tshark reports, fed by a stand-in for tshark.
 #[cfg(unix)]
 mod tshark {

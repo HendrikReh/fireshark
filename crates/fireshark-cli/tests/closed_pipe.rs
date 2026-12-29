@@ -52,6 +52,8 @@ fn commands_stop_quietly_when_the_reader_leaves() {
         &["follow", "minimal.pcap", "0"],
         &["history", "apple-history.pcapng"],
         &["history", "apple-history.pcapng", "--json"],
+        &["services", "services.pcap"],
+        &["services", "services.pcap", "--json"],
         &["diff", "minimal.pcap", "ppa-synscan.pcapng"],
     ] {
         assert_eq!(

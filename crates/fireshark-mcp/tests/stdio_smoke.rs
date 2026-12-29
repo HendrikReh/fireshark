@@ -44,7 +44,7 @@ async fn discovery_and_legacy_handshakes_identify_fireshark() {
         assert_eq!(info.name, "fireshark-mcp");
         assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
         assert!(peer.capabilities.tools.is_some());
-        assert_eq!(client.list_all_tools().await.unwrap().len(), 34);
+        assert_eq!(client.list_all_tools().await.unwrap().len(), 35);
         client.cancel().await.unwrap();
     }
 }
@@ -335,6 +335,56 @@ async fn process_history_links_an_app_to_its_original_frames() {
     assert_eq!(
         detail["frame"]["effective_process"],
         row["effective_process"]
+    );
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn services_link_lookups_connections_and_failures() {
+    let path = support::repo_root().join("fixtures/smoke/services.pcap");
+    let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
+    let client = ().serve(transport).await.unwrap();
+    let opened = client
+        .call_tool(request("open_capture", serde_json::json!({"path":path})))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    let list = async |mut arguments: serde_json::Value| {
+        arguments["session_id"] = opened["session_id"].clone();
+        client.call_tool(request("list_services", arguments)).await
+    };
+    let page = list(serde_json::json!({"offset":1,"limit":1,"entry_limit":3}))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(page["packets"], 79);
+    assert_eq!(page["total_groups"], 12);
+    let api = &page["groups"][0];
+    assert_eq!(api["name"], "api.example");
+    assert_eq!(
+        (&api["total_entries"], &api["packets"]),
+        (&6.into(), &27.into())
+    );
+    assert_eq!(api["entries"].as_array().unwrap().len(), 3);
+    assert_eq!(api["entries"][2]["name_source"], "tls");
+
+    let failed = list(serde_json::json!({"failures":true,"filter":"http"}))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(failed["total_groups"], 1);
+    let web = &failed["groups"][0]["entries"][0];
+    assert_eq!(
+        web["failures"],
+        serde_json::json!([{"kind":"http_error","detail":"404, 503"}])
+    );
+    assert!(
+        list(serde_json::json!({"filter":"tcp.nonsense == 1"}))
+            .await
+            .is_err()
     );
     client.cancel().await.unwrap();
 }

@@ -21,7 +21,9 @@ pub mod index;
 mod native;
 pub mod reassembly;
 mod reread;
+mod resolutions;
 mod search;
+pub mod services;
 mod tshark;
 
 pub use analysis::{AnalysisError, AnalyzedCapture, DEFAULT_MAX_PACKETS};

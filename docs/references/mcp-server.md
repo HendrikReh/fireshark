@@ -1,6 +1,6 @@
 # Fireshark MCP Server Reference
 
-Complete reference for the fireshark MCP server — installation, configuration, and all 34 tools.
+Complete reference for the fireshark MCP server — installation, configuration, and all 35 tools.
 
 ## Table of Contents
 
@@ -10,12 +10,12 @@ Complete reference for the fireshark MCP server — installation, configuration,
   - [Codex](#codex)
   - [Generic MCP Clients](#generic-mcp-clients)
 - [Server Constraints](#server-constraints)
-- [Tools Reference (34 tools)](#tools-reference-34-tools)
+- [Tools Reference (35 tools)](#tools-reference-35-tools)
   - [Monitoring](#monitoring) — recording controls, flow history and incident windows
   - [Session Management](#session-management) — `open_capture`, `describe_capture`, `close_capture`
   - [Packet Queries](#packet-queries) — `list_packets`, `get_packet`, `search_packets`, `list_decode_issues`, `summarize_protocols`, `top_endpoints`
   - [Streams](#streams) — `list_streams`, `get_stream`
-  - [Capture Overview](#capture-overview) — `summarize_capture`
+  - [Capture Overview](#capture-overview) — `summarize_capture`, `list_services`
   - [Security Audit](#security-audit) — `audit_capture`, `list_findings`, `explain_finding`, `escalate_finding`
   - [Disk-backed captures](#disk-backed-captures) — `build_index`, `verify_index`, `query_index`, `index_packet`, `audit_index`
   - [Process History](#process-history) — `process_history`
@@ -75,7 +75,7 @@ Add to your Codex MCP configuration:
 
 Launch `fireshark-mcp` as a local subprocess with separate stdin and stdout pipes. The server reports `fireshark-mcp` and the workspace version. Use the SDK's `server/discover` negotiation for 2026-07-28. Older clients use `initialize` and `notifications/initialized`. The stdio tests cover 2025-03-26 and 2025-11-25 as well as discovery. Keep the subprocess alive until you close your capture sessions.
 
-All 34 tools advertise an `outputSchema` for their structured JSON results. Annotations describe side effects. Opening and closing sessions, escalating findings, building indexes, starting or stopping recording, pinning and exporting incidents change state. Only `start_monitor` can start collecting from a live source. `export_case` returns the manifest in memory. A read-only tool can still expose sensitive data. Hints never grant access or replace the server's checks.
+All 35 tools advertise an `outputSchema` for their structured JSON results. Annotations describe side effects. Opening and closing sessions, escalating findings, building indexes, starting or stopping recording, pinning and exporting incidents change state. Only `start_monitor` can start collecting from a live source. `export_case` returns the manifest in memory. A read-only tool can still expose sensitive data. Hints never grant access or replace the server's checks.
 
 On macOS 26 with Swift 6.2.3 or newer, run `just mcp-swift-test` from the repository root. The [Swift MCP 1.0 client test](../../tests/SwiftMCP/Tests/InteropTests/InteropTests.swift) uses the nine-frame synthetic capture, verifies denied monitoring, requests a page, follows effective process evidence to frames 3, 5 and 6, and closes the session. Initial builds fetch the locked packages. The test needs no model, capture privileges or live traffic.
 
@@ -90,7 +90,7 @@ On macOS 26 with Swift 6.2.3 or newer, run `just mcp-swift-test` from the reposi
 | Idle timeout | 15 minutes per session |
 | Page size | 1,000 results maximum per paginated response |
 
-## Tools Reference (34 tools)
+## Tools Reference (35 tools)
 
 ### Monitoring
 
@@ -267,6 +267,30 @@ Comprehensive single-call capture summary.
 | `session_id` | string | yes | Session ID |
 
 Returns: packet_count, stream_count, first/last timestamps, duration, protocol distribution, top endpoints, finding count
+
+#### `list_services`
+
+Group connections with their DNS lookups by the name of the server, or by app. Use it to see what a capture is about before you look at packets.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `session_id` | string | yes | Session ID |
+| `by` | string | no | `"service"` (default) or `"app"`. Apps need a capture with process data, see `has_apps` in the result. |
+| `sort` | string | no | `"first"` (default), `"name"`, `"bytes"` or `"duration"` |
+| `failures` | boolean | no | Keep only connections and lookups that failed |
+| `name` | string | no | Keep only the group with this name, ignoring case |
+| `filter` | string | no | Display filter. Keeps connections and lookups with a matching packet. |
+| `offset`, `limit` | integer | no | Page of groups. The default limit is 50, the maximum 1,000. |
+| `entry_offset`, `entry_limit` | integer | no | Page of entries in each group. The default limit is 10, the maximum 1,000. |
+
+Returns: `packets`, `skipped_frames`, `has_apps`, `total_groups` and `groups`. Each group has a `name`, a `kind` (`service`, `address`, `lookups`, `other`, `app` or `unknown_app`), counts and times, and its `entries`: connections, lookups and other traffic.
+
+- `name_source` is `tls` or `http` if the client sent the name, and `dns` if it is inferred. `inferred` marks groups whose name rests only on DNS. `candidates` lists the names if DNS gave several for an address.
+- The numbers of an entry cover all its packets, also with a filter. The numbers of a group cover the entries that the filter or `failures` keeps, on all pages.
+- `failures` holds `refused`, `no_reply`, `unreachable`, `dns_error` and `http_error`. `no_reply` means that the capture has no reply. `reset` marks a reset after a reply, which is not a failure.
+- Use `stream_id` with `get_stream` and `first_packet_index` with `get_packet`.
+
+The [user guide](../stakeholders/user.md#group-a-capture-by-service) explains how names are found.
 
 ### Security Audit
 
