@@ -219,3 +219,24 @@ fn get_stream_returns_packets_for_stream() {
     assert_eq!(stream.id, 0);
     assert!(!packets.is_empty());
 }
+
+#[test]
+fn search_text_finds_the_recorded_process() {
+    use fireshark_mcp::query::{PacketSearch, search_packets};
+
+    let fixture = support::repo_root().join("fixtures/smoke/apple-history.pcapng");
+    let capture = AnalyzedCapture::open(fixture).unwrap();
+    let search = PacketSearch {
+        text: Some("tracehelper"),
+        ..PacketSearch::default()
+    };
+    let indexes = |offset, limit| {
+        search_packets(&capture, &search, offset, limit, None)
+            .iter()
+            .map(|packet| packet.index)
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(indexes(0, 100), [2, 4, 5]);
+    assert_eq!(indexes(1, 1), [4]);
+}

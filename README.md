@@ -145,7 +145,7 @@ tshark --version   # must be >= 3.0.0
 - **Follow stream** — `fireshark follow` shows all packets in a conversation by stream ID, with `--payload` for reassembled TCP payload hex dump and `--http` for HTTP request/response (requires tshark backend)
 - **Stream reassembly** — tshark-backed TCP stream reassembly via `follow --payload` and `follow --http`
 - **TLS certificate extraction** — `fireshark certificates` CLI command and `get_certificates` MCP tool extract subject CN, SAN DNS names from TLS handshakes (requires tshark)
-- **Multi-criteria search** — `fireshark search` with `--protocol`, `--source`, `--destination`, `--port`, `--text`, `--has-issues` flags, combinable with display filters
+- **Multi-criteria search** — `fireshark search` with `--protocol`, `--source`, `--destination`, `--port`, `--text`, `--has-issues` flags, combinable with display filters. `--text` also finds packets by process name in Apple captures
 - **Display filters** — Wireshark-style expression language (`-f "tcp and port 443"`, `tcp.stream == 0`) with string operators (`contains`, `matches` for regex); misspelled field names are rejected
 - **JSON export** — `--json` flag on `summary`, `detail`, `stats`, `issues`, `audit`, `search`, `certificates` for JSONL output (one JSON object per line, no color codes)
 - **Capture comparison** — `fireshark diff <file1> <file2>` shows new/missing hosts, protocols, and ports between two captures
@@ -210,7 +210,7 @@ cargo run -p fireshark-cli -- case verify your-capture.pcap case.json
 # Multi-criteria search (combinable flags)
 cargo run -p fireshark-cli -- search your-capture.pcap --protocol TCP --port 443
 cargo run -p fireshark-cli -- search your-capture.pcap --source 192.168.1.0 --has-issues
-cargo run -p fireshark-cli -- search your-capture.pcap --text "example.com"
+cargo run -p fireshark-cli -- search fixtures/smoke/apple-history.pcapng --text Resolver
 
 # TLS certificate extraction (requires tshark)
 cargo run -p fireshark-cli -- certificates your-capture.pcap

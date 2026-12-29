@@ -187,7 +187,7 @@ Multi-field packet search with optional display filter.
 | `source` | string | no | Source address filter |
 | `destination` | string | no | Destination address filter |
 | `port` | integer | no | Port number (matches src or dst) |
-| `text` | string | no | Free-text search across fields |
+| `text` | string | no | Part of a protocol, address, layer name or [process name](../stakeholders/user.md#investigate-a-process-on-macos), ignoring case. For DNS names use `filter` |
 | `has_issues` | boolean | no | Filter by decode issue presence |
 | `filter` | string | no | Display filter expression |
 

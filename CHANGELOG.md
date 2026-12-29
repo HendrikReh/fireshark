@@ -6,7 +6,9 @@ Versions that are missing here, such as 0.6 or 0.10, were never published. Their
 
 ## Unreleased
 
-No changes yet.
+### Added
+
+- `search --text` and the MCP tool `search_packets` also find packets by the name of the recorded process, as the Mac app does.
 
 ## [1.0.3] - 2026-12-26
 
