@@ -405,6 +405,9 @@ log.chatter.example no longer works for Chatter: connection refused
 Open the packets with `fireshark follow` and the stream number, or
 `fireshark detail` and the frame number, in the file that the line names.
 
+The [Mac app](../../apps/Fireshark/README.md#see-what-changed) shows the same changes in
+its **Changes** view and opens the packets behind each one.
+
 **Recording with app names.** The apps are known only if the recording names
 processes. macOS can do that with administrator rights:
 

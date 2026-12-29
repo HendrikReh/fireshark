@@ -26,11 +26,12 @@ pub struct Options {
     pub failures: bool,
 }
 
-/// One entry, or all entries in its group if `by` is set.
-#[derive(Debug, Clone, Copy, Deserialize)]
+/// The entries that some packets belong to, or their whole groups if `by` is set.
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Scope {
-    pub entry: usize,
+    /// Numbers of packets, one for each entry.
+    pub packets: Vec<u32>,
     pub by: Option<GroupBy>,
 }
 
@@ -47,7 +48,7 @@ pub struct Summary {
     pub first: Option<String>,
     pub last: Option<String>,
     pub span_ms: f64,
-    /// Where the entries that the caller asked for are.
+    /// Where the entries of the packets that the caller asked for are.
     pub places: Vec<Option<Place>>,
 }
 
@@ -63,9 +64,9 @@ pub struct Place {
 /// A group as `fireshark services` describes it, with its place in time.
 #[derive(Debug, Clone, Serialize)]
 pub struct GroupRow {
-    /// Its first entry in the file, whatever the filter. It stands for the group
-    /// in a [`Scope`] and in later lists.
-    pub id: usize,
+    /// Number of its first packet in the file, whatever the filter. It stands
+    /// for the group in later lists.
+    pub id: u64,
     pub name: String,
     pub kind: GroupKind,
     pub inferred: bool,
@@ -87,7 +88,6 @@ pub struct GroupRow {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct EntryRow {
-    pub id: usize,
     /// Milliseconds from the first bar.
     pub start_ms: Option<f64>,
     #[serde(flatten)]
@@ -104,8 +104,9 @@ pub(super) struct Grouped {
 
 impl Browser {
     /// Group what the packets of the current list belong to. [`Self::groups`]
-    /// and [`Self::entries`] read from it until the next call.
-    pub fn services(&mut self, options: &Options, locate: &[usize]) -> Summary {
+    /// and [`Self::entries`] read from it until the next call. `locate` has the
+    /// numbers of packets whose entries to find in it.
+    pub fn services(&mut self, options: &Options, locate: &[u32]) -> Summary {
         let selected = (self.list.len() < self.rows.len()).then(|| {
             let mut selected = vec![false; self.entries.len()];
             for &at in &self.list {
@@ -152,7 +153,7 @@ impl Browser {
             .filter_map(|group| {
                 let first = *group.entries.first()?;
                 Some(GroupRow {
-                    id: homes[first] as usize,
+                    id: self.entries.describe(homes[first] as usize)?.first_frame,
                     name: group.name.clone(),
                     kind: group.kind,
                     inferred: group.inferred,
@@ -182,7 +183,6 @@ impl Browser {
                 let entry = self.entries.describe(id)?;
                 let start = self.grouped.time.zip(entry.first);
                 Some(EntryRow {
-                    id,
                     start_ms: start.map(|((zero, _), first)| since(zero, first)),
                     entry,
                 })
@@ -190,7 +190,7 @@ impl Browser {
             .collect()
     }
 
-    /// The ID of the group of each entry. Filters do not change it.
+    /// The first entry in the group of each entry. Filters do not change it.
     pub(super) fn homes(&self, by: GroupBy) -> &[u32] {
         let homes = match by {
             GroupBy::Service => &self.homes[0],
@@ -203,22 +203,17 @@ impl Browser {
             };
             let mut homes = vec![0; self.entries.len()];
             for group in self.entries.arrange(&query, None) {
-                let id = group.entries.iter().min().map_or(0, |&id| id as u32);
+                let first = group.entries.iter().min().map_or(0, |&at| at as u32);
                 for entry in group.entries {
-                    homes[entry] = id;
+                    homes[entry] = first;
                 }
             }
             homes
         })
     }
 
-    fn places(
-        &self,
-        groups: &[ArrangedGroup],
-        by: GroupBy,
-        entries: &[usize],
-    ) -> Vec<Option<Place>> {
-        if entries.is_empty() {
+    fn places(&self, groups: &[ArrangedGroup], by: GroupBy, packets: &[u32]) -> Vec<Option<Place>> {
+        if packets.is_empty() {
             return Vec::new();
         }
         let homes = self.homes(by);
@@ -227,16 +222,17 @@ impl Browser {
             .enumerate()
             .filter_map(|(at, group)| Some((homes[*group.entries.first()?], at)))
             .collect();
-        let place = |entry: &usize| {
-            let group = *listed.get(homes.get(*entry)?)?;
+        let place = |&number: &u32| {
+            let entry = self.rows[self.at(number)?].entry;
+            let group = *listed.get(&homes[entry as usize])?;
             let all = &groups[group].entries;
             Some(Place {
                 group,
                 entries: all.len(),
-                entry: all.iter().position(|at| at == entry),
+                entry: all.iter().position(|&at| at == entry as usize),
             })
         };
-        entries.iter().map(place).collect()
+        packets.iter().map(place).collect()
     }
 
     /// Join the times of the entries, which are sorted by their start.

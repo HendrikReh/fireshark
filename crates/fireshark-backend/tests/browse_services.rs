@@ -35,6 +35,10 @@ fn position(groups: &[GroupRow], name: &str) -> usize {
     groups.iter().position(|g| g.name == name).unwrap()
 }
 
+fn first_packet(row: &EntryRow) -> u32 {
+    row.entry.first_frame as u32
+}
+
 fn numbers(browser: &mut Browser, scope: Scope) -> Vec<u32> {
     browser.find(&Query {
         scope: Some(scope),
@@ -70,7 +74,7 @@ fn check_group(row: &GroupRow, entries: &[EntryRow], expected: &ServiceGroup) {
     let entries = entries.iter().map(|entry| {
         let mut entry = json!(entry);
         let fields = entry.as_object_mut().unwrap();
-        assert!(fields.remove("id").is_some() && fields.remove("start_ms").is_some());
+        assert!(fields.remove("start_ms").is_some());
         entry
     });
     assert_eq!(entries.collect::<Value>(), expected["entries"]);
@@ -207,9 +211,12 @@ fn the_order_can_be_reversed_and_pages_follow_it() {
     assert_eq!(names(&browser.groups(2, 3)), expected[2..5]);
     let api = position(&turned, "api.example");
     let entries = browser.entries(api, 0, 100);
-    let ids = |rows: &[EntryRow]| rows.iter().map(|e| e.id).collect::<Vec<_>>();
-    assert_eq!(ids(&browser.entries(api, 1, 2)), ids(&entries)[1..3]);
-    let places = browser.services(&reversed, &ids(&entries)).places;
+    let packets = |rows: &[EntryRow]| rows.iter().map(first_packet).collect::<Vec<_>>();
+    assert_eq!(
+        packets(&browser.entries(api, 1, 2)),
+        packets(&entries)[1..3]
+    );
+    let places = browser.services(&reversed, &packets(&entries)).places;
     for (at, place) in places.into_iter().enumerate() {
         let expected = Place {
             group: api,
@@ -225,14 +232,15 @@ fn groups_keep_their_id_when_a_filter_hides_their_first_entry() {
     let mut browser = open("services.pcap");
     let (_, groups) = arrange(&mut browser, Options::default());
     let api = position(&groups, "api.example");
-    let id = groups[api].id;
+    let id = groups[api].id as u32;
     let entries = browser.entries(api, 0, 100);
-    let arp = groups[position(&groups, "Other traffic")].id;
+    let last = first_packet(&entries[5]);
+    let arp = groups[position(&groups, "Other traffic")].id as u32;
     browser.find(&Query {
         address: Some("192.0.2.11:50011".into()),
         ..Query::default()
     });
-    let summary = browser.services(&Options::default(), &[id, entries[5].id, arp, 9_999]);
+    let summary = browser.services(&Options::default(), &[id, last, arp, 9_999]);
     let place = |entry| {
         Some(Place {
             group: 0,
@@ -241,11 +249,12 @@ fn groups_keep_their_id_when_a_filter_hides_their_first_entry() {
         })
     };
     assert_eq!(summary.places, [place(None), place(Some(0)), None, None]);
-    assert_eq!(browser.groups(0, 1)[0].id, id);
+    let group = &browser.groups(0, 1)[0];
+    assert_eq!((group.id, group.first_frame), (id.into(), last.into()));
 }
 
 #[test]
-fn packets_can_be_limited_to_an_entry_or_its_whole_group() {
+fn packets_can_be_limited_to_entries_or_a_whole_group() {
     let mut browser = open("services.pcap");
     for by in [GroupBy::Service, GroupBy::App] {
         let options = Options {
@@ -260,9 +269,10 @@ fn packets_can_be_limited_to_an_entry_or_its_whole_group() {
             .collect();
         for (row, entries) in groups.iter().zip(entries) {
             let mut expected = Vec::new();
-            for entry in &entries {
+            let first: Vec<_> = entries.iter().map(first_packet).collect();
+            for (entry, &packet) in entries.iter().zip(&first) {
                 let scope = Scope {
-                    entry: entry.id,
+                    packets: vec![packet],
                     by: None,
                 };
                 let packets = numbers(&mut browser, scope);
@@ -271,20 +281,25 @@ fn packets_can_be_limited_to_an_entry_or_its_whole_group() {
                 expected.extend(packets);
             }
             expected.sort_unstable();
-            // Any of its entries stands for the group.
-            for entry in entries.iter().map(|e| e.id).chain([row.id]) {
+            // Any of its packets stands for the group.
+            for packet in expected.iter().copied().chain([row.id as u32]) {
                 let scope = Scope {
-                    entry,
+                    packets: vec![packet],
                     by: Some(by),
                 };
                 assert_eq!(numbers(&mut browser, scope), expected);
             }
+            let scope = Scope {
+                packets: first,
+                by: None,
+            };
+            assert_eq!(numbers(&mut browser, scope), expected);
             all.extend(expected);
         }
         assert_eq!(all.len(), 79);
     }
     let unknown = Scope {
-        entry: 9_999,
+        packets: vec![0, 9_999],
         by: Some(GroupBy::Service),
     };
     assert!(numbers(&mut browser, unknown).is_empty());

@@ -38,7 +38,7 @@ The [MCP server](docs/references/mcp-server.md) supports modern discovery and ol
 
 ## Choose an interface
 
-- **Mac app** — Browse a capture, see which services it talked to and what failed, filter the packet table by protocol, endpoint or process, and copy addresses from a selected row.
+- **Mac app** — Browse a capture, see which services it talked to and what failed, compare it with an earlier recording, filter the packet table by protocol, endpoint or process, and copy addresses from a selected row.
 - **[CLI](#quick-start)** — Inspect frame details, search indexed captures, follow conversations and verify cases. Optional TShark integration adds TCP and HTTP reassembly and TLS certificate extraction.
 - **[MCP server](#mcp-server)** — Give a compatible client structured access to local packet evidence. [Monitoring](docs/monitoring.md) requires an explicit grant.
 

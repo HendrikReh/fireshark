@@ -112,7 +112,7 @@ The timeline and menu bar work shows coverage, loss and retention. Keep evidence
 
 **v1.2** answers the question at the top of this page. Fireshark reports what each app does differently and shows the packets behind it: new servers, servers that fail now, much more data sent, and first unencrypted requests. It only watches and never blocks. Fixed rules find the changes on this Mac, without a cloud service or AI. The steps build on each other:
 
-1. **Done in the CLI and MCP:** Compare two recordings by app and server, also by the names in QUIC connections. A view in the Mac app follows.
+1. **Done:** Compare two recordings by app and server, also by the names in QUIC connections. The CLI, MCP and a view in the Mac app show the same changes.
 2. Record on one Mac for three weeks, started by hand. Continue only if a normal day brings at most three changes, at most one in five is pointless, at least 95% of the connections have the right app and the recorder needs less than 1% of a core. This needs the sleep and wake check above.
 3. Add a recording helper that the user approves once. It only collects packets, and an unprivileged process decodes them. Opening files still needs no approval.
 4. Compare each app with its last 30 days, mark app updates, and show the changes in a list with a menu bar icon and at most one notification a day.

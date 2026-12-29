@@ -8,8 +8,9 @@ final class Helper: Sendable {
         var waiting: [CheckedContinuation<Data, any Error>] = []
         /// Lines that arrived before anyone asked for them.
         var unread: [Data] = []
-        /// The helper's last words, once it has ended.
-        var ended: String?
+        /// The end of what it wrote beside its lines.
+        var remarks = Data()
+        var ended = false
     }
 
     /// Shared with the reading thread, which must not keep the helper itself alive.
@@ -25,9 +26,13 @@ final class Helper: Sendable {
             next?.resume(returning: line)
         }
 
-        func end(_ message: String) {
+        func hear(_ remark: Data) {
+            state.withLock { $0.remarks = ($0.remarks + remark).suffix(1 << 16) }
+        }
+
+        func end() {
             let waiting = state.withLock { state in
-                state.ended = message
+                state.ended = true
                 defer { state.waiting = [] }
                 return state.waiting
             }
@@ -52,15 +57,26 @@ final class Helper: Sendable {
         // Writing to a helper that has just stopped must not end the app.
         _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         try process.run()
+        // A file can have a warning for every packet. A helper whose warnings
+        // nobody reads would wait forever.
+        let heard = DispatchSemaphore(value: 0)
+        let listener = Thread { [output] in
+            while let remark = try? errors.fileHandleForReading.read(upToCount: 1 << 16), !remark.isEmpty {
+                output.hear(remark)
+            }
+            heard.signal()
+        }
         let reader = Thread { [process, output] in
             Self.read(lines.fileHandleForReading, to: output)
             if process.isRunning { process.terminate() }
             process.waitUntilExit()
-            let message = (try? errors.fileHandleForReading.read(upToCount: 1 << 16)) ?? Data()
-            output.end(String(decoding: message, as: UTF8.self))
+            heard.wait()
+            output.end()
         }
-        reader.qualityOfService = .userInitiated
-        reader.start()
+        for thread in [listener, reader] {
+            thread.qualityOfService = .userInitiated
+            thread.start()
+        }
     }
 
     deinit { stop() }
@@ -73,8 +89,9 @@ final class Helper: Sendable {
 
     /// The text after "error: ", once the helper has ended with one.
     var failure: String? {
-        output.state.withLock(\.ended)?.split(separator: "\n").last { $0.hasPrefix("error: ") }
-            .map { String($0.dropFirst(7)) }
+        let remarks = output.state.withLock { $0.ended ? $0.remarks : Data() }
+        return String(decoding: remarks, as: UTF8.self).split(separator: "\n")
+            .last { $0.hasPrefix("error: ") }.map { String($0.dropFirst(7)) }
     }
 
     /// The next line. Requests and replies stay in the same order.
@@ -82,7 +99,7 @@ final class Helper: Sendable {
         try await withCheckedThrowingContinuation { reply in
             let ready = output.state.withLock { state -> Result<Data, any Error>? in
                 if !state.unread.isEmpty { return .success(state.unread.removeFirst()) }
-                if state.ended != nil { return .failure(CaptureSession.Failure.stopped) }
+                if state.ended { return .failure(CaptureSession.Failure.stopped) }
                 state.waiting.append(reply)
                 if let request {
                     writer.async { [input] in try? input.fileHandleForWriting.write(contentsOf: request) }
@@ -190,7 +207,7 @@ final class CaptureSession: Sendable {
         return try await withTaskCancellationHandler {
             do {
                 while true {
-                    let reply = try decode(await helper.line())
+                    let reply: Reply = try decode(await helper.line())
                     try Task.checkCancellation()
                     if let now = reply.progress {
                         await progress(now)
@@ -247,16 +264,16 @@ final class CaptureSession: Sendable {
     ) async throws -> Answer {
         let encoder = JSONEncoder()
         encoder.keyEncodingStrategy = .convertToSnakeCase
-        let reply = try Self.decode(await helper.line(sending: encoder.encode(request) + [10]))
+        let reply: Reply = try Self.decode(await helper.line(sending: encoder.encode(request) + [10]))
         if let error = reply.error { throw Failure.refused(error) }
         guard let value = answer(reply) else { throw Failure.invalidOutput }
         return value
     }
 
-    private static func decode(_ line: Data) throws -> Reply {
+    static func decode<Answer: Decodable>(_ line: Data) throws -> Answer {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
-        guard let reply = try? decoder.decode(Reply.self, from: line) else { throw Failure.invalidOutput }
+        guard let reply = try? decoder.decode(Answer.self, from: line) else { throw Failure.invalidOutput }
         return reply
     }
 

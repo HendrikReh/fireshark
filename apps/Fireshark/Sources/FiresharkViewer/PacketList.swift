@@ -24,50 +24,55 @@ struct FilterBar: View {
             Picker("View", selection: $model.view) {
                 Text("Packets").tag(ViewerModel.ViewKind.packets)
                 Text("Services").tag(ViewerModel.ViewKind.services)
+                Text("Changes").tag(ViewerModel.ViewKind.changes)
             }
             .pickerStyle(.segmented).labelsHidden().fixedSize()
-            .help("Show single packets, or the services they belong to")
-            ScrollView(.horizontal) {
-                HStack(spacing: 6) {
-                    chip("All", count: capture.packets, color: nil, selected: model.query.protocol == nil) {
-                        model.query.protocol = nil
-                    }
-                    ForEach(capture.protocols) { item in
-                        let selected = model.query.protocol == item.name
-                        chip(item.name, count: item.count, color: protocolColor(item.name), selected: selected) {
-                            model.query.protocol = selected ? nil : item.name
-                        }
-                    }
-                    if capture.issues > 0 {
-                        chip("Issues", count: capture.issues, symbol: "exclamationmark.triangle.fill",
-                             color: .orange, selected: model.query.issuesOnly) { model.query.issuesOnly.toggle() }
-                            .help("Show only packets that are truncated, malformed or fail a checksum")
-                    }
-                }
-                .padding(.vertical, 1)
-            }
-            .scrollIndicators(.never)
-            if let address = model.query.address {
-                removable("Address \(address)", help: "Show packets from every address") {
-                    model.query.address = nil
-                }
-            }
-            if model.query.conversation != nil, let label = model.conversationLabel {
-                removable("Conversation \(label)", help: "Show packets from every conversation") {
-                    model.query.conversation = nil
-                }
-            }
-            if let scope = model.query.scope {
-                removable(scope.label, help: "Show packets of everything else too") { model.query.scope = nil }
-            }
-            if model.query.isFiltered {
-                Text("\(model.total.formatted()) of \(capture.packets.formatted())")
-                    .monospacedDigit().foregroundStyle(.secondary).fixedSize()
-                    .accessibilityLabel("\(model.total) of \(capture.packets) packets match")
-                Button("Clear Filters") { model.clearFilters() }.controlSize(.small).fixedSize()
-            }
+            .help("Show single packets, the services they belong to, or what changed since an earlier recording")
+            if model.view == .changes { ChangesBar(model: model) } else { filters }
         }
         .padding(.horizontal, 14).padding(.vertical, 8)
+    }
+
+    @ViewBuilder private var filters: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 6) {
+                chip("All", count: capture.packets, color: nil, selected: model.query.protocol == nil) {
+                    model.query.protocol = nil
+                }
+                ForEach(capture.protocols) { item in
+                    let selected = model.query.protocol == item.name
+                    chip(item.name, count: item.count, color: protocolColor(item.name), selected: selected) {
+                        model.query.protocol = selected ? nil : item.name
+                    }
+                }
+                if capture.issues > 0 {
+                    chip("Issues", count: capture.issues, symbol: "exclamationmark.triangle.fill",
+                         color: .orange, selected: model.query.issuesOnly) { model.query.issuesOnly.toggle() }
+                        .help("Show only packets that are truncated, malformed or fail a checksum")
+                }
+            }
+            .padding(.vertical, 1)
+        }
+        .scrollIndicators(.never)
+        if let address = model.query.address {
+            removable("Address \(address)", help: "Show packets from every address") {
+                model.query.address = nil
+            }
+        }
+        if model.query.conversation != nil, let label = model.conversationLabel {
+            removable("Conversation \(label)", help: "Show packets from every conversation") {
+                model.query.conversation = nil
+            }
+        }
+        if let scope = model.query.scope {
+            removable(scope.label, help: "Show packets of everything else too") { model.query.scope = nil }
+        }
+        if model.query.isFiltered {
+            Text("\(model.total.formatted()) of \(capture.packets.formatted())")
+                .monospacedDigit().foregroundStyle(.secondary).fixedSize()
+                .accessibilityLabel("\(model.total) of \(capture.packets) packets match")
+            Button("Clear Filters") { model.clearFilters() }.controlSize(.small).fixedSize()
+        }
     }
 
     private func removable(_ title: String, help: String, remove: @escaping () -> Void) -> some View {

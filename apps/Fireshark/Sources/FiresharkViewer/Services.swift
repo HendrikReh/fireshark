@@ -12,15 +12,15 @@ struct ServiceOptions: Encodable, Equatable, Sendable {
     var failures = false
 }
 
-/// The packets of one connection or DNS lookup, or of the whole group it is in.
+/// The packets of some connections or DNS lookups, or of the whole group they are in.
 struct Scope: Encodable, Equatable, Sendable {
-    /// Any member of the group.
-    let entry: Int
-    /// Nil means only the entry itself.
+    /// Numbers of packets, one for each connection or lookup.
+    let packets: [Int]
+    /// Nil means only the connections and lookups themselves.
     let by: ServiceOptions.Grouping?
     let label: String
 
-    private enum CodingKeys: CodingKey { case entry, by }
+    private enum CodingKeys: CodingKey { case packets, by }
 }
 
 /// What the helper reports about all groups.
@@ -49,7 +49,7 @@ struct ServiceGroup: Decodable, Sendable {
         case service, address, lookups, other, app
         case unknownApp = "unknown_app"
     }
-    /// One of its entries, which names the group in requests.
+    /// The number of one of its packets, which stands for the group in requests.
     let id: Int
     let name: String
     let kind: Kind
@@ -132,7 +132,6 @@ struct ServiceEntry: Decodable, Sendable {
             }
         }
     }
-    let id: Int
     let kind: Kind
     let `protocol`: String
     let client: String?
@@ -189,6 +188,15 @@ struct ServiceEntry: Decodable, Sendable {
         }
     }
 
+    /// The whole entry in one line, except for what failed.
+    var description: String {
+        let parts = kind == .lookup
+            ? [label + (lookup?.recordType.map { " (\($0))" } ?? ""), facts]
+            : [[name, server].compactMap { $0 }.joined(separator: ", "), facts]
+        return (parts + [counted(packets, "packet"), shortSize(wireBytes)]).filter { !$0.isEmpty }
+            .joined(separator: " · ")
+    }
+
     var facts: String {
         switch kind {
         case .connection:
@@ -221,10 +229,11 @@ struct ServiceEntry: Decodable, Sendable {
 enum ServiceSelection: Sendable {
     case group(ServiceGroup), entry(ServiceEntry)
 
+    /// The number of a packet that stands for it, whatever the filters.
     var id: Int {
         switch self {
         case .group(let group): group.id
-        case .entry(let entry): entry.id
+        case .entry(let entry): entry.firstFrame
         }
     }
     var isGroup: Bool { if case .group = self { true } else { false } }
@@ -239,8 +248,8 @@ enum ServiceSelection: Sendable {
     func scope(by grouping: ServiceOptions.Grouping) -> Scope {
         switch self {
         case .group(let group):
-            Scope(entry: group.id, by: grouping, label: (grouping == .app ? "App " : "Service ") + group.name)
-        case .entry(let entry): Scope(entry: entry.id, by: nil, label: entry.label)
+            Scope(packets: [group.id], by: grouping, label: (grouping == .app ? "App " : "Service ") + group.name)
+        case .entry(let entry): Scope(packets: [entry.firstFrame], by: nil, label: entry.label)
         }
     }
 }

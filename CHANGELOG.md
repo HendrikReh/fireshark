@@ -9,6 +9,7 @@ Versions that are missing here, such as 0.6 or 0.10, were never published. Their
 ### Added
 
 - `fireshark changes` and the MCP tool `list_changes` compare two recordings and show what each app does differently: new servers, servers that worked and now fail, much more data sent, and first unencrypted web requests. Each change names the packets that show it. `fireshark diff` stays as it is.
+- The Mac app shows these changes in a new view. Choose an earlier recording for the one that is open, and see one plain sentence for each change, by app. **Show Packets** opens the packets behind it, in the recording that has them.
 - `fireshark services` and the MCP tool `list_services` group connections and their DNS lookups by server name or by app. They show which connections were refused, unreachable or not answered, and list DNS errors and failed HTTP requests.
 - The Mac app shows the same services in a second view. Bars show when each connection was active, and a double-click lists its packets.
 - Server names in QUIC connections (HTTP/3), which browsers use for many websites. `services`, `changes`, `history`, `detail`, the filter `tls.sni`, the Mac app and the MCP tools show them. Indexes need `--rebuild` to find them.

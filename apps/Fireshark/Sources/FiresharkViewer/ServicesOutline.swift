@@ -289,7 +289,7 @@ final class ServicesController: NSObject, NSOutlineViewDataSource, NSOutlineView
             let cell: ServiceCell = switch kind {
             case .name: ServiceNameCell()
             case .facts: ServiceFactsCell()
-            case .bytes: ServiceNumberCell { $0.bytes.formatted(.byteCount(style: .file)) }
+            case .bytes: ServiceNumberCell { shortSize($0.bytes) }
             case .duration: ServiceNumberCell { $0.duration.map { $0 > 0 ? shortTime($0) : "—" } ?? "—" }
             case .first: ServiceBarsCell()
             }

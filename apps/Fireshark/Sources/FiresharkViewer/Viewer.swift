@@ -37,7 +37,7 @@ struct FiresharkViewer: App {
         .commands {
             CommandGroup(replacing: .appInfo) { AboutButton() }
             CommandGroup(replacing: .newItem) {
-                Button("Open…") { model.choosing = true }.keyboardShortcut("o")
+                Button("Open…") { model.chooseFile() }.keyboardShortcut("o")
                 Menu("Open Recent") {
                     ForEach(model.recents, id: \.self) { url in
                         Button(url.lastPathComponent) { model.open(url) }
@@ -48,6 +48,9 @@ struct FiresharkViewer: App {
                 if let sample = model.sample {
                     Button("Open Sample Capture") { model.open(sample) }
                 }
+                Divider()
+                Button("Compare with Earlier Recording…") { model.chooseFile(earlier: true) }
+                    .disabled(model.capture == nil)
             }
             CommandGroup(after: .textEditing) {
                 Button("Filter Packets") { model.searching = true }
@@ -61,6 +64,8 @@ struct FiresharkViewer: App {
                 // "Services" alone is the name of a system menu.
                 Button("Service List") { model.view = .services }.keyboardShortcut("2")
                     .disabled(model.capture == nil)
+                Button("Changes") { model.view = .changes }.keyboardShortcut("3")
+                    .disabled(model.capture == nil)
                 Divider()
             }
             CommandMenu("Packet") {
@@ -68,10 +73,11 @@ struct FiresharkViewer: App {
                     switch model.view {
                     case .packets: if let packet = model.selection { model.showConversation(of: packet) }
                     case .services: if let service = model.selectedService { model.showPackets(of: service) }
+                    case .changes: if let change = model.shownChange { model.showPackets(of: change) }
                     }
                 }
                 .keyboardShortcut("j")
-                .disabled(model.view == .packets ? model.selection?.streamId == nil : model.selectedService == nil)
+                .disabled(hasNoPackets)
             }
             CommandMenu("Appearance") {
                 Picker("Appearance", selection: $appearance) {
@@ -88,6 +94,14 @@ struct FiresharkViewer: App {
         .windowResizability(.contentSize)
         .defaultPosition(.center)
         .commandsRemoved()
+    }
+
+    private var hasNoPackets: Bool {
+        switch model.view {
+        case .packets: model.selection?.streamId == nil
+        case .services: model.selectedService == nil
+        case .changes: model.shownChange == nil
+        }
     }
 }
 
@@ -118,7 +132,7 @@ struct Viewer: View {
                 .toolbar {
                     ToolbarItemGroup(placement: .primaryAction) {
                         AppearanceButton(appearance: $appearance)
-                        Button("Open Capture", systemImage: "folder") { model.choosing = true }
+                        Button("Open Capture", systemImage: "folder") { model.chooseFile() }
                             .help("Open a capture file (⌘O)")
                     }
                 }
@@ -138,14 +152,20 @@ struct Viewer: View {
         .fileImporter(isPresented: $model.choosing, allowedContentTypes: ["pcap", "pcapng", "cap"].compactMap {
             UTType(filenameExtension: $0)
         }) { result in
-            do { model.open(try result.get()) } catch { model.error = error.localizedDescription }
+            do {
+                model.chosen(try result.get())
+            } catch {
+                model.error = .init(title: "Unable to open capture", text: error.localizedDescription)
+            }
         }
+        .fileDialogMessage(model.choosesEarlier ? "Choose a recording that is older than this one." : "")
+        .fileDialogConfirmationLabel(model.choosesEarlier ? "Compare" : "Open")
         .onOpenURL { model.open($0) }
-        .alert("Unable to open capture", isPresented: Binding(
+        .alert(model.error?.title ?? "", isPresented: Binding(
             get: { model.error != nil }, set: { if !$0 { model.error = nil } }
         )) {
             Button("OK") { model.error = nil }
-        } message: { Text(model.error ?? "") }
+        } message: { Text(model.error?.text ?? "") }
     }
 
     @ViewBuilder private var content: some View {
@@ -163,25 +183,43 @@ struct Viewer: View {
                 Button("Cancel") { model.cancelOpening() }.keyboardShortcut(.cancelAction)
             }
         } else if let capture = model.capture {
-            VSplitView {
-                VStack(spacing: 0) {
-                    FilterBar(model: model, capture: capture)
-                    Notices(model: model, capture: capture)
-                    Divider()
-                    switch model.view {
-                    case .packets: PacketList(model: model)
-                    case .services: ServicesView(model: model)
+            Group {
+                // A pane that is added to a split view later gets a gap at its top.
+                if model.view != .changes {
+                    VSplitView {
+                        list(capture).frame(minHeight: 300, maxHeight: .infinity)
+                        PacketDetailPane(model: model)
+                            .frame(minHeight: 180, maxHeight: .infinity)
+                            .layoutPriority(1)
                     }
+                } else if model.comparing == nil, let comparison = model.comparison {
+                    VSplitView {
+                        list(capture).frame(minHeight: 300, maxHeight: .infinity)
+                        ChangeDetailPane(model: model, comparison: comparison)
+                            .frame(minHeight: 180, maxHeight: .infinity)
+                    }
+                } else {
+                    // Without it, the choice of the view vanishes after a message.
+                    VSplitView { list(capture) }
                 }
-                .frame(minHeight: 300, maxHeight: .infinity)
-                PacketDetailPane(model: model)
-                    .frame(minHeight: 180, maxHeight: .infinity)
-                    .layoutPriority(1)
             }
             .searchable(text: $model.query.text, isPresented: $model.searching,
-                        prompt: "Address, port, protocol or process")
+                        prompt: model.view == .changes ? "App or server" : "Address, port, protocol or process")
         } else {
             welcome
+        }
+    }
+
+    private func list(_ capture: Capture) -> some View {
+        VStack(spacing: 0) {
+            FilterBar(model: model, capture: capture)
+            Notices(model: model, capture: capture)
+            Divider()
+            switch model.view {
+            case .packets: PacketList(model: model)
+            case .services: ServicesView(model: model)
+            case .changes: ChangesView(model: model)
+            }
         }
     }
 
@@ -197,7 +235,7 @@ struct Viewer: View {
                     .foregroundStyle(.secondary)
             }
             HStack {
-                Button("Choose File…") { model.choosing = true }.buttonStyle(.borderedProminent)
+                Button("Choose File…") { model.chooseFile() }.buttonStyle(.borderedProminent)
                 if let sample = model.sample {
                     Button("Try Sample") { model.open(sample) }
                 }
