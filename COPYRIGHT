@@ -6,3 +6,11 @@ are copyright Hendrik Reh.
 The Fireshark Noncommercial License 1.0 applies to the original material
 distributed with these terms. See `LICENSE` for the full text. Previous
 Apache-2.0 grants remain in effect.
+
+Third-party data
+
+Fireshark contains the Public Suffix List from https://publicsuffix.org, which
+is available under the Mozilla Public License 2.0, https://mozilla.org/MPL/2.0/.
+The source of the list is at https://github.com/publicsuffix/list. The version in
+use is the one in the `psl` crate that `Cargo.lock` names, from
+https://crates.io/crates/psl.

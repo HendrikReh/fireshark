@@ -12,13 +12,14 @@ The CLI and MCP server share the same monitoring worker. Only the optional macOS
 | Decode issue listing | `issues` | `list_decode_issues` | Parity |
 | Process and app history | `history` | `process_history` | Parity |
 | Connections and lookups by service or app | `services` | `list_services` | Parity |
+| Changes by app and server between two recordings | `changes` | `list_changes` | Parity |
 | Disk-backed captures | `index` | `build_index`, `verify_index`, `query_index`, `index_packet`, `audit_index` | Parity |
 | Monitoring and retention | `monitor` | [Monitoring](mcp-server.md#monitoring) | CLI generates keys locally. MCP uses a fixed operator grant. |
 | Offline case handoff | `case export`, `case verify` | `export_case`, `verify_case` | Parity |
 | Security audit | `audit --profile` | `audit_capture` with profile | Parity |
 | Stream follow | `follow <id>` | `get_stream` | Parity |
 | Stream reassembly | `follow --payload`, `follow --http` | `get_stream_payload` | Parity |
-| Capture comparison | `diff` | `compare_captures` | Parity |
+| Hosts, protocols and ports in two captures | `diff` | `compare_captures` | Parity |
 | Multi-criteria search | `search` | `search_packets` | Parity |
 | TLS certificates | `certificates` | `get_certificates` | Parity |
 | JSON export | `--json` on most commands | All tools return JSON | Parity |
@@ -39,7 +40,7 @@ The CLI and MCP server share the same monitoring worker. Only the optional macOS
 
 ## Command Reference
 
-### CLI (14 commands)
+### CLI (15 commands)
 
 | Command | Purpose |
 |---------|---------|
@@ -52,13 +53,14 @@ The CLI and MCP server share the same monitoring worker. Only the optional macOS
 | `index` | Build and verify disk-backed indexes, query and audit frames |
 | `history` | Query offline process and application observations |
 | `services` | Group connections and DNS lookups by service or app, with failures |
+| `changes` | Show what each app does differently in the second of two recordings |
 | `case` | Export a JSON manifest or verify it against the original source |
 | `follow` | Follow a TCP/UDP stream (with optional reassembly) |
-| `diff` | Compare two capture files |
+| `diff` | Compare the hosts, protocols and ports of two capture files |
 | `search` | Multi-criteria packet search |
 | `certificates` | Extract TLS certificates (requires tshark) |
 
-### MCP (35 tools)
+### MCP (36 tools)
 
 | Family | Tools |
 |--------|-------|
@@ -66,7 +68,7 @@ The CLI and MCP server share the same monitoring worker. Only the optional macOS
 | Packet queries | `list_packets`, `get_packet`, `search_packets`, `list_decode_issues`, `summarize_protocols`, `top_endpoints` |
 | Streams | `list_streams`, `get_stream`, `get_stream_payload` |
 | Overview | `summarize_capture`, `list_services` |
-| Comparison | `compare_captures` |
+| Comparison | `list_changes`, `compare_captures` |
 | Process history | `process_history` |
 | [Monitoring](../monitoring.md) | `start_monitor`, `monitor_status`, `stop_monitor`, `monitor_flows`, `packet_window`, `pin_incident`, `export_incident` |
 | Disk-backed captures | `build_index`, `verify_index`, `query_index`, `index_packet`, `audit_index` |

@@ -182,6 +182,7 @@ Fireshark follows a minimal-dependency philosophy. External crates are used only
 | `thiserror` | 2.0.17 | dissectors, file, filter, mcp | Derive macros for error types |
 | `pcap-file` | 3.0.0-rc1 | fireshark-file | pcap and pcapng file parsing |
 | `regex` | 1 | fireshark-filter | Regular expression matching for `matches` string operator |
+| `psl` | 2.1 | fireshark-backend | Main domain of a server name, from the [Public Suffix List](https://publicsuffix.org) |
 | `clap` | 4.6.0 | fireshark-cli | CLI argument parsing with derive |
 | `colored` | 3 | fireshark-cli | Terminal color output |
 | `rmcp` | 3.16 | fireshark-mcp | MCP protocol implementation |
@@ -189,6 +190,15 @@ Fireshark follows a minimal-dependency philosophy. External crates are used only
 | `serde` | 1 | fireshark-mcp | Serialization for MCP request/response types |
 | `serde_json` | 1 | fireshark-mcp | JSON serialization |
 | `tokio` | 1 | fireshark-mcp | Async runtime for MCP server |
+
+`psl` contains the list as it was when that version was published. Run
+`cargo update -p psl` before a release to get the current one.
+
+[`apple_services.txt`](../../crates/fireshark-backend/src/services/changes/apple_services.txt)
+holds the names of the background services of macOS, so that `fireshark changes` can
+treat them as one app. Run
+[`scripts/apple_services.sh`](../../scripts/apple_services.sh) on a new macOS version
+to update it.
 
 ### Dev / Test Dependencies
 

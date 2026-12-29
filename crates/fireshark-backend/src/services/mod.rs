@@ -7,6 +7,7 @@
 //! all groups with the positions of their entries. No packet is kept, so a caller
 //! can stream a capture of any size.
 
+pub mod changes;
 mod entry;
 mod list;
 
@@ -22,7 +23,7 @@ use fireshark_filter::CompiledFilter;
 use crate::AnalyzedCapture;
 use crate::history::app_candidate;
 use crate::resolutions::Resolutions;
-use entry::{Connection, Entry, Kind, Lookup, normalize};
+use entry::{App, Connection, Entry, Kind, Lookup, normalize};
 
 pub use list::{
     ArrangedGroup, EntryKind, Failure, FailureKind, GroupBy, GroupKind, HttpExchange, LookupResult,
@@ -141,7 +142,7 @@ impl Services {
             }
         }
         let protocol = protocol(packet.layers());
-        let app = origin.and_then(app_of).map(|(_, app)| app);
+        let app = origin.and_then(app_of).map(|app| app.name);
         if let Some(&at) = self.other.get(&(protocol, app.clone())) {
             return at;
         }
@@ -217,22 +218,21 @@ fn protocol(layers: &[Layer]) -> &'static str {
         .map_or("Unknown", Layer::name)
 }
 
-/// The app that caused the packet, and whether another process did the work for
-/// it. The path gives the app's name if it was recorded.
-fn app_of(origin: &FrameOrigin) -> Option<(bool, String)> {
-    let label = |reference: &ProcessReference| match reference {
-        ProcessReference::Observed { info, .. } => Some(
-            app_candidate(reference)
+/// The app that caused the packet. The path gives its name if it was recorded.
+fn app_of(origin: &FrameOrigin) -> Option<App> {
+    let app = |reference: &ProcessReference, effective| match reference {
+        ProcessReference::Observed { info, .. } => Some(App {
+            name: app_candidate(reference)
                 .map(str::to_owned)
                 .or_else(|| info.name.clone())
                 .unwrap_or_else(|| format!("PID {}", info.pid)),
-        ),
+            effective,
+            process: info.clone(),
+        }),
         _ => None,
     };
     let m = &origin.metadata;
-    label(&m.effective_process)
-        .map(|app| (true, app))
-        .or_else(|| label(&m.process).map(|app| (false, app)))
+    app(&m.effective_process, true).or_else(|| app(&m.process, false))
 }
 
 /// Group the packets of an open capture. With a filter, entries need one

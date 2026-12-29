@@ -44,7 +44,7 @@ async fn discovery_and_legacy_handshakes_identify_fireshark() {
         assert_eq!(info.name, "fireshark-mcp");
         assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
         assert!(peer.capabilities.tools.is_some());
-        assert_eq!(client.list_all_tools().await.unwrap().len(), 35);
+        assert_eq!(client.list_all_tools().await.unwrap().len(), 36);
         client.cancel().await.unwrap();
     }
 }
@@ -336,6 +336,57 @@ async fn process_history_links_an_app_to_its_original_frames() {
         detail["frame"]["effective_process"],
         row["effective_process"]
     );
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn changes_between_two_sessions_have_packets_in_both() {
+    let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
+    let client = ().serve(transport).await.unwrap();
+    let mut sessions = Vec::new();
+    for name in ["changes-before.pcapng", "changes-after.pcapng"] {
+        let path = support::repo_root().join("fixtures/smoke").join(name);
+        let opened = client
+            .call_tool(request("open_capture", serde_json::json!({"path":path})))
+            .await
+            .unwrap();
+        sessions.push(opened.structured_content.unwrap()["session_id"].clone());
+    }
+    let list = async |mut arguments: serde_json::Value| {
+        arguments["session_id_before"] = sessions[0].clone();
+        arguments["session_id_after"] = sessions[1].clone();
+        let answer = client.call_tool(request("list_changes", arguments)).await;
+        answer.unwrap().structured_content.unwrap()
+    };
+    let changes = list(serde_json::json!({})).await;
+    assert_eq!(changes["total_changes"], 10);
+    assert_eq!(changes["updated_apps"], serde_json::json!(["Chatter"]));
+    let refused = &changes["changes"][3];
+    assert_eq!(refused["kind"], "server_fails");
+    assert_eq!(refused["before"]["evidence"][0]["first_frame"], 19);
+    assert_eq!(
+        refused["after"]["failures"],
+        serde_json::json!([{"kind":"refused"}])
+    );
+    // The packets that the change names are the ones in the session.
+    let stream = client
+        .call_tool(request(
+            "get_stream",
+            serde_json::json!({
+                "session_id": sessions[1],
+                "stream_id": refused["after"]["evidence"][0]["stream_id"],
+            }),
+        ))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert!(stream.to_string().contains("198.51.100.11"), "{stream}");
+
+    let one = serde_json::json!({"app":"macos","ignore_new_servers":["macOS"]});
+    let one = list(one).await;
+    assert_eq!(one["total_changes"], 1);
+    assert_eq!(one["changes"][0]["server"], "time.local.example");
     client.cancel().await.unwrap();
 }
 

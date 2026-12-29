@@ -1,0 +1,88 @@
+mod support;
+
+use assert_cmd::Command;
+use serde_json::Value;
+
+fn changes(args: &[&str]) -> std::process::Output {
+    Command::cargo_bin("fireshark")
+        .unwrap()
+        .env("NO_COLOR", "1")
+        .current_dir(support::repo_root().join("fixtures/smoke"))
+        .arg("changes")
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn text(args: &[&str]) -> String {
+    let output = changes(args);
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+fn json(args: &[&str]) -> Value {
+    serde_json::from_str(&text(&[args, &["--json"]].concat())).unwrap()
+}
+
+const DAYS: [&str; 2] = ["changes-before.pcapng", "changes-after.pcapng"];
+
+#[test]
+fn shows_each_change_with_its_packets() {
+    let text = text(&DAYS);
+    for lines in [
+        "Before: 2027-01-15T08:00:00.000Z · 600.009 s · 121 packets · 12 connections\n",
+        "10 changes\nUpdated between the recordings: Chatter\n",
+        "Chatter contacts a new server: metrics.co.uk
+  names: in50004.metrics.co.uk, in50005.metrics.co.uk
+  after  frame 39 · stream 4 · TLS 1.3 203.0.113.5:443 · in50004.metrics.co.uk · 10 packets · 986 bytes\n",
+        "log.chatter.example no longer works for Chatter: connection refused
+  before frame 19 · stream 2 · TLS 1.3 198.51.100.11:443 · log.chatter.example · 10 packets · 984 bytes
+  after  frame 69 · stream 7 · TCP 198.51.100.11:443 · 2 packets · 108 bytes · connection refused\n",
+        "GET / → 503 · 1.0 ms · HTTP 503\n",
+        "macOS contacts a new server: vendor.example\n  names: updates.vendor.example · processes: nsurlsessiond\n",
+        "Good to know\n  The first recording has only a part of 1 packet,",
+        "  Only in the first recording: Notes Sync (1 connection), Old Tool (1 connection)\n",
+    ] {
+        assert!(text.contains(lines), "{lines}\n{text}");
+    }
+}
+
+#[test]
+fn says_so_if_nothing_changed() {
+    let text = text(&[DAYS[0], DAYS[0]]);
+    assert!(text.contains("\nNo changes found\n"), "{text}");
+}
+
+#[test]
+fn selects_apps() {
+    let summaries = |args: &[&str]| -> Vec<String> {
+        let list = json(&[&DAYS[..], args].concat());
+        let changes = list["changes"].as_array().unwrap().iter();
+        changes
+            .map(|c| c["summary"].as_str().unwrap().into())
+            .collect()
+    };
+    let photos = ["Photo Sync sends 90 times as much per hour: 32 MB, before 360 kB"];
+    assert_eq!(summaries(&["--app", "photo sync"]), photos);
+    let ignore = ["--ignore-new-servers", "Chatter", "--ignore-new-servers"];
+    let rest = summaries(&[&ignore[..], &["macos"]].concat());
+    assert_eq!(rest.len(), 6);
+    assert!(!rest.iter().any(|s| s.contains("new server")), "{rest:?}");
+}
+
+#[test]
+fn names_the_file_that_cannot_be_read() {
+    let output = changes(&[DAYS[0], "missing.pcapng"]);
+    assert!(!output.status.success());
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(error.contains("missing.pcapng"), "{error}");
+}
+
+#[test]
+fn a_page_says_how_to_go_on() {
+    let page = text(&[&DAYS[..], &["--limit", "3"]].concat());
+    assert!(page.contains("7 more changes not shown. Continue with --offset 3."));
+    let rest = json(&[&DAYS[..], &["--offset", "3"]].concat());
+    assert_eq!(rest["total_changes"], 10);
+    assert_eq!(rest["changes"].as_array().unwrap().len(), 7);
+}

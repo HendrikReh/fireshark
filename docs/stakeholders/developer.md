@@ -114,8 +114,8 @@ fireshark/
     fireshark-filter/     # Display filter parser and evaluator (including tcp.stream/udp.stream)
     fireshark-monitor/    # Bounded collection, metadata and encrypted packet storage
     fireshark-collector/  # macOS libpcap helper
-    fireshark-cli/        # CLI binary with 14 commands including monitor, index, history, services, case export and replay
-    fireshark-mcp/        # MCP server binary (35 tools) for LLM-driven capture analysis, stream reassembly, certificate extraction, finding escalation, and capture comparison
+    fireshark-cli/        # CLI binary with 15 commands including monitor, index, history, services, changes, case export and replay
+    fireshark-mcp/        # MCP server binary (36 tools) for LLM-driven capture analysis, stream reassembly, certificate extraction, finding escalation, and capture comparison
   fixtures/
     bytes/                # Handcrafted binary blobs for unit tests
     smoke/                # Small pcap/pcapng files for integration tests

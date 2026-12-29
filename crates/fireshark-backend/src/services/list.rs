@@ -2,6 +2,7 @@
 
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap};
+use std::fmt;
 use std::net::IpAddr;
 use std::time::Duration;
 
@@ -160,7 +161,7 @@ pub enum NameSource {
     Dns,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FailureKind {
     /// The first TCP packet was answered with a reset.
@@ -175,7 +176,7 @@ pub enum FailureKind {
     Unreachable,
 }
 
-#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
 pub struct Failure {
     pub kind: FailureKind,
     /// The DNS error or the HTTP status codes.
@@ -255,6 +256,19 @@ pub struct HttpExchange {
     pub status: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub response_ms: Option<f64>,
+}
+
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let detail = self.detail.as_deref().unwrap_or("error");
+        match self.kind {
+            FailureKind::Refused => f.write_str("connection refused"),
+            FailureKind::NoReply => f.write_str("no reply recorded"),
+            FailureKind::Unreachable => f.write_str("unreachable"),
+            FailureKind::DnsError => write!(f, "DNS: {detail}"),
+            FailureKind::HttpError => write!(f, "HTTP {detail}"),
+        }
+    }
 }
 
 fn is_zero(number: &usize) -> bool {
@@ -398,7 +412,7 @@ impl Services {
                 (GroupBy::App, _) => entry
                     .app
                     .as_ref()
-                    .map_or(Key::UnknownApp, |(_, app)| Key::App(app)),
+                    .map_or(Key::UnknownApp, |app| Key::App(&app.name)),
                 (GroupBy::Service, Kind::Connection(c)) => Key::of_connection(c),
                 (GroupBy::Service, Kind::Lookup(l)) => homes
                     .find(l, entry)
@@ -543,7 +557,7 @@ impl<'a> Homes<'a> {
     }
 }
 
-fn failures(entry: &Entry) -> Vec<Failure> {
+pub(super) fn failures(entry: &Entry) -> Vec<Failure> {
     let mut failures = Vec::new();
     let mut add = |kind, detail| failures.push(Failure { kind, detail });
     match &entry.kind {
@@ -600,7 +614,7 @@ fn view(position: usize, entry: &Entry) -> ServiceEntry {
         stream_id: None,
         name: None,
         name_source: None,
-        app: entry.app.as_ref().map(|(_, app)| app.clone()),
+        app: entry.app.as_ref().map(|app| app.name.clone()),
         packets: entry.packets,
         wire_bytes: entry.wire_bytes,
         first_frame: entry.first_frame,

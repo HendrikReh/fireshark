@@ -1,10 +1,12 @@
 //! What is known about one connection, DNS lookup or other protocol.
 
 use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
 use std::time::Duration;
 
 use fireshark_core::{
-    DecodedFrame, DnsLayer, FrameOrigin, HttpLayer, Layer, ProcessReference, TcpLayer,
+    DecodedFrame, DnsLayer, FrameOrigin, HttpLayer, Layer, PacketDirection, ProcessInfo,
+    ProcessReference, TcpLayer,
 };
 
 use super::app_of;
@@ -18,6 +20,13 @@ pub(super) enum Kind {
     Other(&'static str),
 }
 
+pub(super) struct App {
+    pub name: String,
+    /// Another process did the work for this app.
+    pub effective: bool,
+    pub process: Arc<ProcessInfo>,
+}
+
 pub(super) struct Entry {
     pub kind: Kind,
     pub packets: usize,
@@ -26,8 +35,8 @@ pub(super) struct Entry {
     pub last: Option<Duration>,
     pub first_frame: u64,
     pub first_index: usize,
-    /// The first recorded app, and whether another process worked for it.
-    pub app: Option<(bool, String)>,
+    /// The first recorded app.
+    pub app: Option<App>,
 }
 
 impl Entry {
@@ -59,8 +68,8 @@ impl Entry {
         // A packet may name only the helper. One that names the app is better.
         let better = |o: &&FrameOrigin| match &self.app {
             None => true,
-            Some((effective, _)) => {
-                !effective
+            Some(app) => {
+                !app.effective
                     && matches!(
                         o.metadata.effective_process,
                         ProcessReference::Observed { .. }
@@ -90,6 +99,11 @@ pub(super) struct Connection {
     /// position in this list to tell the sides apart.
     pub ends: [SocketAddr; 2],
     seen: [bool; 2],
+    /// Payload bytes, without the headers and acknowledgements that a download
+    /// causes in the other direction.
+    sent: [u64; 2],
+    /// The side of this Mac, if the capture tells the direction of packets.
+    local: Option<usize>,
     /// The side that opened the TCP connection.
     opener: Option<usize>,
     /// That side went on after the SYN, so it got a reply, recorded or not.
@@ -121,6 +135,8 @@ impl Connection {
             stream,
             ends,
             seen: [false; 2],
+            sent: [0; 2],
+            local: None,
             opener: None,
             accepted: false,
             speaker: None,
@@ -184,6 +200,14 @@ impl Connection {
             }
         }
         self.seen[side] = true;
+        self.sent[side] += payload_len(frame);
+        if self.local.is_none() {
+            self.local = match frame.frame().origin().map(|o| o.metadata.direction) {
+                Some(PacketDirection::Outbound) => Some(side),
+                Some(PacketDirection::Inbound) => Some(1 - side),
+                _ => None,
+            };
+        }
     }
 
     fn observe_flags(&mut self, tcp: &TcpLayer, side: usize) {
@@ -297,6 +321,40 @@ impl Connection {
             && !self.unreachable()
     }
 
+    /// The server sent something other than a refusal.
+    pub fn answered(&self) -> bool {
+        !self.refused && (self.accepted || self.seen[1 - self.client()])
+    }
+
+    /// Both ends are on this Mac.
+    pub fn stays_here(&self) -> bool {
+        let [a, b] = self.ends.map(|end| end.ip());
+        a == b || (a.is_loopback() && b.is_loopback())
+    }
+
+    /// This Mac opened the connection to a single device elsewhere, as far as the
+    /// capture tells.
+    pub fn to_server(&self) -> bool {
+        let client = self.client();
+        let inbound = self.local == Some(1 - client);
+        let group = match self.ends[1 - client].ip() {
+            // The last address of a local network usually is its broadcast address.
+            IpAddr::V4(ip) => {
+                ip.is_multicast()
+                    || ip.is_broadcast()
+                    || ((ip.is_private() || ip.is_link_local()) && ip.octets()[3] == 255)
+            }
+            IpAddr::V6(ip) => ip.is_multicast(),
+        };
+        !inbound && !group && !self.stays_here()
+    }
+
+    /// Payload bytes that this Mac sent. Without directions, the client is
+    /// taken for this Mac.
+    pub fn uploaded(&self) -> u64 {
+        self.sent[self.local.unwrap_or_else(|| self.client())]
+    }
+
     pub fn unreachable(&self) -> bool {
         self.unreachable[1 - self.client()]
     }
@@ -374,6 +432,26 @@ impl Lookup {
     pub fn no_reply(&self) -> bool {
         self.asked && !self.answered() && !self.unreachable
     }
+}
+
+/// The payload on the wire, which can be longer than the recorded part.
+fn payload_len(frame: &DecodedFrame) -> u64 {
+    let (packet, frame) = (frame.packet(), frame.frame());
+    let length = match packet.tcp_payload() {
+        Some(span) if frame.captured_len() < frame.original_len() => {
+            frame.original_len().saturating_sub(span.offset)
+        }
+        Some(span) => span.len,
+        None => packet
+            .layers()
+            .iter()
+            .find_map(|layer| match layer {
+                Layer::Udp(udp) => Some(usize::from(udp.length).saturating_sub(8)),
+                _ => None,
+            })
+            .unwrap_or_default(),
+    };
+    length as u64
 }
 
 /// Names compare without case and without the dot at the end.

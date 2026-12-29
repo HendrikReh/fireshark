@@ -181,7 +181,7 @@ Compare a baseline and suspect capture to find new or missing hosts, protocols, 
 fireshark diff baseline.pcap suspect.pcap
 ```
 
-The output shows which hosts, protocols, and ports appeared in one capture but not the other — useful for detecting changes between a known-good baseline and a new capture.
+The output shows which hosts, protocols, and ports appeared in one capture but not the other — useful for detecting changes between a known-good baseline and a new capture. To compare what each app does, see [what changed between two recordings](#see-what-changed-between-two-recordings).
 
 ### JSON Export
 
@@ -382,6 +382,78 @@ worked for, if it was recorded.
 
 Requests inside TLS and QUIC are encrypted and not listed, and names in QUIC are not
 read. The command reads files of any size, but not live recordings.
+
+### See what changed between two recordings
+
+`fireshark changes` compares two recordings and shows what each app does differently
+in the second one. Use it after an app update, or when something worked yesterday and
+does not today. Try it with two [synthetic](../../fixtures/smoke/changes-before.pcapng)
+[recordings](../../fixtures/smoke/changes-after.pcapng).
+
+```bash
+fireshark changes fixtures/smoke/changes-before.pcapng fixtures/smoke/changes-after.pcapng
+```
+
+```
+log.chatter.example no longer works for Chatter: connection refused
+  before frame 19 · stream 2 · TLS 1.3 198.51.100.11:443 · log.chatter.example · 10 packets · 984 bytes
+  after  frame 69 · stream 7 · TCP 198.51.100.11:443 · 2 packets · 108 bytes · connection refused
+  after  frame 71 · stream 8 · TCP 198.51.100.11:443 · 2 packets · 108 bytes · connection refused
+  after  frame 73 · stream 9 · TCP 198.51.100.11:443 · 2 packets · 108 bytes · connection refused
+```
+
+Open the packets with `fireshark follow` and the stream number, or
+`fireshark detail` and the frame number, in the file that the line names.
+
+**Recording with app names.** The apps are known only if the recording names
+processes. macOS can do that with administrator rights:
+
+```bash
+sudo tcpdump -i pktap -w before.pcapng
+```
+
+Stop it with Control-C. Do the same later for `after.pcapng`, for about as long and
+while using the same apps. The files contain your network traffic, so treat them as
+private. If one of the files does not name processes, Fireshark compares all traffic
+together.
+
+**What counts as a change.**
+
+- **New server**: the app contacts a main domain that it did not contact before. The
+  main domain is the part that someone registered, such as `example.co.uk`, so
+  another server of a known company is no change. Customers of hosting services, such
+  as `one.github.io` and `two.github.io`, count as different. If the name is unknown,
+  Fireshark compares the address and says so.
+- **Server no longer works**: at least one connection worked before, and now all of
+  them fail. The reasons are the same as in the [services](#group-a-capture-by-service).
+  If the name of the server is no longer found, the failed DNS lookups are shown.
+- **Sends much more**: the app sends at least 3 times as much per hour, and at least
+  5 MB in the second recording. Both must last at least a minute. Only the contents of
+  connections count, not their headers.
+- **Unencrypted web requests**: the app sends HTTP requests that anyone on the way can
+  read, and did not before.
+
+**Which app.** Browsers do not report new servers, because you visit new websites.
+Use `--ignore-new-servers` for other apps, such as a mail app that loads images. All
+background services of macOS count as one app, "macOS", and the names of the services
+are listed below the change. If the file has only process names, as from `tcpdump`,
+Fireshark recognizes these services and browsers by name. macOS shortens process names
+to 16 characters.
+
+**What is not a change.** An app that is in only one of the recordings has nothing to
+compare, so it is only listed at the end. Connections inside this Mac, connections
+from other devices to this Mac, and a server that failed before and still fails are not
+reported. If nothing gets a reply in the second recording, the Mac was probably
+offline, and failing servers are not listed.
+
+**Read the notes at the end.** They say what makes the result less certain. The most
+common reason is a missing name: Fireshark cannot read the name if the connection
+started before the recording, uses QUIC, or hides it with Encrypted Client Hello. A
+well-known server can then look new because its address is. Short recordings miss
+servers that an app contacts rarely.
+
+`--app` shows the changes of one app, `--offset` and `--limit` select a page, and
+`--json` prints one JSON object. The same recordings always give the same result.
 
 ### Investigate a process on macOS
 
@@ -1051,6 +1123,7 @@ Any MCP-compatible client can connect by spawning the binary as a subprocess ove
 
 | Tool | Parameters | Returns |
 |------|-----------|---------|
+| `list_changes` | `session_id_before`, `session_id_after`, optional `app`, `ignore_new_servers`, `offset`, `limit` | What each app does differently in the later recording, with packets |
 | `compare_captures` | `session_id_a`, `session_id_b` | New/missing hosts, protocols, and ports between two captures |
 
 #### Security Audit
@@ -1104,12 +1177,12 @@ Server: { status: "closed" }
 
 | Surface | Packet limit | Behavior |
 |---------|-------------|----------|
-| `summary`, `detail`, `stats`, `issues`, `follow`, `services` | None -- streaming | Processes any capture size |
+| `summary`, `detail`, `stats`, `issues`, `follow`, `services`, `changes` | None -- streaming | Processes any capture size |
 | `audit`, `case` and `history` CLI commands | 100,000 (configurable via `--max-packets`) | Rejects capture if exceeded |
 | MCP `open_capture` | 100,000 (configurable via `max_packets` parameter) | Rejects capture if exceeded |
 | tshark backend | 1 GiB of tshark output | Reports an error if exceeded |
 
-The streaming CLI commands (`summary`, `detail`, `stats`, `issues`, `follow`) iterate packets one at a time and have no memory limit. `services` also reads one packet at a time and keeps only a summary of each connection. The `audit`, `case` and `history` commands and MCP tools load all packets into memory for indexing and cross-referencing, so they enforce a configurable packet limit (default 100,000).
+The streaming CLI commands (`summary`, `detail`, `stats`, `issues`, `follow`) iterate packets one at a time and have no memory limit. `services` and `changes` also read one packet at a time and keep only a summary of each connection. The `audit`, `case` and `history` commands and MCP tools load all packets into memory for indexing and cross-referencing, so they enforce a configurable packet limit (default 100,000).
 
 To analyze larger captures:
 

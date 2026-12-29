@@ -6,7 +6,7 @@
 
 Give people and assistants the same way to answer that question. An analyst should be able to select a time window, compare an app's behavior with a previous version, examine individual connections and hand a second analyst a reproducible case. A trace from another machine may support only host-level conclusions. Show what was recorded, what was inferred and where coverage ends.
 
-[Fireshark v1.0.3](releases/v1.0.3.md) is the current stable release. It has a [native offline viewer](../apps/Fireshark/README.md), indexed history and case verification. Live recording is included as an experimental feature. Its [validation](#after-v10--validated-live-recording) remains open. The following releases describe intended outcomes. Beads tracks work that has started or been reported. Use `bd ready` to list what is open. The planned releases below have no Beads issues yet.
+[Fireshark v1.0.3](releases/v1.0.3.md) is the current stable release. It has a [native offline viewer](../apps/Fireshark/README.md), indexed history and case verification. Live recording is included as an experimental feature. Its [validation](#after-v10--validated-live-recording) remains open. The following releases describe intended outcomes. Beads tracks work that has started or been reported. Use `bd ready` to list what is open. v1.2 is tracked there under the label `changes`. The other planned releases have no Beads issues yet.
 
 | Release | Outcome | Priority |
 |---|---|---|
@@ -17,7 +17,7 @@ Give people and assistants the same way to answer that question. An analyst shou
 | v1.0 | Stable offline analysis, with experimental bounded recording | P1 |
 | After v1.0 | Validated live recording | P1 |
 | v1.1 | Persistent investigations in SwiftUI | P1 |
-| v1.2 | Application baselines and optional on-device assistance | P1 |
+| v1.2 | What changed: each app compared with its own past | P1 |
 | v1.3 | Cancellable MCP tasks and interactive evidence views | P2 |
 | v2.0 | Private, optional AI assistance and case review | P3 |
 
@@ -110,7 +110,16 @@ These checks were planned as v1.0 release gates. They now decide when the experi
 
 The timeline and menu bar work shows coverage, loss and retention. Keep evidence links accessible by keyboard.
 
-**v1.2** compares matched windows around app updates. Show first-seen destinations, directional volume changes, failures and observable DNS, connection and TLS timings. Cite frames, coverage and competing explanations. Require scoped reads, redaction and denial tests before offering **Ask Fireshark**. With persistent sessions and explicit opt-in, use Apple Foundation Models on supported Macs. Treat packet strings as untrusted. Limit the assistant to approved case queries, cite evidence for every claim and separate observations from inferences. Keep ordinary queries available with the model disabled or unavailable.
+**v1.2** answers the question at the top of this page. Fireshark reports what each app does differently and shows the packets behind it: new servers, servers that fail now, much more data sent, and first unencrypted requests. It only watches and never blocks. Fixed rules find the changes on this Mac, without a cloud service or AI. The steps build on each other:
+
+1. **Done in the CLI and MCP:** Compare two recordings by app and server. Names in QUIC connections and a view in the Mac app follow.
+2. Record on one Mac for three weeks, started by hand. Continue only if a normal day brings at most three changes, at most one in five is pointless, at least 95% of the connections have the right app and the recorder needs less than 1% of a core. This needs the sleep and wake check above.
+3. Add a recording helper that the user approves once. It only collects packets, and an unprivileged process decodes them. Opening files still needs no approval.
+4. Compare each app with its last 30 days, mark app updates, and show the changes in a list with a menu bar icon and at most one notification a day.
+
+The history keeps a summary of each connection and its first packets, encrypted and with a size limit. Assistants can read it through MCP only if the user allows that separately. Timings, countries and several Macs are not part of the first version.
+
+An on-device assistant can follow later. It requires scoped reads, redaction and denial tests, persistent sessions and explicit opt-in. Treat packet strings as untrusted, limit it to approved case queries, cite evidence for every claim and keep ordinary queries available without it.
 
 **v1.3** builds on the same session and permission boundaries. Negotiate long-running tasks for indexing and audits with bounded progress, cancellation and cleanup. Offer MCP Apps packet and timeline views with local assets, escaped text and strict content policy. Preserve text and structured results for other clients.
 

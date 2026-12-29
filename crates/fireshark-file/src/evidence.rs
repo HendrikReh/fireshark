@@ -1,4 +1,5 @@
 //! Source evidence collected during the single decoding pass.
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, Read};
 
@@ -71,11 +72,30 @@ pub struct InterfaceReport<T> {
 pub struct Reports {
     pub filters: Vec<InterfaceReport<Vec<u8>>>,
     pub drops: Vec<InterfaceReport<(&'static str, u64)>>,
+    /// Losses between packets and the highest total of each section and interface.
+    losses: BTreeMap<(u32, u32), (u64, u64)>,
+    totals_only: bool,
     interfaces: u32,
     filter_bytes: usize,
 }
 
 impl Reports {
+    /// The fewest packets that must be missing. The counters of one interface can
+    /// overlap, so only the highest counts. `None` if the file has no counters.
+    pub fn lost_packets(&self) -> Option<u64> {
+        let highest = self.losses.values().map(|(a, b)| *a.max(b));
+        (!self.losses.is_empty()).then(|| highest.fold(0, u64::saturating_add))
+    }
+
+    /// Reports that count lost packets but do not keep each record, so that files
+    /// of any size can be read.
+    pub(crate) fn totals_only() -> Self {
+        Self {
+            totals_only: true,
+            ..Self::default()
+        }
+    }
+
     // Reports are independent observations. Interface and OS counters can
     // overlap or be cumulative. Never add them to the per-packet counts.
     pub(crate) fn observe(
@@ -84,7 +104,17 @@ impl Reports {
         record_offset: u64,
         block: &Block<'_>,
     ) -> Result<(), CaptureError> {
-        let mut drop_report = |interface_id, kind, count| {
+        let mut drop_report = |interface_id, kind, count: u64| {
+            let (between_packets, total) =
+                self.losses.entry((section_id, interface_id)).or_default();
+            if kind == "packet" {
+                *between_packets = between_packets.saturating_add(count);
+            } else {
+                *total = count.max(*total);
+            }
+            if self.totals_only {
+                return;
+            }
             self.drops.push(InterfaceReport {
                 section_id,
                 interface_id,
@@ -94,6 +124,7 @@ impl Reports {
         };
         match block {
             Block::SectionHeader(_) => self.interfaces = 0,
+            Block::InterfaceDescription(_) if self.totals_only => {}
             Block::InterfaceDescription(idb) => {
                 let interface_id = self.interfaces;
                 self.interfaces += 1;
@@ -139,7 +170,8 @@ impl Reports {
             ),
             _ => {}
         }
-        if self.filters.len() + self.drops.len() > 1_000_000 {
+        let records = self.filters.len() + self.drops.len();
+        if records.max(self.losses.len()) > 1_000_000 {
             return Err(CaptureError::TooManyReports);
         }
         Ok(())
