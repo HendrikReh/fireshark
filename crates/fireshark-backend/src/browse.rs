@@ -109,7 +109,7 @@ pub struct Query {
     pub address: Option<String>,
     /// A stream ID.
     pub conversation: Option<u32>,
-    /// A connection, DNS lookup or whole service.
+    /// Connections and DNS lookups, or a whole service.
     pub scope: Option<services::Scope>,
     /// Every word must be part of the protocol, an end or the process name.
     pub text: String,
@@ -340,12 +340,13 @@ impl Browser {
             let id = self.texts.iter().position(|text| **text == *name);
             id.map_or(NONE, |id| id as u32)
         });
-        let scope = query.scope.map(|scope| {
+        let scope = query.scope.as_ref().map(|scope| {
             let homes = scope.by.map(|by| self.homes(by));
-            move |entry: u32| match homes {
-                Some(homes) => homes.get(scope.entry) == Some(&homes[entry as usize]),
-                None => entry as usize == scope.entry,
-            }
+            let home = move |entry: u32| homes.map_or(entry, |homes| homes[entry as usize]);
+            let packets = scope.packets.iter();
+            let entries = packets.filter_map(|&number| Some(self.rows[self.at(number)?].entry));
+            let chosen: Vec<u32> = entries.map(home).collect();
+            move |entry| chosen.contains(&home(entry))
         });
 
         let matches = |row: &Row| {

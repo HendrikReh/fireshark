@@ -1,6 +1,6 @@
 # Fireshark for macOS
 
-The SwiftUI viewer opens offline pcap and pcapng files on Apple silicon with macOS 26 or newer. It includes a synthetic capture. For each open file, the viewer runs the packaged Rust command `fireshark browse` once. This helper reads the capture, answers searches and decodes the selected packet until you open another file or quit. The viewer has no recording controls and needs no capture privileges.
+The SwiftUI viewer opens offline pcap and pcapng files on Apple silicon with macOS 26 or newer. It includes a synthetic capture. For each open file, the viewer runs the packaged Rust command `fireshark browse` once. This helper reads the capture, answers searches and decodes the selected packet until you open another file or quit. To compare two files, it runs `fireshark changes`. The viewer has no recording controls and needs no capture privileges.
 
 ## Install Fireshark
 
@@ -68,6 +68,30 @@ Each line is one service. Open it with the arrow beside its name or the **→** 
 The search field and the protocol chips apply here too. A connection is listed if one of its packets matches, but its numbers always cover the whole connection.
 
 A name in *italics* with the note **name from DNS** is a guess: a DNS answer gave this address for the name, but no connection sent it. If several names fit, the line shows the address and the note **maybe** with the names. The view uses the same rules as `fireshark services`. The [user guide](../../docs/stakeholders/user.md#group-a-capture-by-service) explains them and what counts as a failure.
+
+### See what changed
+
+Click **Changes** above the list (**⌘3**) to see what each app does differently than in an earlier recording. Use it after an app update, or when something worked yesterday and does not today. Version 1.0.3 and older do not have this view.
+
+Open the later recording first. Then click **Choose Earlier Recording…**, or pick one from the recent files below the button. **File → Compare with Earlier Recording…** does the same from any view. Fireshark reads both files and changes neither.
+
+Each line is one change in a plain sentence, grouped by app. An icon and a text at the end of the line tell the kinds apart: **New server**, **No longer works**, **Sends much more** and **Unencrypted**. Every change has packets that show it.
+
+| To see | Do this |
+|---|---|
+| The connections behind a change, before and after | Select its line |
+| The packets that show it | Double-click it, press **Return** or **⌘J**, or click **Show Packets** |
+| How it worked before | Right-click it and choose **Show Packets in** with the name of the earlier recording |
+| The packets of one connection | Click **Show Packets** beside it in the lower pane |
+| One app or server | Type in the search field (**⌘F**) |
+| The comparison in the other direction | Click **Swap** |
+| Another earlier recording | Click **Compare with Another…** |
+
+The lower pane lists up to three connections or DNS lookups for each recording and says how many more there are. **Show Packets** opens the recording that has the packets. Click **Changes** to return to the same list. The comparison stays until you open a file that is not part of it.
+
+The first line, **About this comparison**, shows both recordings side by side and what makes the result less certain, such as recordings of different length, missing packets or missing app names. If a file does not name apps, all traffic is compared together.
+
+The view shows the same changes as `fireshark changes`. The [user guide](../../docs/stakeholders/user.md#see-what-changed-between-two-recordings) explains how to record with app names, what counts as a change and what does not.
 
 ### Know the limits
 

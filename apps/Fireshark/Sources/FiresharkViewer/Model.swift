@@ -7,7 +7,12 @@ final class ViewerModel: ObservableObject {
         case none, loading, ready(PacketDetail), failed(String)
     }
 
-    enum ViewKind: String, CaseIterable { case packets, services }
+    enum ViewKind: String, CaseIterable { case packets, services, changes }
+
+    struct Problem {
+        let title: String
+        let text: String
+    }
 
     @Published private(set) var session: CaptureSession?
     @Published private(set) var url: URL?
@@ -19,8 +24,10 @@ final class ViewerModel: ObservableObject {
     @Published private(set) var stopped = false
     @Published private(set) var recents: [URL] = []
     @Published var choosing = false
+    /// The file to choose is an earlier recording, not one to open.
+    @Published private(set) var choosesEarlier = false
     @Published var searching = false
-    @Published var error: String?
+    @Published var error: Problem?
 
     @Published var view = ViewKind.packets {
         didSet {
@@ -60,6 +67,13 @@ final class ViewerModel: ObservableObject {
     /// The IDs of the groups that show their entries.
     var openServices: Set<Int> = []
 
+    /// Stays while one of its recordings is open.
+    @Published private(set) var comparison: Comparison?
+    /// The name of the recording that is being compared.
+    @Published private(set) var comparing: String?
+    /// The place of the chosen change in the comparison.
+    @Published var selectedChange: Int?
+
     /// Tells the table that rows it asked for have arrived.
     var rowsLoaded: (Range<Int>) -> Void = { _ in }
 
@@ -70,6 +84,7 @@ final class ViewerModel: ObservableObject {
     private var progressTask: Task<Void, Never>?
     private var detailTask: Task<Void, Never>?
     private var listTask: Task<Void, Never>?
+    private var compareTask: Task<Void, Never>?
     private var listIsOld = false
     /// The packet to select in the next list, if it is not the current one.
     private var wanted: Int?
@@ -92,9 +107,29 @@ final class ViewerModel: ObservableObject {
     var isSearching: Bool { listTask != nil }
     var total: Int { packets.total }
     /// The number of the packet in the details.
-    var shownPacket: Int? { view == .packets ? wanted ?? selection?.id : selectedService?.packet }
+    var shownPacket: Int? {
+        switch view {
+        case .packets: wanted ?? selection?.id
+        case .services: selectedService?.packet
+        case .changes: nil
+        }
+    }
+    /// The chosen change, unless a filter hides it.
+    var shownChange: Change? {
+        guard let selectedChange, let change = comparison?.list.changes[selectedChange] else { return nil }
+        return change.matches(query.text) ? change : nil
+    }
 
     // MARK: Opening
+
+    func chooseFile(earlier: Bool = false) {
+        choosesEarlier = earlier
+        choosing = true
+    }
+
+    func chosen(_ url: URL) {
+        if choosesEarlier { compare(with: url) } else { open(url) }
+    }
 
     /// Opening another file replaces a load in progress. The current capture
     /// stays until the new one is ready, so a failure or Cancel loses nothing.
@@ -124,7 +159,7 @@ final class ViewerModel: ObservableObject {
                 // A newer load or Cancel already owns the loading state.
                 guard !Task.isCancelled else { return }
                 finishOpening()
-                self.error = error.localizedDescription
+                self.error = Problem(title: "Unable to open capture", text: error.localizedDescription)
             }
         }
     }
@@ -143,17 +178,21 @@ final class ViewerModel: ObservableObject {
         if stopped, opening == nil, case .loading = detail { showDecoderStopped() }
     }
 
-    func show(_ session: CaptureSession, from url: URL) async throws {
-        let list = try await Self.list(Query(), in: session)
+    func show(_ session: CaptureSession, from url: URL, query: Query = Query()) async throws {
+        let list = try await Self.list(query, in: session)
         try Task.checkCancellation()
         // The new filters must not start a search of their own.
         self.session = nil
         view = .packets
-        query = Query()
+        self.query = query
         serviceOptions = ServiceOptions()
         openServices = []
         selectedService = nil
         selection = nil
+        cancelComparison()
+        if let comparison, session.file != comparison.before.file, session.file != comparison.after.file {
+            self.comparison = nil
+        }
         self.session = session
         self.url = url
         restarted = false
@@ -218,6 +257,68 @@ final class ViewerModel: ObservableObject {
         query = Query(scope: service.scope(by: serviceOptions.by), sort: query.sort)
         view = .packets
     }
+
+    // MARK: Changes
+
+    /// Compare the open recording with an earlier one.
+    func compare(with earlier: URL) {
+        guard let url else { return }
+        // The earlier recording may be open, to show its packets.
+        compare(earlier, comparison?.after.url ?? url)
+    }
+
+    func swapRecordings() {
+        if let comparison { compare(comparison.after.url, comparison.before.url) }
+    }
+
+    /// The last comparison stays until the new one is ready.
+    private func compare(_ before: URL, _ after: URL) {
+        view = .changes
+        compareTask?.cancel()
+        comparing = before.lastPathComponent
+        compareTask = Task {
+            do {
+                let comparison = try await Comparison.read(before, after, using: cli)
+                try Task.checkCancellation()
+                selectedChange = nil
+                self.comparison = comparison
+                comparing = nil
+            } catch {
+                guard !Task.isCancelled else { return }
+                comparing = nil
+                self.error = Problem(title: "Unable to compare the recordings", text: error.localizedDescription)
+            }
+        }
+    }
+
+    func cancelComparison() {
+        compareTask?.cancel()
+        comparing = nil
+    }
+
+    /// Open the packet list with the packets that show a change. They can be in
+    /// the recording that is not open.
+    func showPackets(of entries: [ServiceEntry], _ period: ChangeList.Period, label: String) {
+        guard let recording = comparison?[period], !entries.isEmpty else { return }
+        let scope = Scope(packets: entries.map(\.firstFrame), by: nil, label: label)
+        guard session?.file != recording.file else {
+            wanted = scope.packets.min()
+            query = Query(scope: scope, sort: query.sort)
+            return view = .packets
+        }
+        read(recording.url) { session in
+            guard session.file == recording.file else {
+                throw Comparison.Failure.changed(recording.url.lastPathComponent)
+            }
+            try await self.show(session, from: recording.url, query: Query(scope: scope))
+        }
+    }
+
+    func showPackets(of change: Change, _ period: ChangeList.Period = .after) {
+        showPackets(of: change[period].evidence, period, label: change.summary)
+    }
+
+    // MARK: Requests
 
     private struct List {
         struct Services {

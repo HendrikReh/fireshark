@@ -24,12 +24,13 @@ enum Request {
     Find(Query),
     /// Read part of that list.
     Rows { offset: usize, limit: usize },
-    /// Group what the packets of the list belong to, and find some entries in it.
+    /// Group what the packets of the list belong to, and find the entries of some
+    /// packets in it.
     Services {
         #[serde(default)]
         options: Options,
         #[serde(default)]
-        locate: Vec<usize>,
+        locate: Vec<u32>,
     },
     /// Read some of these groups.
     Groups { offset: usize, limit: usize },
