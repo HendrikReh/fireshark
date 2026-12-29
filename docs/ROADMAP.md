@@ -106,6 +106,7 @@ These checks were planned as v1.0 release gates. They now decide when the experi
 **v1.1** builds on the [offline viewer](../apps/Fireshark/README.md), which already shows packet lists, decoded packet details, filters and a saved appearance.
 
 - **Done:** Keep a session open for the selected file, page through whole captures, report progress, support cancellation and recover from a helper restart. The app uses its own command, `fireshark browse`, instead of a bundled MCP server. Search and packet details use the same Rust code as the CLI and MCP.
+- **Done:** Group connections and DNS lookups by service or app, with failures. The app shows them with time bars, and the CLI and MCP list the same groups.
 
 The timeline and menu bar work shows coverage, loss and retention. Keep evidence links accessible by keyboard.
 

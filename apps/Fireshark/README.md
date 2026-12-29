@@ -51,9 +51,27 @@ Select a packet to decode it in the lower pane. Each layer starts as one line, w
 | Another order | Click a column heading |
 | Everything again | Click **Clear Filters** (**⌘K**) |
 
+### See the services
+
+Click **Services** above the list (**⌘2**) to see which servers the capture is about. **Packets** (**⌘1**) brings back the packet list. Version 1.0.3 and older do not have this view.
+
+Each line is one service. Open it with the arrow beside its name or the **→** key to see its connections and DNS lookups. The bars show when each was active. They share one time range, which is in the heading of the last column. A very short connection still gets a visible bar.
+
+| To see | Do this |
+|---|---|
+| The first packet of a service, connection or lookup | Select its line |
+| All of its packets | Double-click it, press **Return** or click **Show Packets** |
+| Only what failed | Select **Failures only** |
+| Apps instead of services | Click **App**, shown when the capture names processes |
+| Another order | Click a column heading |
+
+The search field and the protocol chips apply here too. A connection is listed if one of its packets matches, but its numbers always cover the whole connection.
+
+A name in *italics* with the note **name from DNS** is a guess: a DNS answer gave this address for the name, but no connection sent it. If several names fit, the line shows the address and the note **maybe** with the names. The view uses the same rules as `fireshark services`. The [user guide](../../docs/stakeholders/user.md#group-a-capture-by-service) explains them and what counts as a failure.
+
 ### Know the limits
 
-The viewer lists and searches up to 20 million packets. That many need about 2 GB of memory. A notice above the list says when the capture holds more. Version 1.0.3 and older list only the first 10,000.
+The viewer lists and searches up to 20 million packets. That many need about 2 GB of memory, plus about 1 GB for each million connections and DNS lookups. A notice above the list says when the capture holds more. Version 1.0.3 and older list only the first 10,000.
 
 Other notices tell you about problems with the file:
 

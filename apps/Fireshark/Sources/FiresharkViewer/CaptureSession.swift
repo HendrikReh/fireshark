@@ -148,6 +148,9 @@ final class CaptureSession: Sendable {
         let overview: Capture?
         let found: Found?
         let rows: [Packet]?
+        let services: ServiceSummary?
+        let groups: [ServiceGroup]?
+        let entries: [ServiceEntry]?
         let detail: PacketDetail?
         let error: String?
     }
@@ -206,13 +209,33 @@ final class CaptureSession: Sendable {
         }
     }
 
-    /// Make a new list. `rows` reads from it.
+    /// Make a new list. `rows` and `services` read from it.
     func find(_ query: Query) async throws -> Found {
         try await ask(["find": query], \.found)
     }
 
     func rows(_ range: Range<Int>) async throws -> [Packet] {
         try await ask(["rows": ["offset": range.lowerBound, "limit": range.count]], \.rows)
+    }
+
+    private struct Arrange: Encodable {
+        let options: ServiceOptions
+        let locate: [Int]
+    }
+
+    /// Group what the packets of the list belong to. `groups` and `entries` read from it.
+    /// The summary also has the places of the entries in `locate`.
+    func services(_ options: ServiceOptions, locate: [Int] = []) async throws -> ServiceSummary {
+        try await ask(["services": Arrange(options: options, locate: locate)], \.services)
+    }
+
+    func groups(_ range: Range<Int>) async throws -> [ServiceGroup] {
+        try await ask(["groups": ["offset": range.lowerBound, "limit": range.count]], \.groups)
+    }
+
+    func entries(_ range: Range<Int>, of group: Int) async throws -> [ServiceEntry] {
+        try await ask(
+            ["entries": ["group": group, "offset": range.lowerBound, "limit": range.count]], \.entries)
     }
 
     func detail(_ number: Int) async throws -> PacketDetail {

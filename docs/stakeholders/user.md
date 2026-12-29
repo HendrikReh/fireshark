@@ -328,6 +328,8 @@ Drop reports, skipped frames and absent clocks are separate evidence limits.
 `fireshark services` shows which servers a capture is about, and what failed.
 Each group holds the connections to one server name with the DNS lookups before
 them. Try it with the [synthetic example](../../fixtures/smoke/services.pcap).
+The [Mac app](../../apps/Fireshark/README.md#see-the-services) shows the same groups
+with time bars.
 
 ```bash
 fireshark services fixtures/smoke/services.pcap

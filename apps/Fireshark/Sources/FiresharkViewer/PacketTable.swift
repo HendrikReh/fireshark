@@ -35,15 +35,6 @@ final class PacketTableController: NSObject, NSTableViewDataSource, NSTableViewD
             super.viewDidMoveToWindow()
             takeFocus()
         }
-
-        /// Arrow keys step through packets as soon as a capture opens. A table that
-        /// gets the focus before its rows are drawn shows its selection in gray.
-        func takeFocus() {
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                window?.makeFirstResponder(self)
-            }
-        }
     }
 
     var table: NSTableView { packets }
@@ -51,7 +42,8 @@ final class PacketTableController: NSObject, NSTableViewDataSource, NSTableViewD
     /// A row to scroll to as soon as the table has a size.
     private var hiddenRow: Int?
     private let model: ViewerModel
-    private var version: Int?
+    /// The list on screen.
+    private weak var shown: Pages<Packet>?
     private var url: URL?
     /// Set while the table follows the model, so its own messages are ignored.
     private var updating = false
@@ -89,9 +81,9 @@ final class PacketTableController: NSObject, NSTableViewDataSource, NSTableViewD
     func update() {
         updating = true
         defer { updating = false }
-        let isNew = version != model.version
+        let isNew = shown !== model.packets
         if isNew {
-            version = model.version
+            shown = model.packets
             table.sortDescriptors = model.query.sort.map {
                 NSSortDescriptor(key: $0.column.rawValue, ascending: !$0.descending)
             }
@@ -115,25 +107,14 @@ final class PacketTableController: NSObject, NSTableViewDataSource, NSTableViewD
         }
     }
 
-    /// Show a row in the middle, so that the packets around it are in view too.
     private func reveal() {
-        // SwiftUI fills a new table before it has a size.
-        guard let row = hiddenRow, !table.visibleRect.isEmpty else { return }
-        hiddenRow = nil
-        let count = table.numberOfRows, visible = table.rows(in: table.visibleRect)
-        if !NSLocationInRange(row, visible) {
-            let half = max(visible.length / 2 - 1, 0)
-            table.scrollRowToVisible(max(row - half, 0))
-            table.scrollRowToVisible(min(row + half, count - 1))
-        }
-        // The heading can cover a row that counts as visible.
-        table.scrollRowToVisible(row)
+        if let row = hiddenRow, table.reveal(row) { hiddenRow = nil }
     }
 
     /// Fill the cells in place. `reloadData(forRowIndexes:)` visits every cell that
     /// VoiceOver or another accessibility client ever asked for, and takes seconds.
     private func fill(_ rows: Range<Int>) {
-        guard version == model.version else { return }
+        guard shown === model.packets else { return }
         table.enumerateAvailableRowViews { _, row in
             guard rows.contains(row) else { return }
             for column in table.tableColumns.indices {
@@ -190,6 +171,32 @@ final class PacketTableController: NSObject, NSTableViewDataSource, NSTableViewD
             items += ends.map { end in ActionItem("Copy \(end.0)") { copyText(end.1) } }
         }
         return items
+    }
+}
+
+extension NSTableView {
+    /// Arrow keys step through the list as soon as it appears. A table that gets
+    /// the focus before its rows are drawn shows its selection in gray.
+    func takeFocus() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            window?.makeFirstResponder(self)
+        }
+    }
+
+    /// Show a row in the middle, so that the rows around it are in view too.
+    /// False if the table has no size yet, because SwiftUI fills a new one before.
+    func reveal(_ row: Int) -> Bool {
+        guard !visibleRect.isEmpty else { return false }
+        let visible = rows(in: visibleRect)
+        if !NSLocationInRange(row, visible) {
+            let half = max(visible.length / 2 - 1, 0)
+            scrollRowToVisible(max(row - half, 0))
+            scrollRowToVisible(min(row + half, numberOfRows - 1))
+        }
+        // The heading can cover a row that counts as visible.
+        scrollRowToVisible(row)
+        return true
     }
 }
 

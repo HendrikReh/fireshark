@@ -56,6 +56,53 @@ fn rows_and_details_equal_the_summary_and_detail_commands() {
 }
 
 #[test]
+fn services_equal_the_services_command_and_open_their_packets() {
+    let path = support::repo_root().join("fixtures/smoke/services.pcap");
+    let options = json!({"by": "service", "sort": "bytes", "reversed": false, "failures": false});
+    let page = json!({"offset": 0, "limit": 100});
+    let (_, replies) = browse(
+        &path,
+        &[
+            json!({"find": {}}),
+            json!({"services": {"options": options, "locate": [0]}}),
+            json!({"groups": page}),
+            json!({"entries": {"group": 0, "offset": 0, "limit": 100}}),
+            json!({"find": {"scope": {"entry": 2, "by": "service"}}}),
+            json!({"find": {"scope": {"entry": 2, "by": null}}}),
+            json!({"services": {"options": {"sort": "color"}}}),
+            json!({"entries": {"group": 2, "offset": 1, "limit": 1}}),
+        ],
+    );
+    let mut command = Command::cargo_bin("fireshark").unwrap();
+    command.args(["services", "--json", "--sort", "bytes"]);
+    let output = command.arg(&path).output().unwrap().stdout;
+    let expected: Value = serde_json::from_slice(&output).unwrap();
+    let summary = &replies[1]["services"];
+    assert_eq!(summary["groups"], expected["total_groups"]);
+    assert!(summary["places"][0]["group"].is_number());
+    let groups = replies[2]["groups"].as_array().unwrap();
+    for (group, expected) in groups.iter().zip(expected["groups"].as_array().unwrap()) {
+        for key in ["name", "kind", "packets", "wire_bytes", "failed"] {
+            assert_eq!(group[key], expected[key]);
+        }
+    }
+    let api = &expected["groups"][0];
+    assert_eq!(api["name"], "api.example");
+    let entries = replies[3]["entries"].as_array().unwrap();
+    assert_eq!(json!(entries.len()), api["total_entries"]);
+    assert_eq!(entries[2]["stream_id"], api["entries"][2]["stream_id"]);
+    assert_eq!(replies[4]["found"]["total"], api["packets"]);
+    assert_eq!(replies[5]["found"]["total"], 2);
+    assert!(replies[6]["error"].is_string());
+    // The bad request before it changed nothing.
+    let lookups = replies[7]["entries"].as_array().unwrap();
+    assert_eq!(lookups.len(), 1);
+    let frame = &expected["groups"][2]["entries"][1]["first_frame"];
+    assert!(frame.is_number());
+    assert_eq!(&lookups[0]["first_frame"], frame);
+}
+
+#[test]
 fn a_bad_request_gets_an_error_and_the_session_goes_on() {
     let path = support::repo_root().join("fixtures/smoke/apple-history.pcapng");
     let query = json!({

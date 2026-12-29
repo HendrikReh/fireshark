@@ -4,6 +4,8 @@
 //! Filters and sorting work on these rows. The bytes stay in the file, and
 //! [`Browser::decode`] reads a packet again when it is selected.
 
+pub mod services;
+
 use std::cell::OnceCell;
 use std::cmp::{Ordering, Reverse};
 use std::collections::{BTreeMap, HashMap};
@@ -23,9 +25,10 @@ use fireshark_file::{CaptureError, CaptureReader};
 use serde::{Deserialize, Serialize};
 
 use crate::reread::{HELLO_LOOKBACK, decode_again};
+use crate::services::Services;
 use crate::{FrameReference, TextSearch, describe};
 
-/// Packets kept at most, for about 1.2 GB of rows.
+/// Packets kept at most, for about 1.3 GB of rows.
 pub const MAX_PACKETS: usize = 20_000_000;
 const MAX_WARNINGS: usize = 100;
 const NONE: u32 = u32::MAX;
@@ -106,6 +109,8 @@ pub struct Query {
     pub address: Option<String>,
     /// A stream ID.
     pub conversation: Option<u32>,
+    /// A connection, DNS lookup or whole service.
+    pub scope: Option<services::Scope>,
     /// Every word must be part of the protocol, an end or the process name.
     pub text: String,
     /// Later columns order packets that are equal in the earlier ones.
@@ -148,6 +153,8 @@ struct Row {
     source: u32,
     destination: u32,
     stream: u32,
+    /// Position of its connection, lookup or other entry in the services.
+    entry: u32,
     header: u8,
     issues: bool,
 }
@@ -164,6 +171,10 @@ pub struct Browser {
     ranks: OnceCell<Vec<u32>>,
     /// Rows of the current list, in order.
     list: Vec<u32>,
+    entries: Services,
+    /// The group of each entry, by service and by app.
+    homes: [OnceCell<Vec<u32>>; 2],
+    grouped: services::Grouped,
 }
 
 impl Browser {
@@ -186,6 +197,7 @@ impl Browser {
         let mut reader = CaptureReader::open(path)?;
         let mut decoder = CaptureDecoder::default();
         let mut tracker = StreamTracker::new();
+        let mut entries = Services::default();
         let mut texts = Texts::default();
         let mut contexts = Contexts::default();
         let mut rows = Vec::new();
@@ -242,6 +254,8 @@ impl Browser {
             let ticks = origin.clock.map_or(0, |clock| clock.ticks);
             let header = (reader.data_offset() - record) as u8;
             let decoded = DecodedFrame::new(frame, packet);
+            let stream = tracker.assign(&decoded);
+            let decoded = decoded.with_stream_id(stream);
             let summary = decoded.summary();
             let row = Row {
                 record,
@@ -255,7 +269,8 @@ impl Browser {
                 protocol: texts.id(&summary.protocol),
                 source: texts.id(&summary.source),
                 destination: texts.id(&summary.destination),
-                stream: tracker.assign(&decoded).unwrap_or(NONE),
+                stream: stream.unwrap_or(NONE),
+                entry: entries.observe(&decoded) as u32,
                 header,
                 issues: !decoded.packet().issues().is_empty(),
             };
@@ -268,6 +283,7 @@ impl Browser {
             rows.push(row);
         }
 
+        entries.finish();
         overview.packets = rows.len();
         overview.conversations = tracker.stream_count();
         overview.first = time.map(|(first, _)| format_utc(first));
@@ -291,6 +307,9 @@ impl Browser {
             texts: texts.all,
             ranks: OnceCell::new(),
             list: Vec::new(),
+            entries,
+            homes: Default::default(),
+            grouped: services::Grouped::default(),
         })
     }
 
@@ -321,6 +340,13 @@ impl Browser {
             let id = self.texts.iter().position(|text| **text == *name);
             id.map_or(NONE, |id| id as u32)
         });
+        let scope = query.scope.map(|scope| {
+            let homes = scope.by.map(|by| self.homes(by));
+            move |entry: u32| match homes {
+                Some(homes) => homes.get(scope.entry) == Some(&homes[entry as usize]),
+                None => entry as usize == scope.entry,
+            }
+        });
 
         let matches = |row: &Row| {
             let process = self.processes[row.context as usize];
@@ -328,6 +354,7 @@ impl Browser {
             protocol.is_none_or(|id| row.protocol == id)
                 && (!query.issues_only || row.issues)
                 && query.conversation.is_none_or(|id| row.stream == id)
+                && scope.as_ref().is_none_or(|has| has(row.entry))
                 && address
                     .as_ref()
                     .is_none_or(|hits| ends.iter().any(|&id| hits[id as usize]))

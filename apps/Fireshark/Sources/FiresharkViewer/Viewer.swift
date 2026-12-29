@@ -55,11 +55,23 @@ struct FiresharkViewer: App {
                 Button("Clear Filters") { model.clearFilters() }
                     .keyboardShortcut("k").disabled(!model.query.isFiltered)
             }
+            CommandGroup(before: .toolbar) {
+                Button("Packet List") { model.view = .packets }.keyboardShortcut("1")
+                    .disabled(model.capture == nil)
+                // "Services" alone is the name of a system menu.
+                Button("Service List") { model.view = .services }.keyboardShortcut("2")
+                    .disabled(model.capture == nil)
+                Divider()
+            }
             CommandMenu("Packet") {
-                Button("Show Conversation") {
-                    if let packet = model.selection { model.showConversation(of: packet) }
+                Button(model.view == .packets ? "Show Conversation" : "Show Packets") {
+                    switch model.view {
+                    case .packets: if let packet = model.selection { model.showConversation(of: packet) }
+                    case .services: if let service = model.selectedService { model.showPackets(of: service) }
+                    }
                 }
-                .keyboardShortcut("j").disabled(model.selection?.streamId == nil)
+                .keyboardShortcut("j")
+                .disabled(model.view == .packets ? model.selection?.streamId == nil : model.selectedService == nil)
             }
             CommandMenu("Appearance") {
                 Picker("Appearance", selection: $appearance) {
@@ -156,7 +168,10 @@ struct Viewer: View {
                     FilterBar(model: model, capture: capture)
                     Notices(model: model, capture: capture)
                     Divider()
-                    PacketList(model: model)
+                    switch model.view {
+                    case .packets: PacketList(model: model)
+                    case .services: ServicesView(model: model)
+                    }
                 }
                 .frame(minHeight: 300, maxHeight: .infinity)
                 PacketDetailPane(model: model)

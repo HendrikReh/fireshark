@@ -8,7 +8,8 @@ func protocolColor(_ name: String) -> Color {
     case "ARP": .yellow
     case "ICMP": .cyan
     case "DNS": .purple
-    case "TLS", "QUIC": .mint
+    case "QUIC": .mint
+    case let tls where tls.hasPrefix("TLS") || tls.hasPrefix("SSL"): .mint
     case "HTTP": .orange
     default: .gray
     }
@@ -20,6 +21,12 @@ struct FilterBar: View {
 
     var body: some View {
         HStack(spacing: 10) {
+            Picker("View", selection: $model.view) {
+                Text("Packets").tag(ViewerModel.ViewKind.packets)
+                Text("Services").tag(ViewerModel.ViewKind.services)
+            }
+            .pickerStyle(.segmented).labelsHidden().fixedSize()
+            .help("Show single packets, or the services they belong to")
             ScrollView(.horizontal) {
                 HStack(spacing: 6) {
                     chip("All", count: capture.packets, color: nil, selected: model.query.protocol == nil) {
@@ -49,6 +56,9 @@ struct FilterBar: View {
                 removable("Conversation \(label)", help: "Show packets from every conversation") {
                     model.query.conversation = nil
                 }
+            }
+            if let scope = model.query.scope {
+                removable(scope.label, help: "Show packets of everything else too") { model.query.scope = nil }
             }
             if model.query.isFiltered {
                 Text("\(model.total.formatted()) of \(capture.packets.formatted())")
@@ -161,21 +171,27 @@ struct PacketList: View {
 
     var body: some View {
         PacketTable(model: model).overlay {
-            if model.total == 0 {
-                if model.query.isFiltered {
-                    ContentUnavailableView {
-                        Label("No matching packets", systemImage: "line.3.horizontal.decrease.circle")
-                    } description: {
-                        Text("Try fewer words, or part of an address, port, protocol or process name.")
-                    } actions: {
-                        Button("Clear Filters") { model.clearFilters() }
-                    }
-                } else {
-                    ContentUnavailableView(
-                        "No packets to show", systemImage: "tray",
-                        description: Text("This capture has no frames that Fireshark can decode."))
-                }
+            if model.total == 0 { NoPackets(model: model) }
+        }
+    }
+}
+
+struct NoPackets: View {
+    @ObservedObject var model: ViewerModel
+
+    var body: some View {
+        if model.query.isFiltered {
+            ContentUnavailableView {
+                Label("No matching packets", systemImage: "line.3.horizontal.decrease.circle")
+            } description: {
+                Text("Try fewer words, or part of an address, port, protocol or process name.")
+            } actions: {
+                Button("Clear Filters") { model.clearFilters() }
             }
+        } else {
+            ContentUnavailableView(
+                "No packets to show", systemImage: "tray",
+                description: Text("This capture has no frames that Fireshark can decode."))
         }
     }
 }

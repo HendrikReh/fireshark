@@ -8,8 +8,11 @@ struct PacketDetailPane: View {
             switch model.detail {
             case .none:
                 ContentUnavailableView(
-                    "No packet selected", systemImage: "cursorarrow.click",
-                    description: Text("Select a packet above to see its decoded layers and bytes."))
+                    model.view == .packets ? "No packet selected" : "Nothing selected",
+                    systemImage: "cursorarrow.click",
+                    description: Text(model.view == .packets
+                        ? "Select a packet above to see its decoded layers and bytes."
+                        : "Select a service or connection above to see its first packet."))
             case .loading:
                 ProgressView().controlSize(.small)
             case .failed(let reason):
@@ -23,7 +26,7 @@ struct PacketDetailPane: View {
             case .ready(let detail):
                 PacketDetailContent(model: model, detail: detail).id(detail.index)
                     // The previous packet stays up, dimmed, until the next is decoded.
-                    .opacity(detail.index == model.selection?.id ? 1 : 0.4)
+                    .opacity(detail.index == model.shownPacket ? 1 : 0.4)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -63,7 +66,10 @@ private struct PacketDetailContent: View {
             Text("Packet \(detail.index)").font(.headline)
             Text(facts).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail).help(facts)
             Spacer()
-            if let packet = model.selection, packet.streamId != nil,
+            if model.view == .services, let service = model.selectedService {
+                Button("Show Packets") { model.showPackets(of: service) }
+                    .help("List all packets of \(service.scope(by: model.serviceOptions.by).label)")
+            } else if let packet = model.selection, packet.streamId != nil,
                 model.query.conversation != packet.streamId {
                 Button("Show Conversation") { model.showConversation(of: packet) }
                     .help("Show only the packets exchanged between these endpoints")
