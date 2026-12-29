@@ -8,6 +8,8 @@ Versions that are missing here, such as 0.6 or 0.10, were never published. Their
 
 ### Added
 
+- The Mac app lists and searches whole captures, up to 20 million packets instead of the first 10,000. Large files show their progress while they load.
+- The Mac app opens damaged or incomplete files and shows the packets before the damage. It notices when a file has changed since it was opened.
 - `search --text` and the MCP tool `search_packets` also find packets by the name of the recorded process, as the Mac app does.
 
 ## [1.0.3] - 2026-12-26

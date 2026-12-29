@@ -11,13 +11,16 @@ pub use reference::{DirectionView, FrameReference, ProcessIdentity};
 pub mod analysis;
 pub mod audit;
 mod backend;
+pub mod browse;
 mod capture;
 pub mod case;
 pub mod compare;
+mod error;
 pub mod history;
 pub mod index;
 mod native;
 pub mod reassembly;
+mod reread;
 mod search;
 mod tshark;
 
@@ -28,6 +31,7 @@ pub use capture::{
     BackendCapture, BackendError, BackendIssue, BackendLayer, BackendPacket, BackendSummary,
 };
 pub use compare::{CaptureComparison, compare};
+pub use error::describe;
 pub use reassembly::{
     Direction, FollowMode, HttpExchange, StreamPayload, StreamSegment, TlsCertInfo,
 };

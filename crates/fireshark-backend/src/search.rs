@@ -11,6 +11,10 @@ impl TextSearch {
         Self(text.to_lowercase())
     }
 
+    pub(crate) fn contained_in(&self, value: &str) -> bool {
+        value.to_lowercase().contains(&self.0)
+    }
+
     /// Whether the protocol, an address, a layer name or the process name
     /// contains the text. `summary` is that of `frame`.
     ///
@@ -18,7 +22,7 @@ impl TextSearch {
     /// effective process and records that conflict or cannot be read do not
     /// count, so a match never rests on a guess.
     pub fn matches(&self, frame: &DecodedFrame, summary: &PacketSummary) -> bool {
-        let contains = |value: &str| value.to_lowercase().contains(&self.0);
+        let contains = |value: &str| self.contained_in(value);
         [&summary.protocol, &summary.source, &summary.destination]
             .into_iter()
             .any(|value| contains(value))

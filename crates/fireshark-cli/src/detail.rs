@@ -41,7 +41,7 @@ pub fn run(
     render(decoded, packet_number)
 }
 
-fn detail_json(decoded: &DecodedFrame, packet_number: usize) -> PacketDetailJson {
+pub(crate) fn detail_json(decoded: &DecodedFrame, packet_number: usize) -> PacketDetailJson {
     let summary = decoded.summary();
     let packet = decoded.packet();
     PacketDetailJson {

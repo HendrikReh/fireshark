@@ -1,6 +1,6 @@
 # Fireshark for macOS
 
-The SwiftUI viewer opens offline pcap and pcapng files on Apple silicon with macOS 26 or newer. It includes a synthetic capture. The packaged Rust helper runs `fireshark summary --json` on the selected file and `fireshark detail --json` on the selected packet. The viewer has no recording controls and needs no capture privileges.
+The SwiftUI viewer opens offline pcap and pcapng files on Apple silicon with macOS 26 or newer. It includes a synthetic capture. For each open file, the viewer runs the packaged Rust command `fireshark browse` once. This helper reads the capture, answers searches and decodes the selected packet until you open another file or quit. The viewer has no recording controls and needs no capture privileges.
 
 ## Install Fireshark
 
@@ -17,7 +17,7 @@ just viewer
 open target/Fireshark.app
 ```
 
-The build produces a locally signed app with its decoder and sample inside. Rebuild the app after changing the Rust or Swift code. Use `just viewer-test` to rebuild and run the offline Swift tests. The separate `just mcp-swift-test` exercises the official Swift SDK against the Rust server. The viewer still uses the bundled CLI for packet previews.
+The build produces a locally signed app with its decoder and sample inside. Rebuild the app after changing the Rust or Swift code. Use `just viewer-test` to rebuild and run the offline Swift tests. The separate `just mcp-swift-test` exercises the official Swift SDK against the Rust server. The viewer uses the bundled CLI, not the MCP server.
 
 ## Appearance
 
@@ -35,6 +35,8 @@ Choose **Fireshark → About Fireshark** to see the version, Git commit, bundled
 
 Choose **Try Sample** to open the nine-frame Apple process fixture. To open another file, drop it on the window, use **⌘O** or pick it from **File → Open Recent**. The title bar shows the packet count, conversation count and time covered.
 
+A large file shows its progress while Fireshark reads it. Click **Cancel** or press **Esc** to stop and keep the capture you had open. A capture with 10 million packets (2 GB) took about 20 seconds on an M4 Pro. After that, searching and sorting take less than a second.
+
 Select a packet to decode it in the lower pane. Each layer starts as one line, with the innermost layer open. Click a layer to see its fields and highlight its bytes. The viewer remembers which layers you open while you step through packets with the arrow keys.
 
 ### Find packets
@@ -51,4 +53,13 @@ Select a packet to decode it in the lower pane. Each layer starts as one line, w
 
 ### Know the limits
 
-The viewer lists up to 10,000 decoded packets in file order. Filters search only those packets, and a notice above the list says when the capture holds more. A second notice counts frames that could not be decoded, and **Show Details** gives the reasons. Frame numbers skip those frames. The process column shows a dash when the capture records no process and **Conflicting records** when it records more than one. Use the CLI for complete analysis, recording windows and verified exports.
+The viewer lists and searches up to 20 million packets. That many need about 2 GB of memory. A notice above the list says when the capture holds more. Version 1.0.3 and older list only the first 10,000.
+
+Other notices tell you about problems with the file:
+
+- **Frames that could not be decoded** are counted but not listed. **Show Details** gives the reasons for the first 100. Frame numbers skip those frames.
+- **A damaged or incomplete file** shows the packets before the damage.
+- **A file that changed** since you opened it shows an error instead of the wrong packet. Click **Read File Again** to load it as it is now.
+- **If the helper stops,** Fireshark starts it again once and keeps your filters and selection. If it stops a second time, the list stays and you can click **Read File Again**.
+
+The process column shows a dash when the capture records no process and **Conflicting records** when it records more than one. Use the CLI for complete analysis, recording windows and verified exports.

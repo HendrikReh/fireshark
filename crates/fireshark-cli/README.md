@@ -128,6 +128,7 @@ fireshark audit capture.pcap --json
 | `stats.rs` | Capture statistics: packets, streams, duration, protocols, endpoints |
 | `issues.rs` | Decode issue listing |
 | `audit.rs` | Security audit heuristics |
+| `browse.rs` | Hidden `browse` command: one session per file for the Mac app |
 | `diff.rs` | Capture comparison: new/missing hosts, protocols, ports |
 | `hexdump.rs` | Color-coded hex dump formatter |
 | `color.rs` | Protocol-to-color mapping (Wireshark-inspired) |

@@ -332,7 +332,7 @@ fn render_dns<W: Write>(w: &mut W, l: &DnsLayer) -> io::Result<()> {
 }
 ```
 
-Add the same layer to `layer_fields()` in `crates/fireshark-cli/src/fields.rs`. The Mac viewer shows these labeled fields through `detail --json`.
+Add the same layer to `layer_fields()` in `crates/fireshark-cli/src/fields.rs`. `detail --json` and the Mac viewer show these labeled fields.
 
 ### Step 8: Add a color for the protocol
 

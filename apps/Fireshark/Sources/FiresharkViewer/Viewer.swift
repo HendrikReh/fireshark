@@ -53,13 +53,13 @@ struct FiresharkViewer: App {
                 Button("Filter Packets") { model.searching = true }
                     .keyboardShortcut("f").disabled(model.capture == nil)
                 Button("Clear Filters") { model.clearFilters() }
-                    .keyboardShortcut("k").disabled(!model.isFiltered)
+                    .keyboardShortcut("k").disabled(!model.query.isFiltered)
             }
             CommandMenu("Packet") {
                 Button("Show Conversation") {
-                    if let packet = model.selectedPacket { model.showConversation(of: packet) }
+                    if let packet = model.selection { model.showConversation(of: packet) }
                 }
-                .keyboardShortcut("j").disabled(model.selectedPacket?.streamId == nil)
+                .keyboardShortcut("j").disabled(model.selection?.streamId == nil)
             }
             CommandMenu("Appearance") {
                 Picker("Appearance", selection: $appearance) {
@@ -102,7 +102,7 @@ struct Viewer: View {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .navigationTitle(model.url?.lastPathComponent ?? "Fireshark")
-                .navigationSubtitle(model.overview)
+                .navigationSubtitle(model.capture?.summary ?? "")
                 .toolbar {
                     ToolbarItemGroup(placement: .primaryAction) {
                         AppearanceButton(appearance: $appearance)
@@ -139,24 +139,31 @@ struct Viewer: View {
     @ViewBuilder private var content: some View {
         if model.showsProgress, let name = model.opening {
             VStack(spacing: 12) {
-                ProgressView()
-                Text("Reading \(name)…").foregroundStyle(.secondary)
+                if let progress = model.progress, progress.totalBytes > 0 {
+                    ProgressView(value: Double(min(progress.bytes, progress.totalBytes)),
+                                 total: Double(progress.totalBytes)).frame(width: 260)
+                    Text("Reading \(name)…").foregroundStyle(.secondary)
+                    Text(counted(progress.packets, "packet")).monospacedDigit().foregroundStyle(.secondary)
+                } else {
+                    ProgressView()
+                    Text("Reading \(name)…").foregroundStyle(.secondary)
+                }
                 Button("Cancel") { model.cancelOpening() }.keyboardShortcut(.cancelAction)
             }
         } else if let capture = model.capture {
             VSplitView {
                 VStack(spacing: 0) {
                     FilterBar(model: model, capture: capture)
-                    Notices(capture: capture)
+                    Notices(model: model, capture: capture)
                     Divider()
-                    PacketTable(model: model)
+                    PacketList(model: model)
                 }
                 .frame(minHeight: 300, maxHeight: .infinity)
                 PacketDetailPane(model: model)
                     .frame(minHeight: 180, maxHeight: .infinity)
                     .layoutPriority(1)
             }
-            .searchable(text: $model.search, isPresented: $model.searching,
+            .searchable(text: $model.query.text, isPresented: $model.searching,
                         prompt: "Address, port, protocol or process")
         } else {
             welcome
