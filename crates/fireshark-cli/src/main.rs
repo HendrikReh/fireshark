@@ -154,7 +154,7 @@ enum Command {
         /// Filter by port number (source or destination)
         #[arg(long)]
         port: Option<u16>,
-        /// Filter by text (searches protocol, addresses, layer names)
+        /// Filter by text (searches protocol, addresses, layer names, process name)
         #[arg(long)]
         text: Option<String>,
         /// Show only packets with decode issues

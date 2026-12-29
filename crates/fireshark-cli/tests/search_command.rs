@@ -61,3 +61,25 @@ fn search_has_issues_filters_to_problematic_packets() {
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.is_empty());
 }
+
+#[test]
+fn search_text_finds_the_recorded_process() {
+    let fixture = support::repo_root().join("fixtures/smoke/apple-history.pcapng");
+
+    let mut cmd = Command::cargo_bin("fireshark").unwrap();
+    cmd.arg("search").arg(&fixture);
+    cmd.args(["--text", "tracehelper", "--port", "443", "--json"]);
+    let output = cmd.output().unwrap();
+    assert!(output.status.success());
+
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let indexes: Vec<_> = stdout
+        .lines()
+        .map(|line| {
+            let packet: serde_json::Value = serde_json::from_str(line).unwrap();
+            assert_eq!(packet["frame"]["process"]["name"], "TraceHelper");
+            packet["index"].as_u64().unwrap()
+        })
+        .collect();
+    assert_eq!(indexes, [3, 5, 6]);
+}

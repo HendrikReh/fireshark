@@ -18,6 +18,7 @@ pub mod history;
 pub mod index;
 mod native;
 pub mod reassembly;
+mod search;
 mod tshark;
 
 pub use analysis::{AnalysisError, AnalyzedCapture, DEFAULT_MAX_PACKETS};
@@ -30,3 +31,4 @@ pub use compare::{CaptureComparison, compare};
 pub use reassembly::{
     Direction, FollowMode, HttpExchange, StreamPayload, StreamSegment, TlsCertInfo,
 };
+pub use search::TextSearch;

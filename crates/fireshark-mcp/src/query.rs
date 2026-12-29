@@ -6,7 +6,7 @@ use crate::model::{
     DecodeIssueEntryView, DecodeIssueView, EndpointCountView, LayerView, PacketDetailView,
     PacketSummaryView, ProtocolCountView, StreamView, format_issue_kind,
 };
-use fireshark_backend::AnalyzedCapture;
+use fireshark_backend::{AnalyzedCapture, TextSearch};
 
 pub const MAX_PAGE_SIZE: usize = 1_000;
 
@@ -169,12 +169,13 @@ fn filtered_packets<'a>(
     search: &'a PacketSearch<'_>,
     filter: Option<&'a CompiledFilter>,
 ) -> impl Iterator<Item = (usize, &'a DecodedFrame)> + 'a {
+    let text = search.text.map(TextSearch::new);
     capture
         .packets()
         .iter()
         .enumerate()
         .filter(move |(_, packet)| {
-            if !matches_search(packet, search) {
+            if !matches_search(packet, search, text.as_ref()) {
                 return false;
             }
             if let Some(expr) = filter
@@ -190,7 +191,11 @@ fn clamp_limit(limit: usize) -> usize {
     limit.min(MAX_PAGE_SIZE)
 }
 
-fn matches_search(packet: &DecodedFrame, search: &PacketSearch<'_>) -> bool {
+fn matches_search(
+    packet: &DecodedFrame,
+    search: &PacketSearch<'_>,
+    text: Option<&TextSearch>,
+) -> bool {
     let summary = packet.summary();
     let has_issues = !packet.packet().issues().is_empty();
 
@@ -220,24 +225,7 @@ fn matches_search(packet: &DecodedFrame, search: &PacketSearch<'_>) -> bool {
         }
     }
 
-    if let Some(text) = search.text {
-        let needle = text.to_ascii_lowercase();
-        let summary_match = [&summary.protocol, &summary.source, &summary.destination]
-            .iter()
-            .any(|v| v.to_ascii_lowercase().contains(&needle));
-        if !summary_match {
-            let layer_match = packet
-                .packet()
-                .layers()
-                .iter()
-                .any(|l| l.name().to_ascii_lowercase().contains(&needle));
-            if !layer_match {
-                return false;
-            }
-        }
-    }
-
-    true
+    text.is_none_or(|text| text.matches(packet, &summary))
 }
 
 impl PacketSummaryView {

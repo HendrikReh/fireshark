@@ -333,6 +333,7 @@ fireshark history fixtures/smoke/apple-history.pcapng
 fireshark history fixtures/smoke/apple-history.pcapng --app Trace --role effective
 fireshark history fixtures/smoke/apple-history.pcapng --process TraceHelper --json
 fireshark history fixtures/smoke/apple-history.pcapng --section 0 --process-index 0
+fireshark search fixtures/smoke/apple-history.pcapng --text helper
 fireshark detail fixtures/smoke/apple-history.pcapng 5
 fireshark summary fixtures/smoke/apple-history.pcapng -f quic
 ```
@@ -349,6 +350,14 @@ must match the same role. Choose `--role direct`, `effective` or `either`
 specific process block. A PID may recur. Names are exact and case sensitive.
 An app candidate such as `Trace` comes from a recorded path containing
 `Trace.app/`. It does not establish a bundle identifier or signing identity.
+
+**Searching packets by process.** `search --text` and the MCP tool
+`search_packets` list the packets whose recorded process name contains the
+text, ignoring case. They also look at protocols, addresses and layer names.
+The search field of the Mac app skips layer names and looks for each word
+separately, while these look for the text as a whole. All of them ignore paths,
+the effective process and records that conflict or cannot be read. Use
+`history` to find an effective process or an app by its path.
 
 **Reading the evidence.** Each row groups one native stream, section,
 interface, flow ID and pair of process references. Records without streams
@@ -959,7 +968,7 @@ Any MCP-compatible client can connect by spawning the binary as a subprocess ove
 |------|-----------|---------|
 | `list_packets` | `session_id`, optional `offset`, `limit`, `protocol`, `has_issues` | Paginated packet summaries |
 | `get_packet` | `session_id`, `packet_number` | Full packet detail with all layer fields |
-| `search_packets` | `session_id`, search criteria (protocol, address, port, text, issues) | Matching packet list |
+| `search_packets` | `session_id`, optional `protocol`, `source`, `destination`, `port`, `text`, `has_issues`, `filter` | Matching packet list |
 | `list_decode_issues` | `session_id`, optional `kind` filter | Paginated decode issues |
 | `summarize_protocols` | `session_id` | Protocol distribution table |
 | `top_endpoints` | `session_id` | Most active endpoints by packet count |
@@ -1016,7 +1025,7 @@ Server: { findings: [{ id: "f1", severity: "high", title: "Port scan detected", 
 Client: explain_finding(session_id: "abc123", finding_id: "f1")
 Server: { detail: "Sequential SYN packets to ports 22, 80, 443, 8080 from 10.0.0.5...", evidence: [...] }
 
-Client: search_packets(session_id: "abc123", address: "10.0.0.5")
+Client: search_packets(session_id: "abc123", source: "10.0.0.5")
 Server: { packets: [{ number: 1, protocol: "TCP", ... }, ...] }
 
 Client: close_capture(session_id: "abc123")

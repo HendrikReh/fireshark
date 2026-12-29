@@ -941,6 +941,7 @@ struct SearchPacketsRequest {
     source: Option<String>,
     destination: Option<String>,
     port: Option<u16>,
+    /// Part of a protocol, address, layer name or recorded process name, ignoring case.
     text: Option<String>,
     has_issues: Option<bool>,
     filter: Option<String>,

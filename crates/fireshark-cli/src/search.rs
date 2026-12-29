@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use fireshark_backend::TextSearch;
 use fireshark_core::{TrackingPipeline, format_utc};
 use fireshark_dissectors::CaptureDecoder;
 use fireshark_file::CaptureReader;
@@ -29,6 +30,7 @@ pub fn run(
         .filter
         .map(fireshark_filter::compile_known)
         .transpose()?;
+    let text = criteria.text.map(TextSearch::new);
 
     let reader = CaptureReader::open(path)?;
     for (index, decoded) in TrackingPipeline::new(reader, CaptureDecoder::default()).enumerate() {
@@ -85,22 +87,10 @@ pub fn run(
         if criteria.has_issues && pkt_issues.is_empty() {
             continue;
         }
-        if let Some(t) = criteria.text {
-            let t_lower = t.to_ascii_lowercase();
-            let matches_text = pkt_summary.protocol.to_ascii_lowercase().contains(&t_lower)
-                || pkt_summary.source.to_ascii_lowercase().contains(&t_lower)
-                || pkt_summary
-                    .destination
-                    .to_ascii_lowercase()
-                    .contains(&t_lower)
-                || decoded
-                    .packet()
-                    .layer_names()
-                    .iter()
-                    .any(|n| n.to_ascii_lowercase().contains(&t_lower));
-            if !matches_text {
-                continue;
-            }
+        if let Some(text) = &text
+            && !text.matches(&decoded, &pkt_summary)
+        {
+            continue;
         }
 
         if json {
