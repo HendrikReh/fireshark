@@ -75,7 +75,11 @@ pub(crate) fn parse(
 
     match handshake_type {
         0x01 => Ok((
-            Layer::TlsClientHello(parse_client_hello(bytes, record_version, bounded)),
+            Layer::TlsClientHello(parse_client_hello(
+                &bytes[5..],
+                Some(record_version),
+                bounded,
+            )),
             issues,
         )),
         0x02 => Ok((
@@ -86,7 +90,18 @@ pub(crate) fn parse(
     }
 }
 
-fn parse_client_hello(bytes: &[u8], record_version: u16, bounded: bool) -> TlsClientHelloLayer {
+/// Parse a whole ClientHello from QUIC, which puts no records around it.
+pub(crate) fn parse_quic_hello(message: &[u8]) -> Option<Layer> {
+    let whole = message.first() == Some(&0x01) && message.len() >= MIN_HELLO_LEN - 5;
+    whole.then(|| Layer::TlsClientHello(parse_client_hello(message, None, true)))
+}
+
+/// `bytes` starts at the handshake header.
+fn parse_client_hello(
+    bytes: &[u8],
+    record_version: Option<u16>,
+    bounded: bool,
+) -> TlsClientHelloLayer {
     let mut layer = TlsClientHelloLayer {
         record_version,
         client_version: 0,
@@ -97,21 +112,22 @@ fn parse_client_hello(bytes: &[u8], record_version: u16, bounded: bool) -> TlsCl
         supported_versions: Vec::new(),
         signature_algorithms: Vec::new(),
         key_share_groups: Vec::new(),
+        encrypted_client_hello: false,
     };
 
-    // Client version at offset 9 (2 bytes)
-    if bytes.len() < 11 {
+    // Client version at offset 4 (2 bytes)
+    if bytes.len() < 6 {
         return layer;
     }
-    layer.client_version = u16::from_be_bytes([bytes[9], bytes[10]]);
+    layer.client_version = u16::from_be_bytes([bytes[4], bytes[5]]);
 
-    // Random: 32 bytes at offset 11, skip to offset 43
-    // Session ID length at offset 43
-    if bytes.len() < 44 {
+    // Random: 32 bytes at offset 6, skip to offset 38
+    // Session ID length at offset 38
+    if bytes.len() < 39 {
         return layer;
     }
-    let session_id_len = bytes[43] as usize;
-    let mut pos = 44 + session_id_len;
+    let session_id_len = bytes[38] as usize;
+    let mut pos = 39 + session_id_len;
 
     if pos > bytes.len() {
         return layer;
@@ -259,6 +275,7 @@ fn parse_extensions_client(
                 layer.key_share_groups =
                     parse_key_share_client(bytes, pos, list_end(bytes, pos, ext_end, bounded));
             }
+            0xFE0D => layer.encrypted_client_hello = true,
             _ => {}
         }
 

@@ -10,8 +10,10 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
+fireshark-core = { path = "../crates/fireshark-core" }
 fireshark-dissectors = { path = "../crates/fireshark-dissectors" }
 fireshark-file = { path = "../crates/fireshark-file" }
+ring = "0.17.14"
 tempfile = "3"
 
 [[bin]]
@@ -22,6 +24,11 @@ doc = false
 [[bin]]
 name = "fuzz_capture_reader"
 path = "fuzz_targets/fuzz_capture_reader.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_quic_hello"
+path = "fuzz_targets/fuzz_quic_hello.rs"
 doc = false
 
 [workspace]

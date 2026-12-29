@@ -236,7 +236,7 @@ fn resolve_layer_field<'a>(field: &str, decoded: &'a DecodedFrame) -> Option<Fie
                 return Some(FieldValue::Integer(1));
             }
             ("tls.record_version", Layer::TlsClientHello(l)) => {
-                return Some(FieldValue::Integer(u64::from(l.record_version)));
+                return l.record_version.map(|v| FieldValue::Integer(u64::from(v)));
             }
             ("tls.client_version", Layer::TlsClientHello(l)) => {
                 return Some(FieldValue::Integer(u64::from(l.client_version)));

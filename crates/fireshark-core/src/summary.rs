@@ -36,6 +36,8 @@ impl PacketSummary {
             .rev()
             .find_map(|layer| match layer {
                 Layer::Unknown | Layer::Ethernet(_) | Layer::Sll(_) => None,
+                // A hello without a TLS record is inside a QUIC packet.
+                Layer::TlsClientHello(hello) if hello.record_version.is_none() => None,
                 other => Some(other.name()),
             })
             .unwrap_or("Unknown")

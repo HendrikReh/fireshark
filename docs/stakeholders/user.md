@@ -350,8 +350,8 @@ www.example
            GET /unanswered → no response recorded
 ```
 
-**Names.** The name comes from the TLS hello or the HTTP `Host` header if the
-client sent one. The first name in a connection counts. Otherwise Fireshark looks
+**Names.** The name comes from the TLS hello, also in QUIC, or the HTTP `Host` header
+if the client sent one. The first name in a connection counts. Otherwise Fireshark looks
 for DNS answers that gave the same client this address and were still valid. Such a
 name is marked as inferred. If several names fit, the IP address stays the title and
 the names are listed beside it. All addresses and ports of a name share one group,
@@ -380,8 +380,8 @@ more groups, and `--entry-offset` and `--entry-limit` for more connections in ea
 group. `--by app` needs a capture with process data and uses the app that a helper
 worked for, if it was recorded.
 
-Requests inside TLS and QUIC are encrypted and not listed, and names in QUIC are not
-read. The command reads files of any size, but not live recordings.
+Requests inside TLS and QUIC are encrypted and not listed. The command reads files of
+any size, but not live recordings.
 
 ### See what changed between two recordings
 
@@ -448,7 +448,7 @@ offline, and failing servers are not listed.
 
 **Read the notes at the end.** They say what makes the result less certain. The most
 common reason is a missing name: Fireshark cannot read the name if the connection
-started before the recording, uses QUIC, or hides it with Encrypted Client Hello. A
+started before the recording or hides it with Encrypted Client Hello. A
 well-known server can then look new because its address is. Short recordings miss
 servers that an app contacts rarely.
 
@@ -505,9 +505,10 @@ when their A or AAAA address, client, interface, section and TTL match the
 first observation in a group. The response can belong to a resolver process.
 At most 32 names are shown, with `dns_candidates_truncated` indicating more.
 A shared IP can suggest several names. TLS fields come from visible hello
-messages. The QUIC decoder reads the first recognizable v1 or v2 long header
-of a UDP datagram. It does not decrypt traffic or correlate short headers.
-See [RFC 9000 §17.2](https://www.rfc-editor.org/rfc/rfc9000.html#section-17.2)
+messages, and from the hello of a QUIC client, see [names in QUIC](#names-in-quic).
+The QUIC decoder shows the first recognizable v1 or v2 long header of a UDP
+datagram and does not correlate short headers. See
+[RFC 9000 §17.2](https://www.rfc-editor.org/rfc/rfc9000.html#section-17.2)
 and [RFC 9369 §3](https://www.rfc-editor.org/rfc/rfc9369.html#section-3).
 
 **Unknowns.** The [Apple pcapng metadata format](https://github.com/apple-oss-distributions/libpcap/blob/main/libpcap/pcap/pcap-ng.h#L287-L324)
@@ -539,7 +540,7 @@ retains decode issues. When present, pcapng capture filters retain their
 original encoding byte and data. Packet, interface and OS drop reports may
 overlap. A null `drop_reports` means loss is unknown.
 
-Fireshark exports schema 2. Verification also accepts schema 2 manifests from v1.0.2, v1.0.1, v1.0.0, RC1 and RC2
+Fireshark exports schema 2. Verification also accepts schema 2 manifests from v1.0.3, v1.0.2, v1.0.1, v1.0.0, RC1 and RC2
 and schema 1 and 2 manifests from builds labeled `0.10.0`. It replays them with the rules of that version. Unknown producer
 versions are rejected. Schema 2 records interface names, link types and Apple packet metadata.
 Fireshark verifies schema 1 Ethernet cases using the original capture-wide
@@ -583,7 +584,7 @@ fireshark supports two analysis backends. The choice affects which features are 
 
 The native backend uses fireshark's built-in Rust dissectors. This is the default and provides the full feature set:
 
-- Deep protocol analysis with typed field extraction, including visible QUIC headers
+- Deep protocol analysis with typed field extraction, including server names in QUIC
 - Security audit heuristics (scan detection, DNS tunneling, cleartext credentials, etc.)
 - TCP/UDP stream tracking with `follow` command and `tcp.stream`/`udp.stream` filters
 - Display filter evaluation on all supported fields (`tcp.flags.syn and ip.ttl > 64`)
@@ -865,7 +866,7 @@ different.
 | Field | Type | Description |
 |-------|------|-------------|
 | `tls.handshake.type` | integer | Handshake type (1=ClientHello, 2=ServerHello) |
-| `tls.record_version` | integer | TLS record layer version |
+| `tls.record_version` | integer | TLS record layer version (not in QUIC) |
 | `tls.client_version` | integer | ClientHello version (ClientHello only) |
 | `tls.selected_version` | integer | Selected version from supported_versions extension (ServerHello only) |
 | `tls.cipher_suite` | integer | Selected cipher suite (ServerHello only) |
@@ -876,6 +877,33 @@ carries all of its fields, so `tls.sni` matches there. The first packet shows
 only the fields it contains. `detail` marks both. Fireshark joins segments that
 arrive out of order if the capture includes the start of the connection. An
 index built before this was added needs `--rebuild` to find the extra names.
+
+#### Names in QUIC
+
+Browsers use QUIC for HTTP/3. The first packets of a QUIC client are encrypted, but
+their keys follow from the packet itself, so everyone on the way can read them.
+Fireshark decrypts them for the TLS hello with the server name. All later packets
+have secret keys and stay encrypted.
+
+```bash
+fireshark summary fixtures/smoke/quic.pcapng -f 'tls.sni == "split.example"'
+fireshark detail fixtures/smoke/quic.pcapng 12
+```
+
+The packet keeps the protocol QUIC in lists and has a TLS layer in `detail`. The
+filters for a client hello work as above. A hello can be split over several packets in
+any order, and `detail` marks the first and the last one. Repeated packets show no
+second hello. Fireshark reads QUIC versions 1 and 2. A name is missing if the recording
+lacks one of these packets or cut it short. An index needs `--rebuild` here, too.
+
+The live monitor does not read these names. They appear when you open a finished
+recording.
+
+**Encrypted Client Hello.** A client can hide the server name and send a cover name
+instead, such as the name of the network that hosts the server. `detail` then shows
+"Encrypted Client Hello" below the name. Browsers also send this part with random
+content when the server does not support it, and the recording does not show which of
+the two it is. The name is therefore probably right for most servers, but not certain.
 
 **HTTP fields:**
 
@@ -988,7 +1016,8 @@ Each decoded protocol layer is shown with all extracted fields:
 - **UDP** -- ports, length
 - **ICMP** -- type (with name), code, and type-specific detail: echo ID/seq, MTU, redirect gateway, position of a parameter problem, and IPv6 neighbor and router discovery with the announced MAC address. Error messages show the addresses and ports of the packet that caused them
 - **DNS** -- transaction ID, query/response, opcode, question count, answer count, query name, query type, and the contents of A, AAAA, CNAME, MX, NS, PTR, SOA, SRV and TXT answers. Other or damaged records are listed by type and size
-- **TLS ClientHello** -- record version, client version, cipher suites, SNI, ALPN, supported versions, signature algorithms, key share groups
+- **QUIC** -- packet type, version and connection IDs of long headers. The first packets of a client also show their TLS ClientHello
+- **TLS ClientHello** -- record version (not in QUIC), client version, cipher suites, SNI, whether an Encrypted Client Hello is present, ALPN, supported versions, signature algorithms, key share groups
 - **TLS ServerHello** -- record version, server version, cipher suite, selected version, ALPN, key share group
 - **HTTP** -- method, URI, host, status code, content type
 

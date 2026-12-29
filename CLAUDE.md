@@ -9,7 +9,7 @@ Fireshark is a packet analyzer built for LLMs and humans, written in Rust. It is
 | Crate | Purpose |
 |---|---|
 | `fireshark-core` | Domain types (`Layer`, `Packet`, `Frame`, `Pipeline`, `StreamTracker`, `TrackingPipeline`), summaries, decode issues |
-| `fireshark-dissectors` | Protocol decoders: Ethernet, 802.11 (Radiotap or bare), PPP framing, Linux cooked (SLL, SLL2), ARP, IPv4, IPv6, TCP, UDP, ICMP, DNS, TLS ClientHello, TLS ServerHello, HTTP |
+| `fireshark-dissectors` | Protocol decoders: Ethernet, 802.11 (Radiotap or bare), PPP framing, Linux cooked (SLL, SLL2), ARP, IPv4, IPv6, TCP, UDP, ICMP, DNS, TLS ClientHello, TLS ServerHello, HTTP, QUIC (long headers and the ClientHello in the first packets) |
 | `fireshark-filter` | Display filter language: lexer, parser, evaluator (including `tcp.stream`/`udp.stream`, `contains`/`matches` string operators, `in {…}` sets, `&` bit masks, `frame[offset:length]` byte slices, `dns.qname`/`tls.sni` string-typed fields). Depends on `regex` crate |
 | `fireshark-file` | pcap and pcapng file ingestion |
 | `fireshark-cli` | Thin CLI binary (`fireshark`) with 7 commands: `summary`, `detail`, `stats`, `issues`, `audit`, `follow`, `diff`. Supports `--json` flag on `summary`, `detail`, `stats`, `issues`, `audit`. Audit supports `--profile security|dns|quality` |
@@ -51,6 +51,7 @@ Always run `just check` before considering work complete.
 - Application-layer protocols (e.g., DNS) are dispatched by port number after transport-layer decoding (UDP port 53 for DNS)
 - TLS uses heuristic dispatch on any TCP port by inspecting the record header bytes (`0x16 0x03`), not port-based dispatch
 - `CaptureDecoder` keeps state between frames to join a TLS hello split across TCP segments. Use one per capture. `decode_frame` decodes a frame on its own
+- `CaptureDecoder` also decrypts the first packets of QUIC clients, whose keys are public, and joins the TLS hello in them. The packet then has a QUIC and a TLS layer
 - HTTP uses ASCII signature heuristic dispatch on TCP payloads (GET, POST, HTTP/) to extract method, URI, host, status_code, content_type from the first packet without reassembly
 
 ## Dissector Pattern
@@ -98,7 +99,7 @@ Native dissectors own the packet facts fireshark reasons over. tshark owns bread
 - Stream identity (`StreamKey` from IP+port, `StreamTracker` metadata)
 - Audit heuristic inputs (flag accumulation, endpoint counting, DNS query analysis)
 - DNS query name + contents of common answer records: A, AAAA, CNAME, MX, NS, PTR, SOA, SRV, TXT (audit engine depends on `query_name`)
-- TLS ClientHello/ServerHello metadata (SNI, ALPN, cipher suites, versions)
+- TLS ClientHello/ServerHello metadata (SNI, ALPN, cipher suites, versions), also the ClientHello in QUIC v1 and v2
 
 **Delegate to tshark** — the data plane:
 - TCP reassembly and stream payload extraction (`follow --payload`)
@@ -108,6 +109,7 @@ Native dissectors own the packet facts fireshark reasons over. tshark owns bread
 - TCP options parsing (MSS, window scale, SACK, timestamps)
 - DNS rich record decoding (other record types, authority/additional sections, EDNS, DNSSEC)
 - TLS beyond handshake metadata (certificates, session tickets, encrypted extensions)
+- QUIC beyond long headers and the ClientHello
 - 802.11 decryption, fragment reassembly, management frame contents, Radiotap radio metadata
 - Broad protocol identification (3,000+ protocols)
 

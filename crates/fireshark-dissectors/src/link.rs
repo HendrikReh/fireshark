@@ -1,6 +1,7 @@
 use fireshark_core::{Frame, FrameDecoder, Layer, LayerSpan, Packet};
 
 use crate::hello::HelloJoiner;
+use crate::quic::QuicReader;
 use crate::{DecodeError, DecodeProfile, decode_ethernet, network_packet, ppp, sll, wifi};
 
 #[derive(Debug, thiserror::Error)]
@@ -12,11 +13,12 @@ pub enum CaptureDecodeError {
 }
 
 /// Decodes the frames of one capture in order. Dispatches by the declared
-/// LINKTYPE, never by the apparent Ethernet payload, and joins TLS hellos
-/// that continue in later TCP segments.
+/// LINKTYPE, never by the apparent Ethernet payload. Joins TLS hellos that
+/// continue in later TCP segments, and decrypts those of QUIC clients.
 #[derive(Default)]
 pub struct CaptureDecoder {
     hellos: HelloJoiner,
+    quic: QuicReader,
     profile: DecodeProfile,
 }
 
@@ -41,6 +43,15 @@ impl CaptureDecoder {
         }
     }
 
+    /// Read only the visible header of QUIC packets, as v1.0.3 and earlier did.
+    /// Used only when verifying cases exported by those versions.
+    pub fn with_v1_0_3_quic() -> Self {
+        Self {
+            profile: DecodeProfile::ClosedQuic,
+            ..Self::default()
+        }
+    }
+
     /// Decode one frame like [`decode_frame`], with the rules of this decoder.
     pub fn decode_alone(&self, frame: &Frame) -> Result<Packet, CaptureDecodeError> {
         decode_with_buffers(frame, Vec::new(), Vec::new(), self.profile)
@@ -52,12 +63,16 @@ impl FrameDecoder for CaptureDecoder {
     fn decode(&mut self, frame: &Frame) -> Result<Packet, Self::Error> {
         let mut packet = self.decode_alone(frame)?;
         self.hellos.observe(frame, &mut packet, self.profile);
+        if self.profile > DecodeProfile::ClosedQuic {
+            self.quic.observe(frame, &mut packet);
+        }
         Ok(packet)
     }
 }
 
 /// Decode one frame on its own. A TLS hello that continues in the next
-/// segment is reported as truncated. [`CaptureDecoder`] joins it instead.
+/// segment is reported as truncated, and one in QUIC stays encrypted.
+/// [`CaptureDecoder`] reads both.
 pub fn decode_frame(frame: &Frame) -> Result<Packet, CaptureDecodeError> {
     decode_with_buffers(frame, Vec::new(), Vec::new(), DecodeProfile::Current)
 }

@@ -14,12 +14,14 @@ use crate::{AnalyzedCapture, AuditEngine, FrameReference, VALID_PROFILES};
 const SCHEMA_VERSION: u32 = 2;
 const ETHERNET_SCHEMA: u32 = 1;
 // Bump whenever decoding, rules or thresholds change, including between releases.
-const RULES_VERSION: &str = "native-audit-3";
+const RULES_VERSION: &str = "native-audit-4";
 /// Up to v1.0.1 and in v1.0.2. See [`RuleSet`]. These versions also read some
 /// lengths differently, see [`CaptureDecoder::with_v1_0_2_lengths`], and filters,
 /// see [`fireshark_filter::compile_v1_0_2`].
 const RULES_V1: &str = "native-audit-1";
 const RULES_V2: &str = "native-audit-2";
+/// In v1.0.3, with the rules of today. See [`CaptureDecoder::with_v1_0_3_quic`].
+const RULES_V3: &str = "native-audit-3";
 // Both the original Ethernet exporter and the first schema 2 builds
 // carried this workspace version.
 const PRE_RC_TOOL: &str = "0.10.0";
@@ -28,6 +30,7 @@ const RC2_TOOL: &str = "1.0.0-rc.2";
 const V1_0_TOOL: &str = "1.0.0";
 const V1_0_1_TOOL: &str = "1.0.1";
 const V1_0_2_TOOL: &str = "1.0.2";
+const V1_0_3_TOOL: &str = "1.0.3";
 const TOOL_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Versions that also reported checksums of cut and offloaded packets, and
 /// never those of ICMP.
@@ -414,6 +417,7 @@ impl CaseManifest {
             (ETHERNET_SCHEMA, RULES_V1) => tool == PRE_RC_TOOL,
             (SCHEMA_VERSION, RULES_V1) => old_checksums || tool == V1_0_1_TOOL,
             (SCHEMA_VERSION, RULES_V2) => tool == V1_0_2_TOOL,
+            (SCHEMA_VERSION, RULES_V3) => tool == V1_0_3_TOOL,
             (SCHEMA_VERSION, RULES_VERSION) => tool == TOOL_VERSION,
             _ => false,
         };
@@ -432,7 +436,10 @@ impl CaseManifest {
             lengths = if self.rules_version == RULES_VERSION {
                 Cow::Borrowed(capture)
             } else {
-                decoder = CaptureDecoder::with_v1_0_2_lengths();
+                decoder = match self.rules_version.as_str() {
+                    RULES_V3 => CaptureDecoder::with_v1_0_3_quic(),
+                    _ => CaptureDecoder::with_v1_0_2_lengths(),
+                };
                 Cow::Owned(redecode(capture, |frame| decoder.decode(frame))?)
             };
             checksums = if old_checksums && checksums_differ(&lengths, &self.frames) {

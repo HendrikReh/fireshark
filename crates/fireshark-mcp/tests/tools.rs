@@ -81,6 +81,20 @@ async fn split_hellos_show_their_server_name_and_role() {
 }
 
 #[tokio::test]
+async fn hellos_in_quic_show_their_server_name() {
+    let service = ToolService::new_default();
+    let path = support::repo_root().join("fixtures/smoke/quic.pcapng");
+    let session = service.open_capture(path, None).await.unwrap();
+    let detail = service.get_packet(&session.session_id, 35).await.unwrap();
+    let row = serde_json::to_value(detail).unwrap();
+    assert_eq!(row["protocol"], "QUIC");
+    let hello = &row["layers"][4];
+    assert_eq!(hello["sni"], "cover.example");
+    assert_eq!(hello["encrypted_client_hello"], true);
+    assert_eq!(hello["record_version"], serde_json::Value::Null);
+}
+
+#[tokio::test]
 async fn open_capture_tool_returns_session_metadata() {
     let fixture = support::repo_root().join("fixtures/smoke/minimal.pcap");
     let service = ToolService::new_default();

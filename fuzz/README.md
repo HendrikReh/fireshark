@@ -21,6 +21,7 @@ cargo +nightly install cargo-fuzz
 - `Cargo.toml` - standalone fuzz workspace and target definitions
 - `fuzz_targets/fuzz_decode_packet.rs` - fuzzes `fireshark_dissectors::decode_packet`
 - `fuzz_targets/fuzz_capture_reader.rs` - fuzzes `fireshark_file::CaptureReader::open`
+- `fuzz_targets/fuzz_quic_hello.rs` - fuzzes the hello of QUIC clients in `fireshark_dissectors::CaptureDecoder`
 
 ## Running the Targets
 
@@ -30,12 +31,14 @@ From the repository root:
 cd fuzz
 cargo +nightly fuzz run fuzz_decode_packet -- -max_total_time=60
 cargo +nightly fuzz run fuzz_capture_reader -- -max_total_time=60
+cargo +nightly fuzz run fuzz_quic_hello -- -max_total_time=60
 ```
 
 What each target does:
 
 - `fuzz_decode_packet` feeds arbitrary bytes into the full dissector entrypoint and asserts that malformed input does not panic.
 - `fuzz_capture_reader` writes arbitrary bytes to a temporary file, opens it through the capture reader, and iterates any returned frames without panicking.
+- `fuzz_quic_hello` encrypts the input as the first packets of a few QUIC clients. Random bytes would never get past the decryption.
 
 ## Crash Artifacts and Regression Tests
 
@@ -57,7 +60,7 @@ After reproducing a crash:
 ## Notes
 
 - This package is `publish = false`.
-- The harness depends on `libfuzzer-sys`, `tempfile`, `fireshark-dissectors`, and `fireshark-file`.
+- The harness depends on `libfuzzer-sys`, `ring`, `tempfile`, `fireshark-core`, `fireshark-dissectors`, and `fireshark-file`.
 - The main workspace root intentionally does not include `fuzz/` as a member.
 
 ---

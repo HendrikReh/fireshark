@@ -24,10 +24,12 @@ pub struct LayerSpan {
     pub len: usize,
 }
 
-/// The role of a packet in a TLS hello that spans several TCP segments.
+/// The role of a packet in a TLS hello that spans several TCP segments or QUIC
+/// packets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HelloPart {
-    /// Starts the hello. Its TLS layer has only the fields in this packet.
+    /// Starts the hello. In TCP, its TLS layer has only the fields in this packet.
+    /// In QUIC it has none, and it is the first packet with a part of the hello.
     Start,
     /// Completes the hello. Its TLS layer describes all of it, although its
     /// span covers only the bytes in this packet.
@@ -102,7 +104,7 @@ impl Packet {
         self.tcp_payload
     }
 
-    /// Set when a TLS hello was split across segments.
+    /// Set when a TLS hello was split across packets.
     pub fn hello_part(&self) -> Option<HelloPart> {
         self.hello_part
     }
@@ -131,6 +133,21 @@ impl Packet {
             self.layers.push(layer);
             self.spans.push(span);
             self.hello_part = Some(HelloPart::End);
+        }
+    }
+
+    /// Record that this QUIC packet has the first recorded part of a hello.
+    pub fn start_quic_hello(&mut self) {
+        self.hello_part = Some(HelloPart::Start);
+    }
+
+    /// Add the decrypted hello that this QUIC packet completes. `span` covers the
+    /// encrypted bytes, and `joined` says that other packets hold a part of it.
+    pub fn finish_quic_hello(&mut self, layer: Layer, span: LayerSpan, joined: bool) {
+        if self.spans.len() == self.layers.len() {
+            self.layers.push(layer);
+            self.spans.push(span);
+            self.hello_part = joined.then_some(HelloPart::End);
         }
     }
 

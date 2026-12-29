@@ -278,7 +278,7 @@ fn summary_picks_dns_over_udp() {
 #[test]
 fn summary_picks_tls_over_tcp() {
     let (packet, frame) = ipv4_tcp_packet(vec![Layer::TlsClientHello(TlsClientHelloLayer {
-        record_version: 0x0301,
+        record_version: Some(0x0301),
         client_version: 0x0303,
         cipher_suites: vec![0x1301],
         compression_methods: vec![0x00],
@@ -287,6 +287,7 @@ fn summary_picks_tls_over_tcp() {
         supported_versions: vec![],
         signature_algorithms: vec![],
         key_share_groups: vec![],
+        encrypted_client_hello: false,
     })]);
 
     let summary = PacketSummary::from_packet(&packet, &frame);

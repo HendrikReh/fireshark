@@ -60,7 +60,7 @@ Key change from earlier: `fireshark-backend` now hosts `AnalyzedCapture` (captur
 ```
 fireshark-core       -> serde, thiserror
 fireshark-file       -> fireshark-core, pcap-file, thiserror
-fireshark-dissectors -> fireshark-core, thiserror
+fireshark-dissectors -> fireshark-core, ring, thiserror
 fireshark-filter     -> fireshark-core, thiserror, regex
 fireshark-backend    -> fireshark-core, fireshark-file, fireshark-dissectors, fireshark-tshark, fireshark-filter, rusqlite, sha2, serde, serde_json, thiserror
 fireshark-cli        -> fireshark-core, fireshark-file, fireshark-dissectors, fireshark-filter, fireshark-backend, fireshark-tshark, clap, colored, serde, serde_json
@@ -397,6 +397,7 @@ Native dissectors own the packet facts fireshark reasons over. tshark owns bread
 | ICMP | Echo, errors with the addresses and ports they quote, neighbor and router discovery | Exotic type-specific payloads, other discovery options | Common cases serve diagnostics; long tail is niche |
 | DNS | Query name + contents of common answer types (A, AAAA, CNAME, MX, NS, PTR, SOA, SRV, TXT) | Authority and additional sections, other record types, EDNS, DNSSEC | Audit engine needs `query_name`; rich records delegate |
 | TLS | ClientHello/ServerHello metadata (SNI, ALPN, versions, ciphers) | Certificates, session tickets, full record parsing | Hello metadata serves filters/triage; deep TLS delegates. `CaptureDecoder` joins only a hello split across segments, within fixed memory limits |
+| QUIC | Long headers of versions 1 and 2, TLS ClientHello in the first packets | Everything else, with TLS keys from a key log | The server name serves services, history and filters. The keys of these packets are public, so `CaptureDecoder` decrypts them with `ring`, within the same memory limits. `decode_frame` and the live recorder do not |
 | Checksums | IPv4/TCP/UDP/ICMP/ICMPv6 validation | N/A | Must be native — operates on raw bytes |
 | HTTP | First-packet method, URI, host, status_code, content_type | Full reassembly, chunked encoding, multipart | First-packet heuristic covers common cases; deep HTTP delegates |
 | Layer spans | Byte offset tracking for hex dump | N/A | Must be native — produced during dissection |
@@ -522,7 +523,7 @@ All error types use `thiserror` derive macros. No `unwrap()` or `expect()` on un
 | Filter tests | `crates/fireshark-filter/src/evaluate.rs` | Build `DecodedFrame` from fixture bytes, apply filter expressions |
 | CLI integration tests | `crates/fireshark-cli/tests/` | `assert_cmd` + `predicates` against the compiled binary |
 | MCP integration tests | `crates/fireshark-mcp/tests/` | `assert_cmd` + `predicates` |
-| Fuzz testing | `fuzz/fuzz_targets/` | Two cargo-fuzz targets: `fuzz_decode_packet`, `fuzz_capture_reader` |
+| Fuzz testing | `fuzz/fuzz_targets/` | Three cargo-fuzz targets: `fuzz_decode_packet`, `fuzz_capture_reader`, `fuzz_quic_hello` |
 
 Fixture files in `fixtures/bytes/` are handcrafted binary blobs (not extracted from captures) to ensure precise control over header fields and edge cases. New protocols add new fixture files rather than constructing bytes inline.
 
@@ -543,7 +544,7 @@ All ANSI color output, protocol-to-color mapping, hex dump formatting, and times
 | **Filter sets, masks and slices** | `in {…}` accepts single values and subnets but no ranges. `&` works on integer fields. Byte slices exist for `frame` only, not for single protocols. |
 | **No IPv6 CIDR filtering** | IPv4 CIDR (`ip.dst == 10.0.0.0/8`, `src 10.0.0.0/8`) is supported. IPv6 CIDR is not implemented -- only exact IPv6 address matching works. |
 | **No MAC address filtering** | `eth.type` is filterable as an integer, but there is no `eth.src` or `eth.dst` field for MAC address comparison. |
-| **Limited application-layer dissectors** | DNS over UDP port 53, TLS ClientHello/ServerHello over any TCP port, and HTTP first-packet parsing via ASCII signature heuristic are supported. No TCP-based DNS. |
+| **Limited application-layer dissectors** | DNS over UDP port 53, TLS ClientHello/ServerHello over any TCP port, the ClientHello in QUIC v1 and v2, and HTTP first-packet parsing via ASCII signature heuristic are supported. No TCP-based DNS. |
 | **MCP capture sessions** | Use disk-backed tools for large segments. Ordinary capture sessions hold packets in memory. |
 | **MCP: 8 sessions, 15-min timeout** | Concurrency is capped at 8 sessions. Sessions expire after 15 minutes of inactivity. |
 | **MCP: stdio transport only** | No HTTP, WebSocket, or SSE transport. |

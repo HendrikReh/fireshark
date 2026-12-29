@@ -20,6 +20,7 @@ mod ipv4;
 mod ipv6;
 mod ppp;
 mod quic;
+mod recent;
 mod sll;
 mod tcp;
 mod tls;
@@ -73,6 +74,8 @@ enum DecodeProfile {
     OldChecksums,
     /// Lengths as read up to v1.0.2. See [`CaptureDecoder::with_v1_0_2_lengths`].
     OldLengths,
+    /// No hello in QUIC, as up to v1.0.3. See [`CaptureDecoder::with_v1_0_3_quic`].
+    ClosedQuic,
     #[default]
     Current,
 }
