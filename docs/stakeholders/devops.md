@@ -56,6 +56,7 @@ Run the following commands with TShark on `PATH`. Stop if either preflight comma
 command -v tshark
 tshark --version
 FIRESHARK_REQUIRE_TSHARK=1 cargo test --locked -p fireshark-backend --test differential -- --show-output
+FIRESHARK_REQUIRE_TSHARK=1 cargo test --locked -p fireshark-cli --test stats_command -- --show-output
 ```
 
 ### Local Rust Checks
@@ -137,6 +138,7 @@ just mcp-swift-test
 command -v tshark
 tshark --version
 FIRESHARK_REQUIRE_TSHARK=1 cargo test --locked -p fireshark-backend --test differential -- --show-output
+FIRESHARK_REQUIRE_TSHARK=1 cargo test --locked -p fireshark-cli --test stats_command -- --show-output
 bash scripts/package_macos.sh vX.Y.Z --local
 (cd target/dist && shasum -a 256 -c SHA256SUMS)
 ```

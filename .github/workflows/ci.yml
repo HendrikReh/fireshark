@@ -99,7 +99,9 @@ jobs:
           command -v tshark
           tshark --version
 
-      - name: Compare native decoding with TShark
+      - name: Compare native decoding and stats JSON with TShark
         env:
           FIRESHARK_REQUIRE_TSHARK: "1"
-        run: cargo test --locked -p fireshark-backend --test differential -- --show-output
+        run: |
+          cargo test --locked -p fireshark-backend --test differential -- --show-output
+          cargo test --locked -p fireshark-cli --test stats_command -- --show-output

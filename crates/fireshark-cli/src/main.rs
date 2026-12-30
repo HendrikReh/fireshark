@@ -100,9 +100,12 @@ enum Command {
         /// Analysis backend: native (default) or tshark
         #[arg(long = "backend", default_value = "native")]
         backend: String,
-        /// Output as JSONL (one JSON object per line)
+        /// Output one JSON object. Unavailable counts are null in version 2.
         #[arg(long = "json")]
         json: bool,
+        /// Stats schema. Version 1 preserves the unversioned output with zero placeholders.
+        #[arg(long, value_enum, requires = "json", default_value_t = stats::JsonVersion::V2)]
+        json_version: stats::JsonVersion,
     },
     /// List decode issues (truncated or malformed packets)
     Issues {
@@ -267,7 +270,12 @@ fn run() -> Result<(), Box<dyn Error>> {
             path,
             backend,
             json,
-        } => stats::run(&path, &backend, json)?,
+            json_version,
+        } => stats::run(
+            &path,
+            parse_backend(&backend)?,
+            json.then_some(json_version),
+        )?,
         Command::Issues {
             path,
             backend,

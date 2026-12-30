@@ -57,7 +57,14 @@ Print capture statistics: packet count, stream count, duration, protocol distrib
 
 ```bash
 fireshark stats capture.pcap
+fireshark stats capture.pcap --json
+fireshark stats capture.pcap --json --json-version 1
 ```
+
+The default stats JSON schema is 2. `stream_count` and `skipped_frames`
+are nullable. Version 1 reproduces the unversioned format with zero
+placeholders. See [Reading stats JSON](../../docs/stakeholders/user.md#reading-stats-json)
+for the migration steps and examples.
 
 ### `issues`
 
