@@ -12,9 +12,17 @@ use fireshark_file::CaptureReader;
 use crate::color::terminal_text;
 use crate::json::{EndpointJson, ProtocolJson, StatsJson};
 
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+pub enum JsonVersion {
+    #[value(name = "1")]
+    V1,
+    #[value(name = "2")]
+    V2,
+}
+
 /// Computed statistics ready for rendering.
 struct CaptureStats {
-    skipped_frames: usize,
+    skipped_frames: Option<usize>,
     packet_count: usize,
     stream_count: Option<usize>,
     first_ts: Option<Duration>,
@@ -24,15 +32,25 @@ struct CaptureStats {
 }
 
 impl CaptureStats {
-    fn render_json(&self) -> std::io::Result<()> {
+    fn render_json(&self, version: JsonVersion) -> std::io::Result<()> {
         let duration_seconds = match (self.first_ts, self.last_ts) {
             (Some(first), Some(last)) => Some(last.saturating_sub(first).as_secs_f64()),
             _ => None,
         };
+        // Only the legacy representation substitutes zero for unavailable data.
+        let (schema_version, stream_count, skipped_frames) = match version {
+            JsonVersion::V1 => (
+                None,
+                self.stream_count.or(Some(0)),
+                self.skipped_frames.or(Some(0)),
+            ),
+            JsonVersion::V2 => (Some(2), self.stream_count, self.skipped_frames),
+        };
         let stats = StatsJson {
-            skipped_frames: self.skipped_frames,
+            schema_version,
+            skipped_frames,
             packet_count: self.packet_count,
-            stream_count: self.stream_count.unwrap_or(0),
+            stream_count,
             duration_seconds,
             first_timestamp: self.first_ts.map(format_utc),
             last_timestamp: self.last_ts.map(format_utc),
@@ -61,7 +79,7 @@ impl CaptureStats {
                 })
                 .collect(),
         };
-        outln!("{}", serde_json::to_string(&stats).unwrap());
+        outln!("{}", serde_json::to_string(&stats)?);
         Ok(())
     }
 
@@ -70,8 +88,8 @@ impl CaptureStats {
         outln!("{}", "\u{2500}".repeat(38));
 
         outln!("Packets:    {}", self.packet_count);
-        if self.skipped_frames != 0 {
-            outln!("Skipped:    {}", self.skipped_frames);
+        if let Some(skipped) = self.skipped_frames.filter(|&n| n != 0) {
+            outln!("Skipped:    {skipped}");
         }
         match self.stream_count {
             Some(n) => outln!("Streams:    {n}"),
@@ -117,18 +135,23 @@ impl CaptureStats {
     }
 }
 
-pub fn run(path: &Path, backend: &str, json: bool) -> Result<(), Box<dyn std::error::Error>> {
-    let kind: BackendKind = backend
-        .parse()
-        .map_err(|e: String| -> Box<dyn std::error::Error> { e.into() })?;
-
-    match kind {
-        BackendKind::Native => run_native(path, json),
-        BackendKind::Tshark => run_tshark(path, json),
+pub fn run(
+    path: &Path,
+    backend: BackendKind,
+    json: Option<JsonVersion>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let stats = match backend {
+        BackendKind::Native => native_stats(path)?,
+        BackendKind::Tshark => tshark_stats(path)?,
+    };
+    match json {
+        Some(version) => stats.render_json(version)?,
+        None => stats.render_human()?,
     }
+    Ok(())
 }
 
-fn run_native(path: &Path, json: bool) -> Result<(), Box<dyn std::error::Error>> {
+fn native_stats(path: &Path) -> Result<CaptureStats, Box<dyn std::error::Error>> {
     let reader = CaptureReader::open(path)?;
 
     let mut frame_count: usize = 0;
@@ -182,26 +205,18 @@ fn run_native(path: &Path, json: bool) -> Result<(), Box<dyn std::error::Error>>
     endpoints.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     endpoints.truncate(10);
 
-    let stats = CaptureStats {
+    Ok(CaptureStats {
         packet_count,
-        skipped_frames: frame_count - packet_count,
+        skipped_frames: Some(frame_count - packet_count),
         stream_count: Some(tracker.stream_count()),
         first_ts,
         last_ts,
         protocols,
         endpoints,
-    };
-
-    if json {
-        stats.render_json()?;
-    } else {
-        stats.render_human()?;
-    }
-
-    Ok(())
+    })
 }
 
-fn run_tshark(path: &Path, json: bool) -> Result<(), Box<dyn std::error::Error>> {
+fn tshark_stats(path: &Path) -> Result<CaptureStats, Box<dyn std::error::Error>> {
     let capture = BackendCapture::open(path, BackendKind::Tshark)?;
 
     let mut first_ts: Option<Duration> = None;
@@ -217,23 +232,15 @@ fn run_tshark(path: &Path, json: bool) -> Result<(), Box<dyn std::error::Error>>
         }
     }
 
-    let stats = CaptureStats {
+    Ok(CaptureStats {
         packet_count: capture.packet_count(),
-        skipped_frames: 0,
+        skipped_frames: None,
         stream_count: None,
         first_ts,
         last_ts,
         protocols: capture.protocol_counts().to_vec(),
         endpoints: capture.endpoint_counts().iter().take(10).cloned().collect(),
-    };
-
-    if json {
-        stats.render_json()?;
-    } else {
-        stats.render_human()?;
-    }
-
-    Ok(())
+    })
 }
 
 fn format_duration(duration: Duration) -> String {
