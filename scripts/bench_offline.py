@@ -61,7 +61,7 @@ def describe(segments):
     }
 
 
-def collect(cli, directory, mixes, repeats, samples):
+def collect(cli, directory, mixes, repeats, samples, observe=None):
     corpora = {}
     for run in range(repeats):
         for name, paths in mixes.items():
@@ -69,7 +69,7 @@ def collect(cli, directory, mixes, repeats, samples):
             print(f"Importing {name} ({run + 1}/{repeats})", file=sys.stderr)
             segments, metrics = index.fresh_import(cli, db, paths)
             if name == "trace":
-                first, pages = index.queries(cli, db, 20)
+                first, pages = index.queries(cli, db, 20, observe)
                 metrics["first_page_ms"] = first
                 for query, values in pages.items():
                     samples.setdefault(f"page_{query}_ms", []).extend(values)
@@ -126,8 +126,7 @@ def environment(binaries):
     }
 
 
-def measure(directory, binaries, quick):
-    cli, decoder, operations = binaries
+def generate(directory, quick):
     size = (4 if quick else 1024) * index.MIB
     trace = [directory / f"part-{i}.pcapng" for i in range(index.SEGMENTS)]
     for i, path in enumerate(trace):
@@ -137,9 +136,14 @@ def measure(directory, binaries, quick):
         dense(path, path.stem)
     split = directory / "split-tls-acks.pcapng"
     shutil.copyfile(SMOKE / split.name, split)
+    return {"trace": trace, "dense": [*pair, split]}
+
+
+def measure(directory, binaries, quick):
+    cli, decoder, operations = binaries
+    mixes = generate(directory, quick)
     samples = {}
-    corpora = collect(cli, directory, {"trace": trace, "dense": [*pair, split]},
-                      1 if quick else 3, samples)
+    corpora = collect(cli, directory, mixes, 1 if quick else 3, samples)
     uri = (directory / "trace.sqlite").as_uri() + "?mode=ro"
     with closing(sqlite3.connect(uri, uri=True)) as db:
         version = db.execute("PRAGMA user_version").fetchone()[0]
@@ -153,6 +157,7 @@ def measure(directory, binaries, quick):
     return {
         "corpora": corpora,
         "index_version": version,
+        "evidence_sha256": result.pop("evidence_sha256"),
         "filter_work": result,
         "allocations": allocations,
         "series": {key: summary(values) for key, values in samples.items()},

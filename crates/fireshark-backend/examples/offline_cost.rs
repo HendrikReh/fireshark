@@ -6,6 +6,7 @@ use fireshark_backend::{
 };
 use fireshark_filter::{compile_known, matches};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use std::{error::Error, hint::black_box, path::PathBuf, time::Instant};
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -39,6 +40,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     let rounds = 20;
     let batches = 5000;
     let mut samples = Vec::new();
+    let mut evidence = Sha256::new();
+    // Include exact frame membership outside the timed loops. Counts alone
+    // cannot detect swapping one selected frame for another.
+    for filter in &filters {
+        for frame in frames {
+            evidence.update([u8::from(matches(filter, frame))]);
+        }
+    }
     for i in 0..=20 {
         let start = Instant::now();
         for _ in 0..batches {
@@ -71,11 +80,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         let second = serde_json::to_vec(&fresh.detail(0, number, &source)?)?;
         let warm = start.elapsed().as_secs_f64() * 1000.0;
         assert_eq!(first, second);
+        evidence.update(&first);
 
         let start = Instant::now();
         let hello = session.detail(2, 100, &split)?;
-        black_box(serde_json::to_vec(&hello)?);
+        let response = serde_json::to_vec(&hello)?;
         let stateful = start.elapsed().as_secs_f64() * 1000.0;
+        evidence.update(response);
         assert!(
             hello
                 .layers
@@ -85,8 +96,9 @@ fn main() -> Result<(), Box<dyn Error>> {
 
         let start = Instant::now();
         let page = changes(&old, &new, &query);
-        black_box(serde_json::to_vec(&page)?);
+        let response = serde_json::to_vec(&page)?;
         let comparison = start.elapsed().as_secs_f64() * 1000.0;
+        evidence.update(response);
         assert_eq!(page.total_changes, 2048);
         assert_eq!(page.changes.len(), 25);
         if i > 0 {
@@ -105,6 +117,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!(
         "{}",
         json!({
+            "evidence_sha256": hex::encode(evidence.finalize()),
             "expressions": expressions,
             "evaluations_per_filter": rounds * frames.len(),
             "compilations": batches * expressions.len(),

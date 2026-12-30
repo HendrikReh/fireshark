@@ -25,6 +25,12 @@ The native runner must have no TShark on its search path or in the [fallback loc
 
 The jobs have read-only repository access. The Python suites mock signing, notarization and publication. They need no credentials. Tags, manual packaging and published archive checks use the separate [release workflow](../../.github/workflows/release.yml).
 
+The separate [performance workflow](../../.github/workflows/performance.yml)
+compares small workloads on relevant PRs and runs integrated offline
+analysis weekly. It publishes the evidence checks, measurements and
+artifact link in the job summary. See [regression reports](../benchmarks/regressions.md)
+for thresholds, controlled Mac runs and retention.
+
 ## Verification Commands
 
 ### Native Rust and Mocked Packaging

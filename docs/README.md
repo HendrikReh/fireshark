@@ -41,7 +41,7 @@ These guides describe the checkout. For a downloaded build, see the
 |-----------|----------|
 | [Artwork](assets/README.md) | Hot Current logo, banner, browser icons and GitHub social preview |
 | [Release notes](releases/) | Downloads, changes and limitations by tag, including the [v1.0.0 baseline](releases/v1.0.0.md) |
-| [Benchmark reports](benchmarks/) | [Offline baseline](benchmarks/offline.md), [index performance](benchmarks/index.md) and monitoring studies |
+| [Benchmark reports](benchmarks/) | [Regression reports](benchmarks/regressions.md), [offline baseline](benchmarks/offline.md), [index performance](benchmarks/index.md) and monitoring studies |
 | [Historical plans](plans/) | Superseded designs and implementation notes |
 | [ROADMAP.md](ROADMAP.md) | Project roadmap |
 
