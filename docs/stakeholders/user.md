@@ -1,5 +1,7 @@
 # Fireshark User Guide
 
+This guide covers the source checkout. [v1.0.3 downloads](../releases/v1.0.3.md) predate `services`, `changes`, QUIC ClientHello decoding, versioned stats JSON and the expanded viewer. See the [unreleased changes](../../CHANGELOG.md#unreleased) before comparing output across versions.
+
 ## Table of Contents
 
 - [Installation](#installation)
@@ -626,14 +628,14 @@ fireshark supports two analysis backends. The choice affects which features are 
 
 #### `--backend native` (default)
 
-The native backend uses fireshark's built-in Rust dissectors. This is the default and provides the full feature set:
+The native backend is the default. Its built-in Rust dissectors support the following features.
 
 - Deep protocol analysis with typed field extraction, including server names in QUIC
 - Security audit heuristics (scan detection, DNS tunneling, cleartext credentials, etc.)
 - TCP/UDP stream tracking with `follow` command and `tcp.stream`/`udp.stream` filters
 - Display filter evaluation on all supported fields (`tcp.flags.syn and ip.ttl > 64`)
 - Color-coded hex dump with per-layer byte spans in `detail` view
-- Zero external dependencies -- works without Wireshark installed
+- Offline analysis without Wireshark installed
 
 ```bash
 fireshark summary capture.pcap                    # native is the default
@@ -644,21 +646,17 @@ fireshark follow capture.pcap 0                   # follow requires native
 
 #### `--backend tshark`
 
-The tshark backend delegates analysis to Wireshark's `tshark` command-line tool. It provides broader protocol recognition (3,000+ protocols) but with reduced feature depth:
+Use `--backend tshark` for unfiltered summaries, statistics and capture comparisons. TShark can recognize protocols beyond the native decoder. [Stats JSON](#reading-stats-json) marks measurements the adapter cannot supply.
 
-- Protocol identification and packet summaries work for all protocols tshark supports
-- Capture statistics (`stats` command) work
-- **Stream reassembly is available** -- `follow --payload` (hex dump) and `follow --http` (HTTP request/response)
-- **TLS certificate extraction is available** -- `get_certificates` MCP tool
-- Stream tracking (native) is **not available** -- no `tcp.stream`/`udp.stream` filters
-- Security audit is **not available** -- no `audit` command
-- Display filters are **not available** -- fireshark's filter engine requires typed native layers
-- Detail hex dump is **not available** -- tshark does not expose per-layer byte offsets
-
-```bash
+```sh
 fireshark summary --backend tshark capture.pcap
 fireshark stats --backend tshark capture.pcap
+fireshark diff --backend tshark before.pcap after.pcap
 ```
+
+Keep the native backend for filters, detail, audit, issues, search and ordinary stream listings. `follow --payload` and `follow --http` invoke TShark automatically. Both flags accept explicit `--backend tshark` and reject `--backend native`. `certificates` also invokes TShark.
+
+MCP `open_capture` accepts only `native`. The [payload and certificate tools](../references/mcp-server.md#tshark-backed-tools) invoke TShark separately.
 
 #### When to use each
 
@@ -900,7 +898,8 @@ different.
 | `dns.qr` | boolean | Query/response flag (true=response) |
 | `dns.opcode` | integer | Operation code |
 | `dns.qcount` | integer | Question count |
-| `dns.acount` | integer | Answer count |
+| `dns.acount` | integer | Answer count advertised in the DNS header |
+| `dns.answer` | boolean | True when at least one answer was decoded. A damaged response may declare answers without yielding one. |
 | `dns.qtype` | integer | Query type (1=A, 28=AAAA, etc.) |
 | `dns.qname` | string | Query name (e.g., "example.com") |
 | `dns.rcode` | integer | Response code (0=NOERROR, 3=NXDOMAIN, etc.) |
@@ -1159,11 +1158,13 @@ Any MCP-compatible client can connect by spawning the binary as a subprocess ove
 
 ### Tool Reference
 
+The tables below cover common file queries. See the [complete tool inventory](../references/feature-parity.md#command-reference) for monitoring, disk-backed analysis and case handoff.
+
 #### Session Management
 
 | Tool | Parameters | Returns |
 |------|-----------|---------|
-| `open_capture` | `path` (string), optional `max_packets` (integer, default 100000, max 1000000) | Session ID, packet count, protocol summary |
+| `open_capture` | `path` (string), optional `backend` (`"native"` only), optional `max_packets` (integer, default 100000, max 1000000) | Session ID, packet count, protocol summary |
 | `describe_capture` | `session_id` (string) | Capture metadata, protocol breakdown, top endpoints |
 | `close_capture` | `session_id` (string) | Confirmation |
 
@@ -1184,7 +1185,7 @@ Any MCP-compatible client can connect by spawning the binary as a subprocess ove
 |------|-----------|---------|
 | `list_streams` | `session_id`, optional `offset`, `limit` | Paginated TCP/UDP conversation metadata |
 | `get_stream` | `session_id`, `stream_id` | Stream metadata plus all packets in the conversation |
-| `get_stream_payload` | `session_id`, `stream_id` | Reassembled TCP payload hex dump (requires tshark backend) |
+| `get_stream_payload` | `session_id`, `stream_id` | Reassembled TCP payload hex dump (requires TShark in a native session) |
 
 #### Capture Overview
 
@@ -1255,7 +1256,7 @@ Server: { status: "closed" }
 | MCP `open_capture` | 100,000 (configurable via `max_packets` parameter) | Rejects capture if exceeded |
 | tshark backend | 1 GiB of tshark output | Reports an error if exceeded |
 
-The streaming CLI commands (`summary`, `detail`, `stats`, `issues`, `follow`) iterate packets one at a time and have no memory limit. `services` and `changes` also read one packet at a time and keep only a summary of each connection. The `audit`, `case` and `history` commands and MCP tools load all packets into memory for indexing and cross-referencing, so they enforce a configurable packet limit (default 100,000).
+Native `summary`, `detail`, `stats`, `issues` and ordinary `follow` read frames incrementally. Memory use can grow with the number of streams, endpoints and protocol observations. `services` and `changes` retain connection summaries. CLI `audit` uses a temporary index. MCP file sessions retain decoded packets in memory. For larger sources, use the [disk-backed tools](../references/mcp-server.md#disk-backed-captures).
 
 To analyze larger captures:
 
@@ -1299,6 +1300,12 @@ fireshark summary capture.pcap -f "dns.id == 0x1234"
 
 ```bash
 fireshark summary capture.pcap -f "dns.qtype == 1"
+```
+
+From the repository root, select the response with a decoded answer and an A question in the [synthetic DNS example](../../fixtures/smoke/build_dns.py). Only frame 1 matches.
+
+```sh
+fireshark summary fixtures/smoke/dns-records.pcap -f 'dns.answer and dns.qtype == 1'
 ```
 
 ### Filter by Subnet
@@ -1467,4 +1474,4 @@ shortened them do not count. `fireshark issues` still lists them.
 
 ---
 
-**Version:** 1.0.3 | **Last updated:** 2026-12-26 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Release baseline:** 1.0.3 | **Checkout guide updated:** 2026-12-30 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>

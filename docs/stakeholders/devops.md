@@ -112,15 +112,11 @@ release commit. The `fuzz/` workspace has its own version. Set the numeric Mac s
 
 Update the matching badge in `README.md`. Point the prerelease badge at its exact tag and keep the stable badge on the latest stable version.
 
-Update the test count badge if the test count has changed:
-
-```markdown
-[![Tests](https://img.shields.io/badge/tests-NNN%20passing-brightgreen)]()
-```
+Link to the [CI workflow](https://github.com/HendrikReh/fireshark/actions/workflows/ci.yml) and record results against the release commit. Leave test counts and pass status out of static badges.
 
 ### 3. Update Footer
 
-Update the `Last updated` date and version in the footer of:
+Check the release baseline and checkout-specific notes in the following documents. Move shipped changes from Unreleased to the tagged section in the [changelog](../../CHANGELOG.md).
 
 - `README.md`
 - `crates/fireshark-mcp/README.md`
@@ -186,19 +182,17 @@ Fireshark follows a minimal-dependency philosophy. External crates are used only
 
 ### Runtime Dependencies
 
-| Crate | Version | Used by | Purpose |
-|-------|---------|---------|---------|
-| `thiserror` | 2.0.17 | dissectors, file, filter, mcp | Derive macros for error types |
-| `pcap-file` | 3.0.0-rc1 | fireshark-file | pcap and pcapng file parsing |
-| `regex` | 1 | fireshark-filter | Regular expression matching for `matches` string operator |
-| `psl` | 2.1 | fireshark-backend | Main domain of a server name, from the [Public Suffix List](https://publicsuffix.org) |
-| `clap` | 4.6.0 | fireshark-cli | CLI argument parsing with derive |
-| `colored` | 3 | fireshark-cli | Terminal color output |
-| `rmcp` | 3.16 | fireshark-mcp | MCP protocol implementation |
-| `schemars` | 1 | fireshark-mcp | JSON Schema generation for MCP tool parameters |
-| `serde` | 1 | fireshark-mcp | Serialization for MCP request/response types |
-| `serde_json` | 1 | fireshark-mcp | JSON serialization |
-| `tokio` | 1 | fireshark-mcp | Async runtime for MCP server |
+Check direct dependencies with `cargo tree --locked --workspace --depth 1 -e normal`. See the [crate graph](../../crates/README.md#dependency-layers) for workspace edges. [Cargo.lock](../../Cargo.lock) records resolved versions. The following table highlights shared dependencies.
+
+| Purpose | Examples | Direct consumers |
+|---|---|---|
+| Domain data and errors | `serde`, `thiserror` | Both in core, backend, monitor and MCP. CLI also uses Serde. Dissectors, file, filter and TShark use thiserror. |
+| Schemas and JSON | `schemars`, `serde_json` | Backend, monitor and MCP. CLI also uses serde_json. |
+| Capture formats | `pcap-file` | File, backend and monitor |
+| SQLite and digests | `rusqlite`, `sha2` | Backend and monitor. File also uses sha2. |
+| Packet and recording processing | `ring` | Dissectors and monitor |
+| Filters and server names | `regex`, `psl` | Filter uses regex. Backend uses the [Public Suffix List](https://publicsuffix.org) through psl. |
+| Interface libraries | `clap`, `colored`, `rmcp`, `tokio` | CLI uses clap and colored. MCP uses rmcp and tokio. |
 
 `psl` contains the list as it was when that version was published. Run
 `cargo update -p psl` before a release to get the current one.
@@ -211,18 +205,11 @@ to update it.
 
 ### Dev / Test Dependencies
 
-| Crate | Version | Used by | Purpose |
-|-------|---------|---------|---------|
-| `assert_cmd` | 2.1.1 | fireshark-cli, fireshark-mcp | CLI integration testing |
-| `predicates` | 3.1.3 | fireshark-cli, fireshark-mcp | Assertion helpers for CLI output |
-| `tempfile` | 3 | fireshark-cli, fuzz | Temporary file creation in tests |
+Use `cargo tree --locked --workspace --depth 1 -e dev,build` for test and build dependencies. CLI and MCP integration tests use `assert_cmd` and `predicates`. The collector uses `cc` to build its macOS helper. `tempfile` is also a normal dependency for the backend, monitor and CLI.
 
 ### Fuzz Dependencies
 
-| Crate | Version | Purpose |
-|-------|---------|---------|
-| `libfuzzer-sys` | 0.4 | libFuzzer integration for cargo-fuzz |
-| `tempfile` | 3 | Write fuzz input to disk for capture reader target |
+The [fuzz manifest](../../fuzz/Cargo.toml) declares its own dependencies, binaries and synthetic inputs. The scheduled report builds these targets with stable Rust, independently of interactive cargo-fuzz runs.
 
 ### Native build dependencies
 
@@ -234,10 +221,10 @@ when building from source. Release users need no separate SQLite install.
 
 | Tool | Version | Required for | Notes |
 |------|---------|-------------|-------|
-| Rust toolchain | 1.89+ | Workspace | Required by the locked MCP dependencies |
+| Rust toolchain | 1.89+ | Workspace | The locked `uuid` dependency declares Rust 1.89. CI checks stable Rust. |
 | Swift | 6.2.3+ | macOS 26+ viewer and MCP integration test | SwiftPM and Swift Testing |
 | `cargo` | (ships with Rust) | Everything | Build, test, clippy, fmt |
-| Python | 3 | Mocked release tests | Uses the standard library and `shasum` |
+| Python | 3.11+ | Mocked release tests and scheduled replay (tomllib) | Uses the standard library and `shasum` |
 | `just` | Any recent | Task running | Used by both Swift checks |
 | `cargo-fuzz` | Any recent | Fuzz testing only | Requires nightly Rust toolchain |
 | Nightly Rust | Latest | Fuzz testing only | `rustup toolchain install nightly` |
@@ -273,11 +260,13 @@ fireshark/
     fireshark-filter/      # Display filter language
     fireshark-cli/         # CLI binary
     fireshark-mcp/         # MCP server binary
+    fireshark-monitor/     # Replay, flow history and recording
+    fireshark-collector/   # macOS capture helper
     fireshark-backend/     # Backend abstraction (native + tshark)
     fireshark-tshark/      # tshark subprocess adapter
   fixtures/
-    bytes/                 # 18 handcrafted protocol binary fixtures
-    smoke/                 # 3 small capture files for integration tests
+    bytes/                 # Handcrafted protocol binary fixtures
+    smoke/                 # Captures and manifests for integration tests
   fuzz/
     fuzz_targets/          # Packet, capture reader and QUIC hello targets
     Cargo.toml             # Separate workspace for fuzz crate
@@ -285,4 +274,4 @@ fireshark/
 
 ---
 
-**Version:** 1.0.3 | **Last updated:** 2026-12-26 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Release baseline:** 1.0.3 | **Checkout guide updated:** 2026-12-30 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>

@@ -11,6 +11,10 @@ Decodes raw Ethernet frames into structured, typed protocol layers. Each dissect
 | Protocol | Key Fields |
 |----------|-----------|
 | Ethernet | destination, source MACs, EtherType |
+| 802.11 | MAC header, addresses, flags, first A-MSDU subframe |
+| Linux cooked | SLL and SLL2 header fields |
+| PPP, loopback and raw IP | Link framing and IP version selection |
+| QUIC | Long header, version, connection IDs and [unreleased](../../CHANGELOG.md#unreleased) client hello decoding |
 | ARP | operation, sender/target protocol addresses |
 | IPv4 | addresses, TTL, ID, DSCP, ECN, DF/MF flags, fragment offset, checksum |
 | IPv6 | addresses, next header, hop limit, traffic class, flow label |
@@ -37,7 +41,9 @@ for layer in packet.layers() {
 
 ## Decode Pipeline
 
-`decode_packet` chains dissectors: Ethernet -> (ARP | IPv4 | IPv6) -> (TCP | UDP | ICMP) -> (DNS | TLS | HTTP). Application-layer protocols use three dispatch strategies: DNS is dispatched by port number (UDP port 53), TLS uses heuristic dispatch on any TCP port by inspecting the TLS record header bytes (`0x16 0x03`), and HTTP uses ASCII signature heuristic dispatch on TCP payloads (GET, POST, HTTP/). Each step:
+Use `decode_frame` for a single frame with a declared link type. For capture iteration use one `CaptureDecoder` per capture to retain the state needed for split TLS hellos and QUIC client hellos.
+
+`decode_packet` chains dissectors: Ethernet -> (ARP | IPv4 | IPv6) -> (TCP | UDP | ICMP) -> (DNS | TLS | HTTP | QUIC). Application-layer protocols use three dispatch strategies: DNS is dispatched by port number (UDP port 53), TLS uses heuristic dispatch on any TCP port by inspecting the TLS record header bytes (`0x16 0x03`), and HTTP uses ASCII signature heuristic dispatch on TCP payloads (GET, POST, HTTP/). Each step:
 
 1. Validates minimum header length
 2. Extracts typed fields from network byte order
@@ -56,4 +62,4 @@ Decode errors at inner layers are captured as `DecodeIssue` on the packet, not p
 
 ---
 
-**Version:** 1.0.3 | **Last updated:** 2026-12-26 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Release baseline:** 1.0.3 | **Checkout guide updated:** 2026-12-30 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>

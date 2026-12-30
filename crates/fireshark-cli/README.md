@@ -4,11 +4,23 @@ Command-line interface for the fireshark packet analyzer.
 
 ## Overview
 
-Thin CLI binary (`fireshark`) that exercises the library stack. Provides packet summary listing with color output, packet detail inspection with hex dump, display filter support, capture statistics, decode issue listing, security audit, stream follow, and capture comparison. Supports `--json` flag on `summary`, `stats`, `issues`, `audit` for JSONL output (one JSON object per line, no color codes).
+Run `fireshark --help` for the [public command list](../../docs/references/feature-parity.md#command-reference). This checkout adds `services` and `changes` to the 13 commands in v1.0.3. See [unreleased changes](../../CHANGELOG.md#unreleased) for versioned stats output and viewer updates. The private `browse` command serves the Mac app.
 
 Run `fireshark --version` to identify a release. See [monitoring](../../docs/monitoring.md) for opt-in recording and the [user guide](../../docs/stakeholders/user.md) for process history and offline cases.
 
 ## Commands
+
+### `monitor`
+
+See [monitoring](../../docs/monitoring.md) for recording grants, replay and incident export.
+
+### `search`
+
+Combine protocol, address, text and display filter criteria. See `fireshark search --help`.
+
+### `certificates`
+
+Extract TLS certificate information using TShark with `fireshark certificates capture.pcap`.
 
 ### `index`
 
@@ -159,8 +171,12 @@ fireshark audit capture.pcap --json
 | `diff.rs` | Capture comparison: new/missing hosts, protocols, ports |
 | `hexdump.rs` | Color-coded hex dump formatter |
 | `color.rs` | Protocol-to-color mapping (Wireshark-inspired) |
-| `timestamp.rs` | ISO 8601 UTC formatting via Hinnant civil_from_days |
+| `monitor.rs`, `index.rs` | Authorized monitoring and disk-backed captures |
+| `history.rs`, `case.rs` | Process queries and case handoff |
+| `search.rs`, `certificates.rs` | Native search and TShark certificate extraction |
+| `changes.rs` | Recording comparisons by app and service |
+| `json.rs` | Output types. Summary timestamps use `fireshark_core::format_utc`. |
 
 ---
 
-**Version:** 1.0.3 | **Last updated:** 2026-12-26 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Release baseline:** 1.0.3 | **Checkout guide updated:** 2026-12-30 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>

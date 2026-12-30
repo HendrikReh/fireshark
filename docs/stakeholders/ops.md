@@ -52,7 +52,7 @@ Fireshark is a zero-configuration tool. Point it at a pcap/pcapng file and it wo
 
 tshark (Wireshark's command-line tool) is **not required** for basic operation. Fireshark's native Rust dissectors handle all analysis by default.
 
-tshark is required **only** when `--backend tshark` is explicitly requested:
+Install TShark to select `--backend tshark` for unfiltered `summary`, `stats` or `diff`. Both `follow --payload` and `follow --http` select TShark automatically or accept explicit `--backend tshark`. The CLI `certificates` command also requires TShark. MCP `open_capture` accepts only `native`. Its `get_stream_payload` and `get_certificates` tools require TShark separately.
 
 ```bash
 fireshark summary --backend tshark capture.pcap
@@ -62,10 +62,12 @@ fireshark summary --backend tshark capture.pcap
 
 1. `tshark` on the system `PATH`
 2. `/Applications/Wireshark.app/Contents/MacOS/tshark` (macOS Wireshark.app bundle)
+3. `/usr/local/bin/tshark`
+4. `/usr/bin/tshark`
 
 **Minimum version:** 3.0.0. Fireshark checks the tshark version at invocation time and rejects older versions.
 
-If tshark is not found when `--backend tshark` is requested, fireshark will exit with an error message indicating that tshark was not found. This does not affect `--backend native` (the default), which has zero external dependencies.
+If discovery fails, commands requiring TShark return an error. Native summaries, audit and session queries continue to work.
 
 ## CLI Operation
 
@@ -93,7 +95,7 @@ fireshark audit <capture.pcap>
 # Compare two captures (new/missing hosts, protocols, ports)
 fireshark diff <baseline.pcap> <suspect.pcap>
 
-# JSON export (JSONL output, no color codes) — supported on summary, stats, issues, audit
+# Examples of commands with JSON output. Check each command’s --help for flags.
 fireshark summary <capture.pcap> --json
 fireshark stats <capture.pcap> --json
 fireshark issues <capture.pcap> --json
@@ -103,7 +105,8 @@ fireshark audit <capture.pcap> --json
 Exit codes:
 
 - `0` -- success
-- `1` -- error (invalid file, bad filter expression, packet not found)
+- `1` -- processing error (invalid file, bad filter expression, packet not found)
+- `2` -- command-line usage error, such as an unknown option
 
 Decode warnings (truncated/malformed packets) are printed to stderr but do not cause a non-zero exit.
 
@@ -123,12 +126,14 @@ Connect from any MCP-compatible client (e.g., Claude Desktop, an LLM agent) by w
 |-----------|-------|
 | Transport | stdio only (no HTTP, no WebSocket) |
 | Max concurrent sessions | 8 |
-| Max packets per capture | 100,000 |
+| Packets per capture | 100,000 by default, configurable via `max_packets` up to 1,000,000 |
 | Idle session timeout | 15 minutes |
 
-A session is created by calling `open_capture` with a file path. The server returns a `session_id` that must be passed to all subsequent queries. Sessions are closed explicitly with `close_capture` or automatically after 15 minutes of inactivity.
+A session is created by calling `open_capture` with a file path. The server returns a `session_id` for subsequent session queries. Indexed tools and monitoring have separate lifecycles. Sessions are closed explicitly with `close_capture` or automatically after 15 minutes of inactivity.
 
 ### MCP Tool Families (36 tools)
+
+These are the tools in the checkout. [v1.0.3](../releases/v1.0.3.md) has 34 tools and predates `list_services` and `list_changes`.
 
 | Family | Tools |
 |--------|-------|
@@ -170,11 +175,11 @@ guide](user.md#index-large-captures).
 | Limitation | Detail |
 |------------|--------|
 | Capture scope | File input is the default. Live monitoring requires the macOS helper, an operator grant and explicit permission. |
-| Capture links | Native decoding covers Ethernet, 802.11 (with or without Radiotap), PPP, loopback and raw IP. Other links contribute to skipped record counts. |
+| Capture links | Native decoding covers Ethernet, 802.11 (with or without Radiotap), PPP, Linux cooked, loopback and raw IP. Other links contribute to skipped record counts. |
 | Protocol coverage | Ethernet, 802.11 headers, ARP, IPv4, IPv6, TCP, UDP, ICMP, DNS, TLS (ClientHello/ServerHello), QUIC (headers and ClientHello), HTTP (first-packet parsing). |
-| No native reassembly | TCP/UDP stream tracking (conversation identity by 5-tuple) is supported natively, but native byte-level TCP stream reassembly or IP fragment reassembly is not implemented. The tshark backend provides TCP stream reassembly (`follow --payload`, `follow --http`) and TLS certificate extraction (`get_certificates`). These features require tshark to be installed. |
+| Reassembly | The native decoder joins selected TLS and QUIC hello fragments. General TCP payload reconstruction and HTTP stream extraction require TShark. Native IP fragment reassembly is unavailable. |
 | Packet limit | In-memory sessions default to 100,000 packets. The indexed workflow limits page size and working state instead. |
-| macOS viewer | The [SwiftUI app](../../apps/Fireshark/README.md) lists and searches up to 20 million offline packets and decodes the selected one. Use the CLI for recording and verified exports. |
+| macOS viewer | The v1.0.3 preview stops at 10,000 decoded packets. In this checkout the [SwiftUI app](../../apps/Fireshark/README.md) lists and searches up to 20 million offline packets and decodes the selected one. Use the CLI for recording and verified exports. |
 
 ## Troubleshooting
 
@@ -231,4 +236,4 @@ The file does not have a valid pcap or pcapng magic number. Ensure the file is n
 
 ---
 
-**Version:** 1.0.3 | **Last updated:** 2026-12-26 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Release baseline:** 1.0.3 | **Checkout guide updated:** 2026-12-30 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>

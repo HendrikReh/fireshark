@@ -4,7 +4,6 @@
 
 [![Stable](https://img.shields.io/badge/stable-1.0.3-blue)](https://github.com/HendrikReh/fireshark/releases/latest)
 [![Rust](https://img.shields.io/badge/rust-1.89%2B-orange?logo=rust)](https://www.rust-lang.org/)
-[![Tests](https://img.shields.io/badge/tests-747%20passing-brightgreen)](#development)
 
 Fireshark helps you inspect packet captures on your Mac, trace a connection to an observed process, and share evidence another analyst can verify. The SwiftUI viewer, Rust CLI and local MCP server use the same packet decoder.
 
@@ -17,9 +16,9 @@ Fireshark helps you inspect packet captures on your Mac, trace a connection to a
   <img src="docs/assets/fireshark-viewer-light.png" alt="Fireshark showing nine packets in the bundled process attribution sample">
 </picture>
 
-The Mac app and all three command-line tools are signed with Developer ID and notarized by Apple. See the [viewer guide](apps/Fireshark/README.md) for a local build and the [checksums](https://github.com/HendrikReh/fireshark/releases/download/v1.0.3/SHA256SUMS) for both downloads. The viewer previews up to 10,000 decoded packets. Live recording is [experimental](docs/monitoring.md): it matched `tcpdump` in tests on one Mac, but sleep and wake have not been tested.
+The Mac app and all three command-line tools are signed with Developer ID and notarized by Apple. See the [viewer guide](apps/Fireshark/README.md) for a local build and the [checksums](https://github.com/HendrikReh/fireshark/releases/download/v1.0.3/SHA256SUMS) for both downloads. The v1.0.3 viewer previews up to 10,000 decoded packets. Live recording is [experimental](docs/monitoring.md): it matched `tcpdump` in tests on one Mac, but sleep and wake have not been tested.
 
-The [MCP server](docs/references/mcp-server.md) supports modern discovery and older clients, with output schemas and side-effect hints for all 36 tools.
+**Source checkout and downloads.** The [v1.0.3 release](docs/releases/v1.0.3.md) has 13 public commands and 34 MCP tools. This checkout adds `services` and `changes` with `list_services` and `list_changes`, for 15 commands and 36 tools. The larger viewer, QUIC ClientHello support and versioned stats JSON also require the [unreleased changes](CHANGELOG.md#unreleased). See the [CI runs](https://github.com/HendrikReh/fireshark/actions/workflows/ci.yml) for results by commit.
 
 ## Table of Contents
 
@@ -54,10 +53,10 @@ The native Rust dissectors are the semantics engine: they give Fireshark stable,
 |-----------|-------------|--------|
 | Protocol breadth | Narrower: 11 core protocols | Much broader: thousands of dissectors |
 | Internal data model | Repo-owned typed layers and fields | External decode output that Fireshark must normalize |
-| Display filters | Smaller feature set, but in-process and integrated with Fireshark packet objects | More complete Wireshark semantics, but separate from Fireshark's native pipeline |
+| Display filters | Smaller feature set, but in-process and integrated with Fireshark packet objects | Fireshark rejects display filters with `--backend tshark` |
 | Stream handling | Repo-owned stream IDs and per-stream metadata | Stronger reassembly and follow capabilities |
 | Hex dump / byte-level UX | Native layer spans drive Fireshark's color-coded detail view | Not exposed in the same byte-span form |
-| Audit inputs | Directly feeds Fireshark's audit engine | Requires an additional mapping layer and currently supports less |
+| Audit inputs | Directly feeds Fireshark's audit engine | The native audit requires typed layers |
 | Runtime dependencies | No Wireshark installation required | Requires the `tshark` binary |
 | Best use in Fireshark | Deterministic analysis, filtering, audits, MCP semantics | Broad protocol triage, reassembly, compatibility, validation |
 
@@ -225,7 +224,7 @@ cargo run -p fireshark-cli -- summary your-capture.pcap --json
 cargo run -p fireshark-cli -- search your-capture.pcap --protocol DNS --json
 cargo run -p fireshark-cli -- certificates your-capture.pcap --json
 
-# Use tshark backend for broader protocol coverage
+# Unfiltered summary, stats and diff accept --backend tshark
 cargo run -p fireshark-cli -- summary --backend tshark your-capture.pcap
 ```
 
@@ -360,7 +359,7 @@ Other directories:
 
 ## MCP Server
 
-The MCP server supports offline packet analysis, security audits and optional operator-authorized monitoring. Open a file once and reuse its session ID for queries. For complete tool reference, see [MCP Server Reference](docs/references/mcp-server.md).
+The MCP server supports offline packet analysis, security audits and optional operator-authorized monitoring. Capture sessions use the native backend. TShark runs on demand for payload and certificate tools. Open a file once and reuse its session ID for queries. For complete tool reference, see [MCP Server Reference](docs/references/mcp-server.md).
 
 ```bash
 cargo run -p fireshark-mcp
@@ -550,4 +549,4 @@ Copyright 2026 Hendrik Reh <hendrik.reh@blacksmith-consulting.ai>. See [`COPYRIG
 
 ---
 
-**Version:** 1.0.3 | **Last updated:** 2026-12-26 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Release baseline:** 1.0.3 | **Checkout guide updated:** 2026-12-30 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>

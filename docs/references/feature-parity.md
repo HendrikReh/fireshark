@@ -1,11 +1,14 @@
 # CLI / MCP Feature Parity
 
+This table covers the source checkout. [v1.0.3](../releases/v1.0.3.md) shipped 13 commands and 34 tools. The [unreleased changes](../../CHANGELOG.md#unreleased) add `services`, `changes`, `list_services` and `list_changes`.
+
 The CLI and MCP server share the same monitoring worker. Only the optional macOS capture helper opens a live interface.
 
 ## Parity Matrix
 
 | Capability | CLI | MCP | Status |
 |---|---|---|---|
+| Backend selection | `summary` without a filter, `stats` and `diff` accept `--backend tshark`. `follow --payload` and `follow --http` imply it and also accept it explicitly. | `open_capture` accepts only `native` | CLI only |
 | Packet listing with display filter | `summary -f` | `list_packets` | Parity |
 | Packet detail | `detail` (layer tree + color hex dump) | `get_packet` (structured JSON) | Parity (different format) |
 | Capture statistics | `stats` | `summarize_capture` + `summarize_protocols` + `top_endpoints` | Parity |
@@ -39,6 +42,8 @@ The CLI and MCP server share the same monitoring worker. Only the optional macOS
 **MCP-only: Session management** — The MCP server maintains sessions because LLM-driven analysis is iterative (open → query → drill → audit → close). The CLI processes captures in a single invocation.
 
 ## Command Reference
+
+Verify the command list with `fireshark --help`. Exclude generated help and the private viewer command `browse`. Compare the tool names with [MCP discovery](mcp-server.md#generic-mcp-clients) via `tools/list`. TShark is required for reassembled payloads and certificates in both interfaces.
 
 ### CLI (15 commands)
 
@@ -78,4 +83,4 @@ The CLI and MCP server share the same monitoring worker. Only the optional macOS
 
 ---
 
-**Version:** 1.0.3 | **Last updated:** 2026-12-26 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Release baseline:** 1.0.3 | **Checkout guide updated:** 2026-12-30 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>

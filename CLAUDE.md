@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-Fireshark is a packet analyzer built for LLMs and humans, written in Rust. It is library-first and built in phases (crawl/walk/run). Currently in the **walk** phase: 12 protocol dissectors (including native HTTP first-packet parser), display filter language with string operators (`contains`, `matches`), TCP/UDP stream tracking, tshark-backed stream reassembly (`follow --payload`, `follow --http`), TLS certificate extraction, checksum validation, 8 security audit heuristics with audit profiles (`--profile security|dns|quality`), finding escalation via MCP, 21 MCP tools, 7 CLI commands, JSON export, capture comparison, and an optional tshark backend.
+Fireshark is a library-first Rust packet analyzer. This checkout has 15 public CLI commands and 36 MCP tools. Verify those inventories with `fireshark --help` (exclude generated help and hidden helpers) and MCP `tools/list`. See the [capability tables](docs/references/feature-parity.md#command-reference) and [unreleased changes](CHANGELOG.md#unreleased) for differences from v1.0.3.
 
 ## Workspace Layout
 
@@ -12,21 +12,23 @@ Fireshark is a packet analyzer built for LLMs and humans, written in Rust. It is
 | `fireshark-dissectors` | Protocol decoders: Ethernet, 802.11 (Radiotap or bare), PPP framing, Linux cooked (SLL, SLL2), ARP, IPv4, IPv6, TCP, UDP, ICMP, DNS, TLS ClientHello, TLS ServerHello, HTTP, QUIC (long headers and the ClientHello in the first packets) |
 | `fireshark-filter` | Display filter language: lexer, parser, evaluator (including `tcp.stream`/`udp.stream`, `contains`/`matches` string operators, `in {…}` sets, `&` bit masks, `frame[offset:length]` byte slices, `dns.qname`/`tls.sni` string-typed fields). Depends on `regex` crate |
 | `fireshark-file` | pcap and pcapng file ingestion |
-| `fireshark-cli` | Thin CLI binary (`fireshark`) with 7 commands: `summary`, `detail`, `stats`, `issues`, `audit`, `follow`, `diff`. Supports `--json` flag on `summary`, `detail`, `stats`, `issues`, `audit`. Audit supports `--profile security|dns|quality` |
+| `fireshark-cli` | `fireshark` commands and the hidden `browse` interface used by the Mac app. Check each command’s `--help` for flags and JSON support. |
 | `fireshark-backend` | Backend abstraction: native pipeline and tshark subprocess adapters |
 | `fireshark-tshark` | tshark subprocess discovery, execution, and output normalization |
-| `fireshark-mcp` | Offline MCP server (21 tools) for LLM-driven capture analysis, security audits, stream reassembly, certificate extraction, finding escalation, and capture comparison |
+| `fireshark-mcp` | MCP over stdio with native capture sessions, offline queries and operator-authorized monitoring |
+| `fireshark-monitor` | Recording, replay, flow history and encrypted packet storage |
+| `fireshark-collector` | Separate macOS capture helper |
 
 - `fixtures/bytes/` — handcrafted binary blobs used in unit tests
 - `fixtures/smoke/` — small pcap files for integration/CLI tests
-- `docs/plans/` — phase design documents
+- [Developer guide](docs/stakeholders/developer.md#6-how-to-add-a-new-filter-field) — resolve and register fields such as `dns.answer` in `crates/fireshark-filter/src/fields.rs`, then test evaluation and historical replay
 
 ## Build & Verify
 
-Requires: Rust toolchain, `cargo`, `just`
+Use Rust 1.89+ with rustfmt and Clippy, a C compiler for bundled SQLite, and `just`. See the [verification commands](docs/stakeholders/devops.md#verification-commands) for separate packaging, Swift and required TShark checks.
 
 ```bash
-just check       # fmt-check + clippy + test (the full gate)
+just check       # fmt-check + clippy + test (Rust workspace)
 just test        # cargo test --workspace
 just clippy      # cargo clippy --workspace --all-targets -- -D warnings
 just fmt         # cargo fmt --all
@@ -39,9 +41,9 @@ Always run `just check` before considering work complete.
 
 - **Rust edition 2024**
 - Clippy runs with `-D warnings` — all warnings are errors
-- Errors use `thiserror` derive macros (`DecodeError` in dissectors, `ReadError` in file)
+- Errors use `thiserror` derive macros (`DecodeError` in dissectors, `CaptureError` in file)
 - No `unwrap()` or `expect()` on data derived from untrusted packet input
-- Dissector parse functions return `Result<T, DecodeError>` where `T` is either a `Layer` or `NetworkPayload`
+- Dissector parse functions return typed results. For example, DNS returns a layer with recoverable issues and network dissectors return `NetworkPayload`.
 - Each dissector module defines protocol constants (`ETHER_TYPE`, `IP_PROTOCOL`) at the top
 - Layer types are plain structs with public fields, defined in `fireshark-core::layer`
 - The `Layer` enum in core wraps each protocol's typed layer struct
@@ -105,7 +107,7 @@ Native dissectors own the packet facts fireshark reasons over. tshark owns bread
 - TCP reassembly and stream payload extraction (`follow --payload`)
 - HTTP request/response parsing (`follow --http`)
 - TLS certificate extraction (`get_certificates`)
-- IPv6 extension header chains, fragmentation reassembly
+- IP fragment reassembly and analysis beyond supported IPv6 extension headers
 - TCP options parsing (MSS, window scale, SACK, timestamps)
 - DNS rich record decoding (other record types, authority/additional sections, EDNS, DNSSEC)
 - TLS beyond handshake metadata (certificates, session tickets, encrypted extensions)
@@ -113,7 +115,7 @@ Native dissectors own the packet facts fireshark reasons over. tshark owns bread
 - 802.11 decryption, fragment reassembly, management frame contents, Radiotap radio metadata
 - Broad protocol identification (3,000+ protocols)
 
-**The seam:** Native runs per-packet in tight loops during pipeline iteration. tshark runs per-stream or per-capture on demand. Native produces typed data structures. tshark produces normalized summaries or raw payloads. Both share the same CLI and MCP surfaces through the backend abstraction.
+**Backend selection.** The CLI accepts `--backend tshark` for unfiltered `summary`, `stats` and `diff`. Both `follow --payload` and `follow --http` imply TShark and accept explicit `--backend tshark`. `certificates` also invokes TShark. MCP `open_capture` accepts only `native`. The payload and certificate tools invoke TShark on demand. See [backend selection](docs/stakeholders/developer.md#the-backendcapture-abstraction).
 
 <!-- BEGIN BEADS INTEGRATION v:1 profile:minimal hash:cdcea925 -->
 ## Beads Issue Tracker

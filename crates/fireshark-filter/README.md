@@ -38,6 +38,7 @@ ip.dst == 10.0.0.0/8
 tcp.flags.syn == true
 dns.id == 0x1234
 dns.qcount > 0
+dns.answer and dns.qtype == 1
 ```
 
 ### String operators
@@ -100,10 +101,12 @@ ones are an error.
 | UDP | `udp.srcport`, `udp.dstport`, `udp.port`, `udp.length`, `udp.stream` |
 | ICMP | `icmp.type`, `icmp.code` |
 | ARP | `arp.opcode`, `arp.spa`, `arp.tpa` |
-| DNS | `dns.id`, `dns.qr`, `dns.opcode`, `dns.rcode`, `dns.qcount`, `dns.acount`, `dns.qtype`, `dns.qname` (string) |
+| DNS | `dns.id`, `dns.qr`, `dns.opcode`, `dns.rcode`, `dns.qcount`, `dns.acount`, `dns.answer` (boolean, at least one decoded answer), `dns.qtype`, `dns.qname` (string) |
 | TLS | `tls.handshake.type`, `tls.record_version`, `tls.client_version`, `tls.selected_version`, `tls.cipher_suite`, `tls.sni` (string) |
 | HTTP | `http.method` (string), `http.uri` (string), `http.host` (string), `http.status_code` (integer), `http.content_type` (string) |
 | Ethernet | `eth.type` |
+| Wi-Fi | `wlan.fc.type`, `wlan.fc.subtype`, `wlan.fc.protected`, `wlan.fc.retry`, `wlan.ra`, `wlan.ta`, `wlan.da`, `wlan.sa`, `wlan.bssid` |
+| Linux cooked | `sll.pkttype`, `sll.hatype`, `sll.src.eth`, `sll.etype`, `sll.ifindex` |
 
 ## Architecture
 
@@ -114,8 +117,11 @@ input string -> lexer -> tokens -> parser -> AST -> evaluator(packet) -> bool
 - `ast.rs` — expression tree types
 - `lexer.rs` — tokenizer with IPv4/IPv6/CIDR disambiguation
 - `parser.rs` — recursive descent with correct operator precedence
-- `evaluate.rs` — field resolution and comparison logic
+- [fields.rs](src/fields.rs) — `KNOWN_FIELDS` and value resolution
+- [evaluate.rs](src/evaluate.rs) — protocol presence, comparisons and bare-field evaluation
+
+Use `compile_known` for user input. The [field walkthrough](../../docs/stakeholders/developer.md#6-how-to-add-a-new-filter-field) covers registration, replay compatibility and a working DNS example.
 
 ---
 
-**Version:** 1.0.3 | **Last updated:** 2026-12-26 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Release baseline:** 1.0.3 | **Checkout guide updated:** 2026-12-30 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>

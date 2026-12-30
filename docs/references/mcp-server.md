@@ -1,6 +1,6 @@
 # Fireshark MCP Server Reference
 
-Complete reference for the fireshark MCP server — installation, configuration, and all 36 tools.
+This checkout exposes 36 tools. [v1.0.3](../releases/v1.0.3.md) exposes 34. The [unreleased changes](../../CHANGELOG.md#unreleased) add `list_services` and `list_changes`, extend certificate results and allow null TLS record versions in QUIC.
 
 ## Table of Contents
 
@@ -117,7 +117,7 @@ Open a capture file and create an analysis session.
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `path` | string | yes | Path to pcap/pcapng file. Directories and named pipes are refused |
-| `backend` | string | no | `"native"` (default) or `"tshark"` |
+| `backend` | string | no | Only `"native"` is accepted. Omit this parameter for the default. |
 | `max_packets` | integer | no | Max packets to load (default 100,000, cap 1,000,000) |
 
 Returns: `session_id`, `backend`, `packet_count`, `decode_issue_count`, `protocol_counts`
@@ -442,7 +442,7 @@ Returns: packet/stream deltas, new/missing hosts, new protocols, new ports
 
 ### tshark-Backed Tools
 
-These tools require tshark to be installed.
+These tools call TShark on demand while the session stays native. Install [TShark](../stakeholders/ops.md#optional-tshark-runtime-dependency) before calling them. Passing `"tshark"` to `open_capture` returns an invalid-parameters error.
 
 #### `get_stream_payload`
 
@@ -529,7 +529,7 @@ A typical LLM analysis session:
 
 ---
 
-**Version:** 1.0.3 | **Last updated:** 2026-12-26 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Release baseline:** 1.0.3 | **Checkout guide updated:** 2026-12-30 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
 
 ## Disk-backed captures
 

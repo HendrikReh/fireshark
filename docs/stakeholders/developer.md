@@ -22,7 +22,7 @@ This guide covers everything a contributor needs to build, test, and extend Fire
 
 | Tool | Purpose |
 |---|---|
-| **Rust toolchain** (edition 2024) | `rustup` will handle this; the workspace `Cargo.toml` declares `edition = "2024"` |
+| **Rust toolchain** (1.89+, edition 2024) | Install stable Rust with rustfmt and Clippy. The locked `uuid` dependency declares Rust 1.89. |
 | **cargo** | Comes with Rust |
 | **C compiler** | Builds bundled SQLite. Available through the Command Line Tools on macOS. |
 | **just** | Task runner -- install via `cargo install just` or your OS package manager |
@@ -31,9 +31,9 @@ This guide covers everything a contributor needs to build, test, and extend Fire
 ### Clone and build
 
 ```bash
-git clone <repo-url> fireshark
+git clone https://github.com/HendrikReh/fireshark.git
 cd fireshark
-cargo build --workspace
+cargo build --locked --workspace
 ```
 
 ### Run the full gate
@@ -42,7 +42,7 @@ cargo build --workspace
 just check   # runs fmt-check, clippy, and all tests in sequence
 ```
 
-This is the single command that must pass before any work is considered complete.
+This checks the Rust workspace. The [PR workflow](devops.md#verification-commands) also exercises mocked packaging, Swift and TShark. This guide describes the checkout. Consult [unreleased changes](../../CHANGELOG.md#unreleased) when working from a downloaded release.
 
 ### First run
 
@@ -58,6 +58,8 @@ cargo run -p fireshark-cli -- summary fixtures/smoke/fuzz-2006-06-26-2594.pcap -
 ```
 
 ### Available just recipes
+
+Use `just --list` for the current inventory, including the Mac build and both Swift checks.
 
 | Recipe | What it does |
 |---|---|
@@ -82,7 +84,7 @@ cargo run -p fireshark-cli -- summary fixtures/smoke/fuzz-2006-06-26-2594.pcap -
 
 - Errors use **`thiserror`** derive macros. Dissectors use `DecodeError`; file readers use `CaptureError`.
 - **Never** use `unwrap()` or `expect()` on data derived from untrusted packet input. Any byte slice from a capture file is untrusted.
-- Dissectors return `Result<T, DecodeError>` where `T` is either `Layer` (transport-level) or `NetworkPayload` (network-level).
+- Check the parser’s return type. Transport parsers can return a `Layer`, DNS also returns recoverable issues and network parsers return `NetworkPayload`.
 
 ### Naming
 
@@ -112,6 +114,8 @@ fireshark/
     fireshark-dissectors/  # Protocol decoders: Ethernet, 802.11, PPP, Linux cooked, ARP, IPv4, IPv6, TCP, UDP, ICMP, DNS, TLS, HTTP, QUIC long headers and client hellos
     fireshark-file/       # pcap and pcapng file ingestion (CaptureReader)
     fireshark-filter/     # Display filter parser and evaluator (including tcp.stream/udp.stream)
+    fireshark-backend/    # Analysis, indexing, auditing and capture comparison
+    fireshark-tshark/     # TShark subprocess adapter
     fireshark-monitor/    # Bounded collection, metadata and encrypted packet storage
     fireshark-collector/  # macOS libpcap helper
     fireshark-cli/        # CLI binary with 15 commands including monitor, index, history, services, changes, case export and replay
@@ -120,35 +124,15 @@ fireshark/
     bytes/                # Handcrafted binary blobs for unit tests
     smoke/                # Small pcap/pcapng files for integration tests
   fuzz/
-    fuzz_targets/         # cargo-fuzz targets (decode_packet, capture_reader, quic_hello)
+    fuzz_targets/         # Targets declared in fuzz/Cargo.toml
   docs/
-    plans/                # Phase design documents
+    references/           # CLI and MCP capability tables
     stakeholders/         # Audience-specific docs (you are here)
 ```
 
 ### Crate dependency graph
 
-```
-fireshark-backend ──┬── fireshark-dissectors ── fireshark-core
-                    ├── fireshark-file ──────── fireshark-core
-                    ├── fireshark-tshark
-                    └── fireshark-core
-
-fireshark-cli ──┬── fireshark-backend (analysis, audit, compare)
-                ├── fireshark-filter
-                └── fireshark-core
-
-fireshark-mcp ──┬── fireshark-backend (analysis, audit, compare)
-                ├── fireshark-filter
-                └── fireshark-core
-```
-
-Key rules:
-- **MCP view types stay in `fireshark-mcp`** -- no serde/schemars leakage into core or backend crates.
-- **Domain logic lives in `fireshark-backend`** -- `AnalyzedCapture`, `AuditEngine`, and capture comparison are shared by both CLI and MCP.
-- **The CLI does not depend on `fireshark-mcp`.**
-
-For the full MCP tool API, see [MCP Server Reference](../references/mcp-server.md).
+See the [workspace dependency table](../../crates/README.md#dependency-layers) and verify it with `cargo tree --locked --workspace --depth 1 -e normal`. The CLI and MCP server share `AnalyzedCapture`, `AuditEngine` and comparison logic through `fireshark-backend`. Both use `fireshark-monitor`. The CLI has no dependency on `fireshark-mcp`. Keep MCP-specific views and tool schemas in the server crate.
 
 ### What lives where
 
@@ -157,257 +141,62 @@ For the full MCP tool API, see [MCP Server Reference](../references/mcp-server.m
 | `fixtures/bytes/` | One binary file per protocol scenario (`ethernet_ipv4_tcp.bin`, `tcp_syn_ack.bin`, `icmp_dest_unreachable.bin`, etc.) |
 | `fixtures/smoke/` | Small full captures (`minimal.pcap`, `minimal.pcapng`, `fuzz-2006-06-26-2594.pcap`) |
 | `fuzz/fuzz_targets/` | Three fuzz harnesses: `fuzz_decode_packet.rs` (raw bytes through dissector chain), `fuzz_capture_reader.rs` (arbitrary bytes as pcap file) and `fuzz_quic_hello.rs` (encrypted as QUIC packets) |
-| `docs/plans/` | Phase design documents |
+| [Capability tables](../references/feature-parity.md) | CLI commands and MCP tool families |
 
 ---
 
 ## 4. How to Add a New Protocol Dissector
 
-This walkthrough uses DNS as an example. You will touch six crates.
+Use DNS as a worked example. Each step links to the implementation that a new protocol needs to integrate with.
 
 ### Step 1: Add the layer type to `fireshark-core`
 
-Edit `crates/fireshark-core/src/layer.rs`:
-
-```rust
-// Add the typed layer struct
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DnsLayer {
-    pub transaction_id: u16,
-    pub is_response: bool,
-    pub question_count: u16,
-    pub answer_count: u16,
-}
-
-// Add a variant to the Layer enum
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Layer {
-    // ... existing variants ...
-    Dns(DnsLayer),
-}
-
-// Add a branch to Layer::name()
-impl Layer {
-    pub fn name(&self) -> &'static str {
-        match self {
-            // ... existing arms ...
-            Self::Dns(_) => "DNS",
-        }
-    }
-}
-```
-
-Export the new type in `crates/fireshark-core/src/lib.rs`:
-
-```rust
-pub use layer::{
-    // ... existing exports ...
-    DnsLayer,
-};
-```
+Define the typed layer alongside [`DnsLayer`](../../crates/fireshark-core/src/layer.rs). Add its `Layer` variant and `Layer::name()` mapping, then export the type from [core](../../crates/fireshark-core/src/lib.rs). Preserve the distinction between declared and observed data. For example, `answer_count` comes from a header and `answers` holds the records the decoder could read.
 
 ### Step 2: Create the dissector module
 
-Create `crates/fireshark-dissectors/src/dns.rs`:
-
-```rust
-use fireshark_core::{DnsLayer, Layer};
-use crate::DecodeError;
-
-/// DNS is carried over UDP port 53 (and sometimes TCP).
-/// For the dissector chain, DNS is an application-layer protocol.
-pub const UDP_PORT: u16 = 53;
-const MIN_HEADER_LEN: usize = 12;
-
-pub fn parse(bytes: &[u8], offset: usize) -> Result<Layer, DecodeError> {
-    if bytes.len() < MIN_HEADER_LEN {
-        return Err(DecodeError::Truncated {
-            layer: "DNS",
-            offset: offset + bytes.len(),
-        });
-    }
-
-    let flags = u16::from_be_bytes([bytes[2], bytes[3]]);
-    let is_response = (flags & 0x8000) != 0;
-
-    Ok(Layer::Dns(DnsLayer {
-        transaction_id: u16::from_be_bytes([bytes[0], bytes[1]]),
-        is_response,
-        question_count: u16::from_be_bytes([bytes[4], bytes[5]]),
-        answer_count: u16::from_be_bytes([bytes[6], bytes[7]]),
-    }))
-}
-```
-
-Key rules for the `parse` function:
-1. **Bounds-check before every slice access.** Always check `bytes.len() < MIN_HEADER_LEN` first.
-2. Return `DecodeError::Truncated` for short buffers with the byte offset where truncation was detected.
-3. Return `DecodeError::Malformed` for structurally invalid fields.
-4. Never use `unwrap()` or `expect()` on anything derived from `bytes`.
+Use [dns.rs](../../crates/fireshark-dissectors/src/dns.rs) as a model for returning both a layer and recoverable issues. A short DNS header prevents decoding. A damaged body may still yield a header and a `DecodeIssue`. Bound every read by the available bytes and the enclosing payload length. Preserve the frame offset in diagnostics.
 
 ### Step 3: Wire it into the decode pipeline
 
-Edit `crates/fireshark-dissectors/src/lib.rs`:
-
-```rust
-mod dns;  // Add module declaration
-
-// In decode_packet(), after transport-layer dispatch, add application-layer dispatch.
-// DNS runs on top of UDP, so check port 53 after the UDP layer is decoded.
-```
-
-For application-layer protocols, fireshark supports two dispatch strategies:
-
-1. **Port-based dispatch** (e.g., DNS on UDP port 53): Inside the UDP handling path in `decode_packet()`, after the UDP layer has been decoded and added to the packet, check if either source or destination port matches the application-layer protocol's well-known port.
-
-2. **Heuristic dispatch** (e.g., TLS on any TCP port): Inside the TCP handling path, after the TCP layer has been decoded, inspect the payload bytes for protocol-specific magic bytes. TLS is detected by checking for the record header signature (`0x16 0x03 0x0X` where X <= 3, plus handshake type byte at offset 5). This allows TLS detection on any TCP port, not just 443.
-
-Choose port-based dispatch when the protocol has a well-known port, and heuristic dispatch when the protocol can appear on any port or when port-based detection is insufficient.
+Declare the module and add dispatch in [the dissector crate](../../crates/fireshark-dissectors/src/lib.rs). DNS matches either UDP port 53. Other protocols such as TLS and HTTP use signatures in the TCP payload. Check the [link dispatch](../../crates/fireshark-dissectors/src/link.rs) for non-Ethernet inputs. Record spans relative to the original frame and cover unsupported and partial input.
 
 ### Step 4: Create test fixtures
 
-Create a binary fixture at `fixtures/bytes/ethernet_ipv4_udp_dns_query.bin`. This is a raw Ethernet frame containing a real DNS query.
-
-The simplest approach: capture a DNS query with `tcpdump -c 1 -w dns.pcap port 53`, then extract the raw frame bytes. Alternatively, construct the bytes by hand following the protocol spec.
+Use synthetic bytes. The paired [query](../../fixtures/bytes/ethernet_ipv4_udp_dns.bin) and [response](../../fixtures/bytes/ethernet_ipv4_udp_dns_response.bin) exercise full Ethernet frames. The [DNS capture generator](../../fixtures/smoke/build_dns.py) also includes damaged and compressed records. Record the source of a new capture in [fixture provenance](../../fixtures/smoke/PROVENANCE.md).
 
 ### Step 5: Add unit tests
 
-Add tests to `crates/fireshark-dissectors/src/dns.rs`:
+Test the parser in its module and exercise dispatch through [integration tests](../../crates/fireshark-dissectors/tests/dns.rs). Check typed values and spans on valid input, the failure or issue on short input, and that unrelated traffic keeps its original protocol.
 
-```rust
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_dns_query() {
-        let bytes = include_bytes!("../../../fixtures/bytes/ethernet_ipv4_udp_dns_query.bin");
-        // Skip Ethernet (14) + IPv4 (20) + UDP (8) = 42 bytes to reach DNS payload
-        let dns_payload = &bytes[42..];
-        let layer = parse(dns_payload, 42).unwrap();
-        match layer {
-            Layer::Dns(dns) => {
-                assert!(!dns.is_response);
-                assert!(dns.question_count >= 1);
-            }
-            _ => panic!("expected DNS layer"),
-        }
-    }
-
-    #[test]
-    fn rejects_truncated_dns() {
-        let short = [0u8; 6];
-        let err = parse(&short, 42).unwrap_err();
-        assert!(matches!(err, DecodeError::Truncated { .. }));
-    }
-}
+```sh
+cargo test --locked -p fireshark-dissectors --test dns
 ```
 
 ### Step 6: Update the summary module
 
-Edit `crates/fireshark-core/src/summary.rs` -- the `PacketSummary::from_packet` function determines the top-level protocol name. The existing logic already picks the last non-Ethernet/non-Unknown layer, so `Layer::Dns(_)` will naturally show `"DNS"` as the protocol via `Layer::name()`. No change needed unless you want special endpoint formatting.
+[`PacketSummary::from_packet`](../../crates/fireshark-core/src/summary.rs) walks layers in reverse. Verify the displayed protocol and both endpoints. Some layers should leave the enclosing protocol visible. For example, a ClientHello carried by QUIC leaves the summary label as QUIC.
 
 ### Step 7: Update CLI detail rendering
 
-Edit `crates/fireshark-cli/src/detail.rs`:
+Add a branch in [`render_layer`](../../crates/fireshark-cli/src/render.rs) for human-readable detail. Add the same layer to [`layer_fields`](../../crates/fireshark-cli/src/fields.rs) for JSON and the Mac viewer. Compare the output on the same frame.
 
-```rust
-// Import the new layer type
-use fireshark_core::{/* ... existing imports ... */, DnsLayer};
-
-// Add a branch in render_layer()
-fn render_layer<W: Write>(w: &mut W, layer: &Layer) -> io::Result<()> {
-    match layer {
-        // ... existing arms ...
-        Layer::Dns(l) => render_dns(w, l),
-    }
-}
-
-// Add the render function
-fn render_dns<W: Write>(w: &mut W, l: &DnsLayer) -> io::Result<()> {
-    let qr = if l.is_response { "Response" } else { "Query" };
-    writeln!(w, "{}", format!("▸ DNS").color(color::protocol_color("DNS")))?;
-    writeln!(w, "    Transaction ID: 0x{:04x}  {}", l.transaction_id, qr)?;
-    writeln!(w, "    Questions: {}  Answers: {}", l.question_count, l.answer_count)
-}
+```sh
+cargo run --locked -p fireshark-cli -- detail fixtures/smoke/dns-records.pcap 1
+cargo run --locked -p fireshark-cli -- detail fixtures/smoke/dns-records.pcap 1 --json
 ```
-
-Add the same layer to `layer_fields()` in `crates/fireshark-cli/src/fields.rs`. `detail --json` and the Mac viewer show these labeled fields.
 
 ### Step 8: Add a color for the protocol
 
-Edit `crates/fireshark-cli/src/color.rs` -- add a branch in `protocol_color()`:
-
-```rust
-pub fn protocol_color(protocol: &str) -> Color {
-    // ... existing branches ...
-    } else if protocol.eq_ignore_ascii_case("dns") {
-        Color::Magenta
-    } else {
-        Color::Red
-    }
-}
-```
+Extend [`protocol_color`](../../crates/fireshark-cli/src/color.rs) and its tests. Keep terminal escaping and color choices out of the protocol facts.
 
 ### Step 9: Update the MCP model
 
-Edit `crates/fireshark-mcp/src/model.rs`:
-
-```rust
-// Add a variant to LayerView
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "type")]
-pub enum LayerView {
-    // ... existing variants ...
-    #[serde(rename = "DNS")]
-    Dns {
-        transaction_id: u16,
-        is_response: bool,
-        question_count: u16,
-        answer_count: u16,
-    },
-}
-
-// Add a branch in LayerView::from_layer()
-impl LayerView {
-    pub fn from_layer(layer: &Layer) -> Self {
-        match layer {
-            // ... existing arms ...
-            Layer::Dns(layer) => Self::Dns {
-                transaction_id: layer.transaction_id,
-                is_response: layer.is_response,
-                question_count: layer.question_count,
-                answer_count: layer.answer_count,
-            },
-        }
-    }
-}
-```
+Update [`LayerView` and `LayerView::from_layer`](../../crates/fireshark-mcp/src/model.rs). Verify the returned JSON against the advertised schema, including how optional values appear. Keep request and response types in the MCP crate.
 
 ### Step 10: Update the filter field registry
 
-Edit `crates/fireshark-filter/src/evaluate.rs` -- add DNS fields to `resolve_layer_field()`:
-
-```rust
-fn resolve_layer_field(field: &str, decoded: &DecodedFrame) -> Option<FieldValue> {
-    for layer in decoded.packet().layers() {
-        match (field, layer) {
-            // ... existing arms ...
-
-            // DNS
-            ("dns.id", Layer::Dns(l)) => return Some(FieldValue::Integer(u64::from(l.transaction_id))),
-            ("dns.qr", Layer::Dns(l)) => return Some(FieldValue::Bool(l.is_response)),
-            ("dns.count.queries", Layer::Dns(l)) => return Some(FieldValue::Integer(u64::from(l.question_count))),
-            ("dns.count.answers", Layer::Dns(l)) => return Some(FieldValue::Integer(u64::from(l.answer_count))),
-
-            _ => {}
-        }
-    }
-    None
-}
-```
-
-Also add DNS to the `has_protocol` function and the `Protocol` enum in `crates/fireshark-filter/src/ast.rs`.
+Follow the [field walkthrough](#6-how-to-add-a-new-filter-field) for both the layer lookup and the public name in `fireshark-filter/src/fields.rs`. The DNS question and answer counts are `dns.qcount` and `dns.acount`. Add protocol presence separately.
 
 ### Step 11: Run the gate
 
@@ -425,8 +214,8 @@ Fireshark has two analysis backends: a native Rust pipeline and an optional tsha
 
 ### Add a native dissector when:
 
-- **The protocol needs typed fields for audit heuristics.** The security audit engine (`fireshark-backend/src/audit.rs`) pattern-matches on typed `Layer` fields. For example, scan detection inspects `TcpLayer.flags`, and DNS tunneling detection inspects `DnsLayer` payload sizes. If your protocol has security-relevant patterns, those patterns need typed fields to be detectable.
-- **The protocol needs typed fields for filter evaluation.** The display filter evaluator (`fireshark-filter/src/evaluate.rs`) resolves field names like `tcp.flags.syn` against concrete `Layer` variants. If users need to filter on specific fields of your protocol, those fields must exist as struct members.
+- **The protocol needs typed fields for audit heuristics.** The security audit engine (`fireshark-backend/src/audit.rs`) pattern-matches on typed `Layer` fields. For example, scan detection inspects `TcpLayer.flags`, and DNS tunneling detection inspects query names and TXT query counts. If your protocol has security-relevant patterns, those patterns need typed fields to be detectable.
+- **The protocol needs typed fields for filter evaluation.** The field resolver (`fireshark-filter/src/fields.rs`) resolves field names like `tcp.flags.syn` against concrete `Layer` variants. If users need to filter on specific fields of your protocol, those fields must exist as struct members.
 - **The protocol needs typed fields for MCP tool results.** The MCP server returns structured JSON with per-field data (`LayerView` in `fireshark-mcp/src/model.rs`). An LLM client expects typed, named fields -- not opaque strings.
 - **The protocol participates in stream tracking.** `StreamTracker` extracts 5-tuples from typed `Ipv4Layer`/`Ipv6Layer` + `TcpLayer`/`UdpLayer` fields. Any protocol that needs conversation tracking must have native layers.
 - **The protocol needs per-layer byte spans for hex dump coloring.** `LayerSpan` records are produced during native dissection. tshark cannot provide this data.
@@ -439,53 +228,47 @@ Fireshark has two analysis backends: a native Rust pipeline and an optional tsha
 
 ### The BackendCapture abstraction
 
-The `BackendCapture` trait in `fireshark-backend` provides a common interface for both backends. CLI commands (`summary`, `stats`) and MCP tools that only need `PacketSummary` data work with either backend transparently. Commands that require full `DecodedFrame` access (`detail`, `follow`, `audit`, `issues`) require the native backend and will return an error if invoked with `--backend tshark`.
+[`BackendCapture`](../../crates/fireshark-backend/src/capture.rs) is a struct. `BackendKind` selects the adapter. The CLI supports `--backend tshark` for unfiltered `summary`, `stats` and `diff`. Native decoded frames supply filters, `detail`, `issues`, `audit`, `search` and ordinary `follow`.
 
-This means: when you add a new CLI command or MCP tool, decide whether it needs typed layer access or just summary-level data. If summary-level, wire it through `BackendCapture` so it works with both backends. If it needs typed layers, require the native backend.
+[MCP sessions](../../crates/fireshark-mcp/src/server.rs) use `AnalyzedCapture`. Omit `backend` in `open_capture` or pass `"native"`. A request for `"tshark"` fails. TShark can still supply TCP reassembly and certificates on demand through `get_stream_payload` and `get_certificates`. The CLI equivalents are `follow --payload`, `follow --http` and `certificates`. Both reassembly flags imply TShark, accept explicit `--backend tshark` and reject `--backend native`.
+
+---
 
 ## 6. How to Add a New Filter Field
 
-The filter system works in three layers: **lexer** (tokenizes the string), **parser** (builds an AST), and **evaluator** (resolves fields against decoded frames).
-
 ### Adding a field to an existing protocol
 
-If you are adding a new field for an already-supported protocol (e.g., `tcp.checksum`), you only need to edit one function.
+Trace `dns.answer` from the decoded layer to a command a user can run.
 
-Edit `crates/fireshark-filter/src/evaluate.rs`, inside `resolve_layer_field()`:
+1. In [`fields.rs`](../../crates/fireshark-filter/src/fields.rs), add the field to `resolve_layer_field`. Use `resolve_field` directly for a frame or stream property. Return `None` if the data is unavailable. A missing DNS layer has no `dns.answer` value. A decoded DNS query with no answers has the value `false`.
+2. Register the exact spelling in `KNOWN_FIELDS` in the same file. [`compile_known`](../../crates/fireshark-filter/src/lib.rs) checks names when a user enters a filter. A match arm alone leaves a valid expression looking like a typo. Plain `compile` parses without that check.
+3. Check historical replay. A new field on a layer v1.0.2 already decoded may give an old filter a new meaning. Review `ADDED_AFTER_V1_0_2`, `compile_v1_0_2` and [public API tests](../../crates/fireshark-filter/tests/public_api.rs). Preserve the old result for saved cases and test both readers.
+4. Test a match, a nonmatch, a missing layer and a misspelled name. Update the [user field table](user.md#display-filters) and the [crate reference](../../crates/fireshark-filter/README.md#supported-fields).
+
+The DNS resolver checks the decoded answer list. `dns.acount` reads the count advertised in the header. A damaged record can leave the two observations different.
 
 ```rust
-("tcp.checksum", Layer::Tcp(l)) => {
-    return Some(FieldValue::Integer(u64::from(l.checksum)));
+("dns.answer", Layer::Dns(l)) => {
+    return Some(FieldValue::Bool(!l.answers.is_empty()));
 }
 ```
 
-The match pattern is `(field_name_string, Layer::Variant(l))`. The field name string (e.g., `"tcp.checksum"`) is what users type in filter expressions.
+Run these commands from the repository root. The synthetic [DNS recording](../../fixtures/smoke/dns-records.pcap) has one matching frame, number 1. Its question requests an A record and its decoded answer list is nonempty.
 
-Return types:
-- `FieldValue::Integer(u64)` -- for numeric fields (ports, lengths, counters, flags as integers)
-- `FieldValue::Address(IpAddr)` -- for IP address fields (supports `==`, `!=`, CIDR matching)
-- `FieldValue::Bool(bool)` -- for boolean fields (supports bare-field truthiness, `== true`/`== false`)
-- `FieldValue::PortPair(u16, u16)` -- for dual-port fields like `tcp.port` (matches if either port matches)
-- `FieldValue::Str(String)` -- for string-typed fields (supports `contains` and `matches` operators)
+```sh
+cargo run --locked -p fireshark-cli -- summary fixtures/smoke/dns-records.pcap -f 'dns.answer and dns.qtype == 1' --json
+cargo test --locked -p fireshark-filter dns_answer_bare_field
+```
+
+Changing `dns.answer` to `dns.answr` must produce an unknown-field error. Name checking does not guarantee type checking. For example, `dns.qtype == "A"` parses but returns no rows on this fixture. Use the numeric type code `1`. For operator behavior see [`evaluate.rs`](../../crates/fireshark-filter/src/evaluate.rs), which also implements bare fields and protocol presence.
 
 ### String-typed fields
 
-v0.7 added string filter operators (`contains` for case-insensitive substring, `matches` for regex) and string-typed fields. When adding a new string-typed field:
+Match the existing `FieldValue` variants. Integers use `u64`, addresses use `IpAddr`, MAC addresses use `[u8; 6]` and dual-port fields use `PortPair`. `Str` borrows the text from the layer. An absent query name stays unavailable.
 
-1. Return `FieldValue::Str(string_value)` from the match arm in `resolve_layer_field()`
-2. The `contains` and `matches` operators automatically work on any `FieldValue` type via string conversion, but returning `FieldValue::Str` gives the most natural behavior
-
-Current string-typed fields: `dns.qname`, `tls.sni`, `http.method`, `http.uri`, `http.host`, `http.content_type`
-
-Example:
 ```rust
 ("dns.qname", Layer::Dns(l)) => {
-    return Some(FieldValue::Str(l.query_name.clone()));
-}
-("tls.sni", Layer::TlsClientHello(l)) => {
-    if let Some(sni) = &l.server_name {
-        return Some(FieldValue::Str(sni.clone()));
-    }
+    return l.query_name.as_deref().map(FieldValue::Str);
 }
 ```
 
@@ -497,7 +280,7 @@ If you are adding filter support for a completely new protocol:
 2. Add a token and keyword mapping in `crates/fireshark-filter/src/lexer.rs`
 3. Add the token-to-protocol mapping in the parser at `crates/fireshark-filter/src/parser.rs`
 4. Add the `matches!` arm in `has_protocol()` in `crates/fireshark-filter/src/evaluate.rs`
-5. Add field arms in `resolve_layer_field()` as described above
+5. Resolve and register the individual fields as described above.
 
 ---
 
@@ -507,86 +290,23 @@ The CLI uses [clap](https://docs.rs/clap) with derive macros. Commands are defin
 
 ### Step 1: Add the subcommand variant
 
-Edit `crates/fireshark-cli/src/main.rs`:
-
-```rust
-#[derive(Debug, Subcommand)]
-enum Command {
-    Summary { /* ... */ },
-    Detail { /* ... */ },
-    // Add your command
-    Stats {
-        path: PathBuf,
-    },
-}
-```
+Read the public `Command` variants in [main.rs](../../crates/fireshark-cli/src/main.rs). Define the arguments, document defaults and inspect `fireshark <command> --help`. Reserve hidden commands for internal callers such as the Mac viewer.
 
 ### Step 2: Create the implementation module
 
-Create `crates/fireshark-cli/src/stats.rs`:
-
-```rust
-use std::path::Path;
-use fireshark_core::Pipeline;
-use fireshark_dissectors::decode_packet;
-use fireshark_file::CaptureReader;
-
-pub fn run(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    let reader = CaptureReader::open(path)?;
-    for decoded in Pipeline::new(reader, decode_packet) {
-        let decoded = decoded?;
-        // ... your logic ...
-    }
-    Ok(())
-}
-```
+Use [summary.rs](../../crates/fireshark-cli/src/summary.rs) as an example of a streaming command. Reuse shared logic in `fireshark-backend` for analysis that also serves MCP. When iterating a capture, use one `CaptureDecoder` for the whole file so its link types and split TLS hellos are respected.
 
 ### Step 3: Wire it up in main
 
-```rust
-mod stats;
-
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let cli = Cli::parse();
-    match cli.command {
-        Command::Summary { path, filter } => summary::run(&path, filter.as_deref())?,
-        Command::Detail { path, packet } => detail::run(&path, packet)?,
-        Command::Stats { path } => stats::run(&path)?,
-    }
-    Ok(())
-}
-```
+Declare the module and dispatch the new variant in `run()`. Choose the [backend behavior](#the-backendcapture-abstraction) explicitly. Check invalid argument combinations and error reporting. Update the [parity matrix](../references/feature-parity.md).
 
 ### Step 4: Add an integration test
 
-Create `crates/fireshark-cli/tests/stats_command.rs`:
-
-```rust
-mod support;
-
-use assert_cmd::Command;
-use predicates::str::contains;
-
-#[test]
-fn stats_command_runs_successfully() {
-    let fixture = support::repo_root().join("fixtures/smoke/minimal.pcap");
-
-    let mut cmd = Command::cargo_bin("fireshark").unwrap();
-    cmd.arg("stats").arg(&fixture);
-    cmd.assert().success();
-}
-```
-
-The `support::repo_root()` helper locates the workspace root from `CARGO_MANIFEST_DIR`, so tests work regardless of the working directory.
+Use the [stats tests](../../crates/fireshark-cli/tests/stats_command.rs) as a template. The `support::repo_root()` helper locates fixtures from `CARGO_MANIFEST_DIR`. Check exit status, standard output and diagnostics separately.
 
 ### JSON Output (`--json` Flag)
 
-Commands that support `--json` output JSONL (one JSON object per line, no ANSI color codes). When adding a new command that produces tabular or structured output, follow this pattern:
-
-1. Add a `--json` flag to the clap struct for the command.
-2. When `--json` is set, serialize each output record as a single JSON line using `serde_json::to_string()` and print it to stdout.
-3. Do not emit ANSI color codes in JSON mode.
-4. Commands that currently support `--json`: `summary`, `stats`, `issues`, `audit`.
+Decide whether the result is one object (as in `stats`) or a sequence of JSON lines (as in `summary`). Keep diagnostics on stderr and color codes out of machine output. For an example of preserving old readers and distinguishing an unavailable value from zero, see [Reading stats JSON](user.md#reading-stats-json).
 
 ---
 
@@ -602,16 +322,7 @@ Unit tests live alongside the code they test (in `#[cfg(test)] mod tests` blocks
 - **Timestamp formatting** -- ISO 8601 output correctness
 - **Hex dump rendering** -- layout, colorization, multi-row handling
 
-All dissector tests use `include_bytes!` to load fixtures:
-
-```rust
-#[test]
-fn parses_tcp_syn() {
-    let bytes = include_bytes!("../../../fixtures/bytes/tcp_syn.bin");
-    let layer = parse(bytes, 0).unwrap();
-    // ... assertions ...
-}
-```
+Use `include_bytes!` for small byte fixtures and pass the full frame to `decode_packet` as shown in the [dissector test pattern](tester.md#dissector-test-pattern). The unit parser for an individual layer expects only the corresponding payload.
 
 ### Integration tests
 
@@ -625,56 +336,23 @@ cmd.assert()
     .stdout(contains("TCP"));
 ```
 
-Current integration test files:
-- `summary_command.rs` -- pcap/pcapng summary output
-- `detail_command.rs` -- layer tree, hex dump, decode issues
-- `filter_command.rs` -- display filter with the summary command
-- `follow_command.rs` -- follow stream output
-- `stats_command.rs` -- capture statistics output
-- `issues_command.rs` -- decode issue listing
-- `audit_command.rs` -- security audit output
-- `fuzz_regression.rs` -- regression tests from fuzz findings
+See the [CLI integration tests](../../crates/fireshark-cli/tests/) for the current command inventory, fixtures and helpers.
 
 ### Creating fixture files
 
-**Binary fixtures** (`fixtures/bytes/`): raw Ethernet frame bytes. One file per test scenario. Create them by:
-
-1. **Capture real traffic**: `tcpdump -c 1 -w capture.pcap <filter>`, then extract raw frame bytes
-2. **Construct by hand**: write the hex bytes directly. For example, a minimal Ethernet + IPv4 + TCP SYN is 54 bytes.
+**Binary fixtures** in [fixtures/bytes](../../fixtures/bytes/) are handcrafted. Use synthetic data with known expected fields. For example, an Ethernet frame with a minimal IPv4 header and TCP SYN header is 54 bytes. See the [fixture guide](../../fixtures/README.md).
 
 Naming convention: `<link>_<network>_<transport>[_variant].bin`
 - `ethernet_ipv4_tcp.bin`
 - `ethernet_ipv6_icmp.bin`
-- `tcp_syn_ack.bin` (transport-only, for dissector tests that skip lower layers)
+- `tcp_syn_ack.bin` (an Ethernet frame that includes a TCP SYN-ACK)
 - `ipv4_fragment_first.bin`
 
 **Smoke fixtures** (`fixtures/smoke/`): complete pcap or pcapng files with one or more packets. Used for CLI integration tests.
 
 ### Fuzz testing
 
-Three fuzz targets exist in `fuzz/fuzz_targets/`:
-
-| Target | What it feeds | Goal |
-|---|---|---|
-| `fuzz_decode_packet` | Arbitrary bytes as a raw Ethernet frame through `decode_packet()` | No panics on any input |
-| `fuzz_capture_reader` | Arbitrary bytes as a pcap file through `CaptureReader` | No panics on any input |
-| `fuzz_quic_hello` | Arbitrary bytes, encrypted as the first packets of QUIC clients, through `CaptureDecoder` | No panics on any input |
-
-Run fuzz testing:
-
-```bash
-# Install cargo-fuzz if not present
-cargo install cargo-fuzz
-
-# Run a fuzz target (runs until you Ctrl+C)
-cd fuzz
-cargo fuzz run fuzz_decode_packet
-
-# Run with a time limit
-cargo fuzz run fuzz_decode_packet -- -max_total_time=300
-```
-
-If a fuzz target finds a crash, it saves the reproducer in `fuzz/artifacts/`. Add a regression test for it.
+The [fuzz manifest](../../fuzz/Cargo.toml) declares the target binaries. Follow the [replay guide](../../fuzz/README.md#scheduled-regression-replay) to exercise reviewed inputs and retain privacy-safe regression cases. The separate scheduled workflow records failures and skips.
 
 ### The `just check` workflow
 
@@ -734,7 +412,7 @@ let frame = Frame::builder()
     .timestamp(packet.timestamp)
     .data(packet.data.into_owned())
     .protocol("UNKNOWN")
-    .build();
+    .build()?;
 ```
 
 - `captured_len` defaults to `data.len()` if not set
@@ -744,27 +422,7 @@ let frame = Frame::builder()
 
 ### The Pipeline iterator pattern
 
-`Pipeline` is a generic iterator adapter that pairs frame sources with decoder functions:
-
-```rust
-pub struct Pipeline<I, D> {
-    frames: I,       // Iterator yielding Result<Frame, FrameError>
-    decoder: D,      // Fn(&[u8]) -> Result<Packet, DecodeError>
-}
-```
-
-Usage:
-
-```rust
-let reader = CaptureReader::open(path)?;
-for result in Pipeline::new(reader, decode_packet) {
-    let decoded: DecodedFrame = result?;
-    let summary = decoded.summary();
-    // ...
-}
-```
-
-The `Pipeline` adapts any `Iterator<Item = Result<Frame, E>>` -- you can feed it a `CaptureReader`, a `Vec<Result<Frame, ...>>`, or any custom source. The decoder function is a plain `Fn(&[u8]) -> Result<Packet, DecodeError>`, not a trait object.
+[`Pipeline`](../../crates/fireshark-core/src/pipeline.rs) pairs a frame iterator with a `FrameDecoder`. For full capture frames, pass `CaptureDecoder::default()`. For Ethernet-only byte fixtures, `decode_packet` is sufficient.
 
 ### The TrackingPipeline / StreamTracker pattern
 
@@ -772,7 +430,7 @@ The `Pipeline` adapts any `Iterator<Item = Result<Frame, E>>` -- you can feed it
 
 ```rust
 let reader = CaptureReader::open(path)?;
-let mut pipeline = TrackingPipeline::new(reader, decode_packet);
+let mut pipeline = TrackingPipeline::new(reader, CaptureDecoder::default());
 
 for result in pipeline.by_ref() {
     let decoded: DecodedFrame = result?;
@@ -788,7 +446,7 @@ for meta in tracker.streams() {
 
 `StreamKey` normalizes both directions of a conversation: the "lower" `(addr, port)` pair is always first. This means `(A:80 -> B:12345)` and `(B:12345 -> A:80)` produce the same key. The protocol number (6=TCP, 17=UDP) is part of the key.
 
-Use `TrackingPipeline` when you need stream IDs (follow command, stats with stream count, MCP stream tools). Use plain `Pipeline` when you do not need stream tracking (simple summary listing).
+Native `summary` uses `TrackingPipeline` to support stream filters. Use `Pipeline` for consumers that do not need stream IDs.
 
 ### The color / protocol_color pattern
 
@@ -801,7 +459,7 @@ The `color` module in `fireshark-cli` maps protocol names to ANSI colors (Wiresh
 | ARP | Yellow |
 | ICMP | Cyan |
 | DNS | Magenta |
-| TLS | BrightGreen |
+| TLS, QUIC | BrightGreen |
 | HTTP | BrightCyan |
 | Ethernet, 802.11, SLL, IPv4, IPv6 | White |
 | Unknown / other | Red |
@@ -831,23 +489,7 @@ This was the root cause of `fireshark-o5h`, where `native_and_tshark_agree_on_fu
 
 ### The filter evaluate pattern
 
-The filter evaluator in `crates/fireshark-filter/src/evaluate.rs` resolves field names against decoded frames using a flat match table:
-
-```rust
-fn resolve_layer_field(field: &str, decoded: &DecodedFrame) -> Option<FieldValue> {
-    for layer in decoded.packet().layers() {
-        match (field, layer) {
-            ("ip.src", Layer::Ipv4(l)) => return Some(FieldValue::Address(IpAddr::V4(l.source))),
-            ("tcp.srcport", Layer::Tcp(l)) => return Some(FieldValue::Integer(u64::from(l.source_port))),
-            // ... all other fields ...
-            _ => {}
-        }
-    }
-    None
-}
-```
-
-This iterates over all layers, matching `(field_string, Layer_variant)` tuples. The first match wins. This pattern is intentionally flat -- no registry trait, no dynamic dispatch. Adding a field means adding one match arm.
+[`fields.rs`](../../crates/fireshark-filter/src/fields.rs) resolves values from typed layers and declares the accepted field names. Follow the [field walkthrough](#6-how-to-add-a-new-filter-field) for tests and saved-filter compatibility.
 
 ### The LayerSpan / hex dump pattern
 
@@ -868,4 +510,4 @@ Spans are searched in reverse order so the innermost (most specific) layer wins 
 
 ---
 
-**Version:** 1.0.3 | **Last updated:** 2026-12-26 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Release baseline:** 1.0.3 | **Checkout guide updated:** 2026-12-30 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
