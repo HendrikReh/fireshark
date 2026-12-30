@@ -40,9 +40,10 @@ cargo build --locked --workspace
 
 ```bash
 just check   # runs fmt-check, clippy, and all tests in sequence
+just docs-check
 ```
 
-This checks the Rust workspace. The [PR workflow](devops.md#verification-commands) also exercises mocked packaging, Swift and TShark. This guide describes the checkout. Consult [unreleased changes](../../CHANGELOG.md#unreleased) when working from a downloaded release.
+These commands check the Rust workspace and its documentation. The [PR workflow](devops.md#verification-commands) also exercises mocked packaging, Swift and TShark. This guide describes the checkout. Consult [unreleased changes](../../CHANGELOG.md#unreleased) when working from a downloaded release.
 
 ### First run
 
@@ -68,6 +69,7 @@ Use `just --list` for the current inventory, including the Mac build and both Sw
 | `just clippy` | `cargo clippy --workspace --all-targets -- -D warnings` |
 | `just fmt` | `cargo fmt --all` |
 | `just fmt-check` | `cargo fmt --all -- --check` |
+| `just docs-check` | Check links, reference inventories and selected [offline examples](devops.md#documentation-checks) |
 | `just summary [file]` | Quick run of the summary command (defaults to `fixtures/smoke/minimal.pcap`) |
 
 ---
@@ -181,7 +183,7 @@ cargo test --locked -p fireshark-dissectors --test dns
 
 Add a branch in [`render_layer`](../../crates/fireshark-cli/src/render.rs) for human-readable detail. Add the same layer to [`layer_fields`](../../crates/fireshark-cli/src/fields.rs) for JSON and the Mac viewer. Compare the output on the same frame.
 
-```sh
+```sh docs-check
 cargo run --locked -p fireshark-cli -- detail fixtures/smoke/dns-records.pcap 1
 cargo run --locked -p fireshark-cli -- detail fixtures/smoke/dns-records.pcap 1 --json
 ```
@@ -255,12 +257,19 @@ The DNS resolver checks the decoded answer list. `dns.acount` reads the count ad
 
 Run these commands from the repository root. The synthetic [DNS recording](../../fixtures/smoke/dns-records.pcap) has one matching frame, number 1. Its question requests an A record and its decoded answer list is nonempty.
 
-```sh
+```sh docs-check
 cargo run --locked -p fireshark-cli -- summary fixtures/smoke/dns-records.pcap -f 'dns.answer and dns.qtype == 1' --json
+```
+
+```sh
 cargo test --locked -p fireshark-filter dns_answer_bare_field
 ```
 
 Changing `dns.answer` to `dns.answr` must produce an unknown-field error. Name checking does not guarantee type checking. For example, `dns.qtype == "A"` parses but returns no rows on this fixture. Use the numeric type code `1`. For operator behavior see [`evaluate.rs`](../../crates/fireshark-filter/src/evaluate.rs), which also implements bare fields and protocol presence.
+
+```sh docs-check
+cargo run --locked -p fireshark-cli -- summary fixtures/smoke/dns-records.pcap -f 'dns.qtype == "A"' --json
+```
 
 ### String-typed fields
 

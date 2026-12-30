@@ -379,7 +379,7 @@ them. Try it with the [synthetic example](../../fixtures/smoke/services.pcap).
 The [Mac app](../../apps/Fireshark/README.md#see-the-services) shows the same groups
 with time bars.
 
-```bash
+```bash docs-check
 fireshark services fixtures/smoke/services.pcap
 fireshark services fixtures/smoke/services.pcap --failures
 fireshark services fixtures/smoke/services.pcap --name api.example -f "tcp.port == 8443"
@@ -438,7 +438,7 @@ in the second one. Use it after an app update, or when something worked yesterda
 does not today. Try it with two [synthetic](../../fixtures/smoke/changes-before.pcapng)
 [recordings](../../fixtures/smoke/changes-after.pcapng).
 
-```bash
+```bash docs-check
 fireshark changes fixtures/smoke/changes-before.pcapng fixtures/smoke/changes-after.pcapng
 ```
 
@@ -520,7 +520,7 @@ servers that an app contacts rarely.
 Use an existing Apple pcapng trace. The [synthetic example](../../fixtures/smoke/apple-history.pcapng)
 works offline without a system extension or capture permissions.
 
-```bash
+```bash docs-check
 fireshark history fixtures/smoke/apple-history.pcapng
 fireshark history fixtures/smoke/apple-history.pcapng --app Trace --role effective
 fireshark history fixtures/smoke/apple-history.pcapng --process TraceHelper --json
@@ -585,6 +585,13 @@ Give the recipient both files through a trusted channel.
 ```bash
 fireshark case export capture.pcapng case.json --profile security --filter 'tcp and port 443'
 fireshark case verify capture.pcapng case.json
+```
+
+To try verification offline, replay the synthetic QUIC case exported by
+v1.0.3. The JSON result should report `"verified": true`.
+
+```sh docs-check
+fireshark case verify fixtures/smoke/quic.pcapng fixtures/smoke/quic-v1.0.3.json
 ```
 
 Export refuses to overwrite an existing path. The default profile runs all
@@ -942,7 +949,7 @@ their keys follow from the packet itself, so everyone on the way can read them.
 Fireshark decrypts them for the TLS hello with the server name. All later packets
 have secret keys and stay encrypted.
 
-```bash
+```bash docs-check
 fireshark summary fixtures/smoke/quic.pcapng -f 'tls.sni == "split.example"'
 fireshark detail fixtures/smoke/quic.pcapng 12
 ```
@@ -1318,8 +1325,8 @@ fireshark summary capture.pcap -f "dns.qtype == 1"
 
 From the repository root, select the response with a decoded answer and an A question in the [synthetic DNS example](../../fixtures/smoke/build_dns.py). Only frame 1 matches.
 
-```sh
-fireshark summary fixtures/smoke/dns-records.pcap -f 'dns.answer and dns.qtype == 1'
+```sh docs-check
+fireshark summary fixtures/smoke/dns-records.pcap -f 'dns.answer and dns.qtype == 1' --json
 ```
 
 ### Filter by Subnet

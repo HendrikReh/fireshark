@@ -16,7 +16,7 @@ The [pull request workflow](../../.github/workflows/ci.yml) runs four independen
 
 | Check | Runner | What must pass |
 |-------|--------|----------------|
-| Native Rust and mocked packaging | macOS | Formatting, Clippy, workspace tests without TShark and both Python packaging suites |
+| Native Rust and mocked packaging | macOS | Formatting, Clippy, workspace tests without TShark, documentation and both Python packaging suites |
 | Mac viewer | Apple silicon, macOS 26 | Build the app with its decoder and run the Swift viewer tests |
 | Swift MCP offline investigation | Apple silicon, macOS 26 | Run the official Swift client against the local Rust server using a synthetic capture and verify monitoring is denied |
 | TShark differential tests | Ubuntu 24.04 | Install TShark, log its path and version and compare native results with TShark |
@@ -35,9 +35,32 @@ Run these commands from the repository root on a machine without TShark. Clippy 
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace -- --show-output
+just docs-check
 python3 -B scripts/test_macos_release.py
 python3 -B scripts/test_distribute_macos.py
 ```
+
+### Documentation Checks
+
+Run `just docs-check` from the repository root with Python 3.11 or later.
+On a new machine, build the locked workspace once to populate the Cargo
+cache. The [checker](../../scripts/check_docs.py) works offline. CI runs
+the recipe's commands in the native job after the workspace tests.
+
+- Check relative links, images and heading fragments in tracked Markdown
+  and new guides that Git does not ignore. External URLs are skipped.
+  Diagnostics include the document path and line number.
+- Compare the [command and tool tables](../references/feature-parity.md#command-reference)
+  with CLI help and MCP `tools/list`, the [field tables](user.md#supported-fields)
+  with `KNOWN_FIELDS`, and the [crate graph](../../crates/README.md#dependency-layers)
+  and [fuzz targets](../../fuzz/README.md#layout) with Cargo metadata. To inspect
+  the generated names, run `python3 -B scripts/check_docs.py --inventory`.
+- Run shell examples whose opening fence says `sh docs-check` or
+  `bash docs-check`. Put one command per line, with the input first.
+  The checker passes parsed arguments directly to the local CLI. It accepts
+  only reviewed synthetic inputs, commands and options. Add new examples to
+  the allowlist and [tests](../../scripts/test_check_docs.py) together.
+  No shell, recording permission, TShark or running MCP server is needed.
 
 ### Swift Checks
 
@@ -70,6 +93,7 @@ For local Rust development, [`just`](https://github.com/casey/just) provides the
 | `just clippy` | `cargo clippy --workspace --all-targets -- -D warnings` |
 | `just test` | `cargo test --workspace` |
 | `just check` | Run `fmt-check`, `clippy` and `test` in sequence |
+| `just docs-check` | Validate documentation with offline binaries and synthetic fixtures |
 
 ## Fuzz Testing
 

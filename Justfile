@@ -20,6 +20,12 @@ test:
 
 check: fmt-check clippy test
 
+# Uses only the locked dependency cache and local synthetic captures.
+docs-check:
+    cargo build --locked --offline -p fireshark-cli -p fireshark-mcp
+    python3 -B scripts/test_check_docs.py
+    python3 -B scripts/check_docs.py
+
 # Build a local macOS app with the native offline decoder.
 viewer:
     bash scripts/build_viewer.sh
