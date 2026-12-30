@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use fireshark_core::{DecodeIssueKind, DecodedFrame, Frame, FrameDecoder, Packet, StreamTracker};
 use fireshark_dissectors::{CaptureDecodeError, CaptureDecoder};
+use fireshark_filter::catalog::FIELD_VERSION;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -67,6 +68,9 @@ pub struct CaseManifest {
     pub schema_version: u32,
     pub tool_version: String,
     pub rules_version: String,
+    /// Present only when the query needs versioned filter field semantics.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field_version: Option<u32>,
     pub rules: Vec<String>,
     pub source_sha256: String,
     pub source_bytes: u64,
@@ -284,10 +288,7 @@ fn before_added_links<'a>(
 
 impl CaseManifest {
     pub fn export(capture: &AnalyzedCapture, query: CaseQuery) -> Result<Self, CaseError> {
-        if let Some(filter) = &query.filter {
-            fireshark_filter::compile_known(filter)?;
-        }
-        Self::build(capture, query, RULES_VERSION)
+        Self::build(capture, query, RULES_VERSION, Some(FIELD_VERSION))
     }
 
     /// Verification also accepts the unknown filter fields that older versions saved.
@@ -295,6 +296,7 @@ impl CaseManifest {
         capture: &AnalyzedCapture,
         query: CaseQuery,
         rules_version: &str,
+        field_version: Option<u32>,
     ) -> Result<Self, CaseError> {
         let source = capture.source.as_ref().ok_or(CaseError::MissingSource)?;
         if let Some(profile) = &query.profile
@@ -311,7 +313,10 @@ impl CaseManifest {
             Some(filter) if rule_set < RuleSet::Current => {
                 Some(fireshark_filter::compile_v1_0_2(filter)?)
             }
-            Some(filter) => Some(fireshark_filter::compile(filter)?),
+            Some(filter) if field_version.is_none() => {
+                Some(fireshark_filter::compile_v1_0_3(filter)?)
+            }
+            Some(filter) => Some(fireshark_filter::compile_known(filter)?),
             None => None,
         };
         let mut frames = Vec::with_capacity(capture.packet_count() + capture.decode_failures.len());
@@ -399,6 +404,13 @@ impl CaseManifest {
             schema_version: SCHEMA_VERSION,
             tool_version: TOOL_VERSION.into(),
             rules_version: rules_version.into(),
+            // Recompute the marker during replay, rather than copying an
+            // unexpected version into the manifest we compare against.
+            field_version: field_version.and_then(|_| {
+                filter
+                    .as_ref()
+                    .and_then(fireshark_filter::required_field_version)
+            }),
             rules: rules.into_iter().map(String::from).collect(),
             source_sha256: source.sha256.clone(),
             source_bytes: source.bytes,
@@ -421,7 +433,12 @@ impl CaseManifest {
             (SCHEMA_VERSION, RULES_VERSION) => tool == TOOL_VERSION,
             _ => false,
         };
-        if !supported {
+        let supported_fields = match self.field_version {
+            None => true,
+            Some(FIELD_VERSION) => self.rules_version == RULES_VERSION,
+            Some(_) => false,
+        };
+        if !supported || !supported_fields {
             return Err(CaseError::Version);
         }
         let source = capture.source.as_ref().ok_or(CaseError::MissingSource)?;
@@ -451,7 +468,12 @@ impl CaseManifest {
             separate = before_joined_hellos(&checksums, &self.frames, &decoder)?;
             before_added_links(&separate, &self.frames)?
         };
-        let mut replay = Self::build(&input, self.query.clone(), &self.rules_version)?;
+        let mut replay = Self::build(
+            &input,
+            self.query.clone(),
+            &self.rules_version,
+            self.field_version,
+        )?;
         // Compare with the validated producer label while recomputing
         // all evidence, including the original rule set and source digest.
         replay.tool_version.clone_from(&self.tool_version);

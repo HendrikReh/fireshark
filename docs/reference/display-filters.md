@@ -169,7 +169,8 @@ different.
 | `tcp.ack` | integer | Acknowledgment number |
 | `tcp.window` | integer | Window size |
 | `tcp.hdr_len` | integer | Header length in bytes |
-| `tcp.urgent_pointer` | integer | Urgent pointer, meaningful if the URG flag is set |
+| `tcp.urgent_pointer` | integer | Urgent pointer, present only when URG is set |
+| `tcp.urgent_pointer.raw` | integer | Recorded 16 bits regardless of URG |
 | `tcp.flags` | integer | All 12 flag bits, for use with `&` (FIN=0x01, SYN=0x02, RST=0x04, PSH=0x08, ACK=0x10, URG=0x20, ECE=0x40, CWR=0x80, AE=0x100) |
 | `tcp.flags.syn` | boolean | SYN flag |
 | `tcp.flags.ack` | boolean | ACK flag |
@@ -180,6 +181,20 @@ different.
 | `tcp.flags.ece` | boolean | ECE flag |
 | `tcp.flags.cwr` | boolean | CWR flag |
 | `tcp.stream` | integer | TCP stream ID (conversation number, assigned by `TrackingPipeline`) |
+
+Frames 23 and 24 in this recording both carry the value 5. Only frame 23 sets URG.
+The first command finds frame 23. The second finds both frames.
+
+```sh docs-check
+fireshark summary fixtures/smoke/icmp-details.pcap -f 'tcp.urgent_pointer == 5' --json
+fireshark summary fixtures/smoke/icmp-details.pcap -f 'tcp.urgent_pointer.raw == 5' --json
+```
+
+In frame 24 the interpreted pointer is absent, so even `tcp.urgent_pointer != 0`
+is false. Use `tcp and not tcp.flags.urg` to select TCP frames with URG clear.
+To reproduce a v1.0.3 filter manually, use `tcp.urgent_pointer.raw`.
+[Saved cases](../references/compatibility.md#verify-cases-and-rebuild-indexes)
+retain their original interpretation.
 
 **UDP fields:**
 

@@ -18,12 +18,11 @@ HANDOFF = "docs/guides/case-handoff.md"
 TUTORIAL = "docs/tutorials/first-investigation.md"
 FILTERS = "docs/reference/display-filters.md"
 DEVELOPER = "docs/development/contributing.md"
-FIELDS = "crates/fireshark-filter/src/fields.rs"
 
 
-def run(*command, stdin=""):
+def run(*command, stdin="", timeout=20):
     result = subprocess.run(command, cwd=ROOT, text=True, input=stdin,
-                            capture_output=True, timeout=20)
+                            capture_output=True, timeout=timeout)
     if result.returncode:
         raise ValueError(result.stderr.strip() or f"{command[0]} exited {result.returncode}")
     return result.stdout
@@ -62,11 +61,10 @@ def inventory():
         raise ValueError("incomplete fireshark-mcp tools/list response")
     tools = {t["name"] for t in result["tools"]}
 
-    # Until field discovery is public, restrict extraction to the registry itself.
-    registry = (ROOT / FIELDS).read_text().partition("const KNOWN_FIELDS:")[2]
-    fields = re.findall(r'^\s*"([\w.]+)",', registry.partition("];")[0], re.M)
-    if not fields or not commands:
-        raise ValueError(f"cannot extract {FIELDS} KNOWN_FIELDS or fireshark --help")
+    fields = run("cargo", "run", "--locked", "--offline", "--quiet", "-p",
+                 "fireshark-filter", "--example", "field_names", timeout=180).splitlines()
+    if not fields or len(set(fields)) != len(fields) or not commands:
+        raise ValueError("invalid field catalog or incomplete fireshark --help")
 
     cargo = ["cargo", "metadata", "--offline", "--locked", "--format-version", "1", "--no-deps"]
     metadata = json.loads(run(*cargo))
@@ -226,7 +224,8 @@ def check_links(root, docs):
 # Each tuple names all positional arguments. Nothing in a document can select
 # another executable, a recording, an export destination or a capture device.
 FIXTURES = {
-    "summary": [("dns-records.pcap",), ("quic.pcapng",), ("apple-history.pcapng",)],
+    "summary": [("dns-records.pcap",), ("quic.pcapng",), ("apple-history.pcapng",),
+                ("icmp-details.pcap",)],
     "detail": [("dns-records.pcap", "1"), ("quic.pcapng", "12"), ("apple-history.pcapng", "5")],
     "services": [("services.pcap",), ("apple-history.pcapng",)],
     "history": [("apple-history.pcapng",)],
@@ -273,6 +272,8 @@ def check_examples(docs):
         (DEVELOPER, "dns.answer"): "## 6. How to Add a New Filter Field",
         (DEVELOPER, "typed comparison"): "## 6. How to Add a New Filter Field",
         (USER, "dns.answer"): "### DNS A Record Queries",
+        (FILTERS, "tcp.urgent_pointer"): "### Supported Fields",
+        (FILTERS, "tcp.urgent_pointer.raw"): "### Supported Fields",
         (HANDOFF, "case verify"): "# Export and verify an offline case",
         (TUTORIAL, "Trace history"): "## Identify the process",
     }
@@ -294,7 +295,17 @@ def check_examples(docs):
                     if not json.loads(output)["verified"]:
                         raise ValueError("case did not verify")
                     expected.pop((path, "case verify"), None)
-                if args[:2] == ["summary", "fixtures/smoke/dns-records.pcap"]:
+                if args[:2] == ["summary", "fixtures/smoke/icmp-details.pcap"]:
+                    field = "tcp.urgent_pointer"
+                    if "tcp.urgent_pointer.raw == 5" in args:
+                        field += ".raw"
+                    elif "tcp.urgent_pointer == 5" not in args:
+                        raise ValueError("expected an urgent pointer comparison with 5")
+                    frames = [23, 24] if field.endswith(".raw") else [23]
+                    if [json.loads(row)["index"] for row in output.splitlines()] != frames:
+                        raise ValueError(f"expected {field} on frames {frames}")
+                    expected.pop((path, field), None)
+                elif args[:2] == ["summary", "fixtures/smoke/dns-records.pcap"]:
                     if 'dns.qtype == "A"' in args:
                         if output.strip():
                             raise ValueError("expected no matches for a string DNS type")

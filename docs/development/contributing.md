@@ -206,7 +206,7 @@ Update [`LayerView` and `LayerView::from_layer`](../../crates/fireshark-mcp/src/
 
 ### Step 10: Update the filter field registry
 
-Follow the [field walkthrough](#6-how-to-add-a-new-filter-field) for both the layer lookup and the public name in `fireshark-filter/src/fields.rs`. The DNS question and answer counts are `dns.qcount` and `dns.acount`. Add protocol presence separately.
+Follow the [field walkthrough](#6-how-to-add-a-new-filter-field) for both the catalog declaration and the layer lookup. The DNS question and answer counts are `dns.qcount` and `dns.acount`. Add protocol presence separately.
 
 ### Step 11: Run the gate
 
@@ -265,17 +265,15 @@ Fireshark has two analysis backends: a native Rust pipeline and an optional tsha
 
 Trace `dns.answer` from the decoded layer to a command a user can run.
 
-1. In [`fields.rs`](../../crates/fireshark-filter/src/fields.rs), add the field to `resolve_layer_field`. Use `resolve_field` directly for a frame or stream property. Return `None` if the data is unavailable. A missing DNS layer has no `dns.answer` value. A decoded DNS query with no answers has the value `false`.
-2. Register the exact spelling in `KNOWN_FIELDS` in the same file. [`compile_known`](../../crates/fireshark-filter/src/lib.rs) checks names when a user enters a filter. A match arm alone leaves a valid expression looking like a typo. Plain `compile` parses without that check.
-3. Check historical replay. A new field on a layer v1.0.2 already decoded may give an old filter a new meaning. Review `ADDED_AFTER_V1_0_2`, `compile_v1_0_2` and [public API tests](../../crates/fireshark-filter/tests/public_api.rs). Preserve the old result for saved cases and test both readers.
+1. Declare the spelling and a new permanent numeric ID in [`catalog.rs`](../../crates/fireshark-filter/src/catalog.rs). Never reuse an ID. Include the protocols, type, multiplicity, presence conditions, privacy class, first tagged release (`Unreleased` for new fields), index coverage, label and help. [`compile_known`](../../crates/fireshark-filter/src/lib.rs) checks names against the catalog. Plain `compile` parses without that check.
+2. Add the ID to the exhaustive match in [`resolve_field`](../../crates/fireshark-filter/src/fields.rs). Return `None` if the data is unavailable. A missing DNS layer has no `dns.answer` value. A decoded DNS query with no answers has the value `false`.
+3. Check historical replay. The introduction version keeps new fields absent in old cases. When a spelling changes meaning, preserve the old interpretation in `FieldId::historical` and review `required_field_version`. Test both current and saved filters in the [public API tests](../../crates/fireshark-filter/tests/public_api.rs) and [case tests](../../crates/fireshark-cli/tests/case_command.rs).
 4. Test a match, a nonmatch, a missing layer and a misspelled name. Update the [user field table](../reference/display-filters.md#display-filters) and the [crate reference](../../crates/fireshark-filter/README.md#supported-fields).
 
 The DNS resolver checks the decoded answer list. `dns.acount` reads the count advertised in the header. A damaged record can leave the two observations different.
 
 ```rust
-("dns.answer", Layer::Dns(l)) => {
-    return Some(FieldValue::Bool(!l.answers.is_empty()));
-}
+DnsAnswer => on!(Dns(l) => Some(FieldValue::Bool(!l.answers.is_empty()))),
 ```
 
 Run these commands from the repository root. The synthetic [DNS recording](../../fixtures/smoke/dns-records.pcap) has one matching frame, number 1. Its question requests an A record and its decoded answer list is nonempty.
@@ -299,9 +297,7 @@ cargo run --locked -p fireshark-cli -- summary fixtures/smoke/dns-records.pcap -
 Match the existing `FieldValue` variants. Integers use `u64`, addresses use `IpAddr`, MAC addresses use `[u8; 6]` and dual-port fields use `PortPair`. `Str` borrows the text from the layer. An absent query name stays unavailable.
 
 ```rust
-("dns.qname", Layer::Dns(l)) => {
-    return l.query_name.as_deref().map(FieldValue::Str);
-}
+DnsName => on!(Dns(l) => l.query_name.as_deref().map(FieldValue::Str)),
 ```
 
 ### Adding a new protocol to the filter system
@@ -524,7 +520,7 @@ This was the root cause of `fireshark-o5h`, where `native_and_tshark_agree_on_fu
 
 ### The filter evaluate pattern
 
-[`fields.rs`](../../crates/fireshark-filter/src/fields.rs) resolves values from typed layers and declares the accepted field names. Follow the [field walkthrough](#6-how-to-add-a-new-filter-field) for tests and saved-filter compatibility.
+[`catalog.rs`](../../crates/fireshark-filter/src/catalog.rs) declares accepted names and [`fields.rs`](../../crates/fireshark-filter/src/fields.rs) resolves values from typed layers. Follow the [field walkthrough](#6-how-to-add-a-new-filter-field) for tests and saved-filter compatibility.
 
 ### The LayerSpan / hex dump pattern
 

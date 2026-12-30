@@ -421,7 +421,7 @@ Follow the [command guide](../development/contributing.md#7-how-to-add-a-new-cli
 
 ### Adding a New Filter Field
 
-Add a typed resolver and the name in `KNOWN_FIELDS` in [`fields.rs`](../../crates/fireshark-filter/src/fields.rs). The [`dns.answer` walkthrough](../development/contributing.md#6-how-to-add-a-new-filter-field) covers unknown names, missing values, fixture testing and replay compatibility. `evaluate.rs` owns operator semantics and protocol presence.
+Declare a stable ID, name and metadata in [`catalog.rs`](../../crates/fireshark-filter/src/catalog.rs). The exhaustive match in [`fields.rs`](../../crates/fireshark-filter/src/fields.rs) requires a resolver for each ID. The [`dns.answer` walkthrough](../development/contributing.md#6-how-to-add-a-new-filter-field) covers unknown names, missing values, fixture testing and replay compatibility. `evaluate.rs` owns operator semantics and protocol presence.
 
 ## 7. Cross-Cutting Concerns
 

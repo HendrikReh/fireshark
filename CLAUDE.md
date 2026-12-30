@@ -21,7 +21,7 @@ Fireshark is a library-first Rust packet analyzer. This checkout has 15 public C
 
 - `fixtures/bytes/` — handcrafted binary blobs used in unit tests
 - `fixtures/smoke/` — small pcap files for integration/CLI tests
-- [Developer guide](docs/development/contributing.md#6-how-to-add-a-new-filter-field) — resolve and register fields such as `dns.answer` in `crates/fireshark-filter/src/fields.rs`, then test evaluation and historical replay
+- [Developer guide](docs/development/contributing.md#6-how-to-add-a-new-filter-field) — declare fields such as `dns.answer` in `crates/fireshark-filter/src/catalog.rs`, resolve them in `fields.rs`, then test evaluation and historical replay
 
 ## Build & Verify
 

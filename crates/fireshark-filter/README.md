@@ -92,12 +92,23 @@ ones are an error.
 
 ## Supported Fields
 
+The [catalog](src/catalog.rs) maps each spelling to a permanent `FieldId`.
+Use `FieldId::from_name` and `definition()` for a single field, or iterate
+`catalog::FIELDS`. Each definition records its first tagged release, type,
+multiplicity, protocols, presence conditions, privacy class and index coverage.
+`value_type.operators()` lists the supported operators.
+
+Use `tcp.urgent_pointer.raw` to read the recorded bits regardless of URG.
+`tcp.urgent_pointer` is absent when URG is clear. For [saved cases](../../docs/references/compatibility.md#verify-cases-and-rebuild-indexes),
+`compile_v1_0_3` preserves the old raw behavior and `compile_v1_0_2` treats
+both names as unknown.
+
 | Category | Fields |
 |----------|--------|
 | Frame | `frame.len`, `frame.cap_len` |
 | IPv4 | `ip.src`, `ip.dst`, `ip.ttl`, `ip.id`, `ip.proto`, `ip.dscp`, `ip.ecn`, `ip.checksum`, `ip.flags.df`, `ip.flags.mf`, `ip.frag_offset` |
 | IPv6 | `ip.src`, `ip.dst` (dual-stack), `ipv6.hlim`, `ipv6.flow`, `ipv6.tc`, `ipv6.nxt` |
-| TCP | `tcp.srcport`, `tcp.dstport`, `tcp.port`, `tcp.seq`, `tcp.ack`, `tcp.window`, `tcp.hdr_len`, `tcp.urgent_pointer`, `tcp.flags`, `tcp.flags.{syn,ack,fin,rst,psh,urg,ece,cwr}`, `tcp.stream` |
+| TCP | `tcp.srcport`, `tcp.dstport`, `tcp.port`, `tcp.seq`, `tcp.ack`, `tcp.window`, `tcp.hdr_len`, `tcp.urgent_pointer`, `tcp.urgent_pointer.raw`, `tcp.flags`, `tcp.flags.{syn,ack,fin,rst,psh,urg,ece,cwr}`, `tcp.stream` |
 | UDP | `udp.srcport`, `udp.dstport`, `udp.port`, `udp.length`, `udp.stream` |
 | ICMP | `icmp.type`, `icmp.code` |
 | ARP | `arp.opcode`, `arp.spa`, `arp.tpa` |
@@ -117,7 +128,8 @@ input string -> lexer -> tokens -> parser -> AST -> evaluator(packet) -> bool
 - `ast.rs` — expression tree types
 - `lexer.rs` — tokenizer with IPv4/IPv6/CIDR disambiguation
 - `parser.rs` — recursive descent with correct operator precedence
-- [fields.rs](src/fields.rs) — `KNOWN_FIELDS` and value resolution
+- [catalog.rs](src/catalog.rs) — field IDs, names, metadata and historical interpretation
+- [fields.rs](src/fields.rs) — value resolution by field ID
 - [evaluate.rs](src/evaluate.rs) — protocol presence, comparisons and bare-field evaluation
 
 Use `compile_known` for user input. The [field walkthrough](../../docs/development/contributing.md#6-how-to-add-a-new-filter-field) covers registration, replay compatibility and a working DNS example.

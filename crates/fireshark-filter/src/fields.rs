@@ -13,361 +13,145 @@ pub(crate) enum FieldValue<'a> {
     Str(&'a str),
 }
 
-/// Resolve a named field to its value from a decoded frame.
-///
-/// Handles frame-level fields (`frame.len`, `frame.cap_len`), stream fields
-/// (`tcp.stream`, `udp.stream`), and delegates per-layer fields to
-/// [`resolve_layer_field`].
+/// The exhaustive match makes every new catalog entry supply a resolver.
 pub(crate) fn resolve_field<'a>(field: &str, decoded: &'a DecodedFrame) -> Option<FieldValue<'a>> {
-    match field {
-        "frame.len" => Some(FieldValue::Integer(decoded.frame().original_len() as u64)),
-        "frame.cap_len" => Some(FieldValue::Integer(decoded.frame().captured_len() as u64)),
-        "tcp.stream" => {
-            if decoded
-                .packet()
-                .layers()
-                .iter()
-                .any(|l| matches!(l, Layer::Tcp(_)))
-            {
-                decoded
-                    .stream_id()
-                    .map(|id| FieldValue::Integer(u64::from(id)))
-            } else {
-                None
+    use crate::catalog::FieldId::{self, *};
+
+    // Keep the first applicable layer's value, including absence. Searching
+    // further after a missing optional value would change filter semantics.
+    macro_rules! on {
+        ($($layer:ident($binding:tt) => $value:expr),+ $(,)?) => {{
+            for layer in decoded.packet().layers() {
+                $(if let Layer::$layer($binding) = layer {
+                    return $value;
+                })+
             }
+            None
+        }};
+    }
+
+    match FieldId::from_name(field)? {
+        FrameLen => Some(FieldValue::Integer(decoded.frame().original_len() as u64)),
+        FrameCapLen => Some(FieldValue::Integer(decoded.frame().captured_len() as u64)),
+        TcpStream => {
+            on!(Tcp(_) => decoded.stream_id().map(|id| FieldValue::Integer(u64::from(id))))
         }
-        "udp.stream" => {
-            if decoded
-                .packet()
-                .layers()
-                .iter()
-                .any(|l| matches!(l, Layer::Udp(_)))
-            {
-                decoded
-                    .stream_id()
-                    .map(|id| FieldValue::Integer(u64::from(id)))
-            } else {
-                None
-            }
+        UdpStream => {
+            on!(Udp(_) => decoded.stream_id().map(|id| FieldValue::Integer(u64::from(id))))
         }
-        _ => resolve_layer_field(field, decoded),
+
+        IpSrc => on!(
+            Ipv4(l) => Some(FieldValue::Address(IpAddr::V4(l.source))),
+            Ipv6(l) => Some(FieldValue::Address(IpAddr::V6(l.source))),
+        ),
+        IpDst => on!(
+            Ipv4(l) => Some(FieldValue::Address(IpAddr::V4(l.destination))),
+            Ipv6(l) => Some(FieldValue::Address(IpAddr::V6(l.destination))),
+        ),
+        IpTtl => on!(Ipv4(l) => Some(FieldValue::Integer(u64::from(l.ttl)))),
+        IpId => on!(Ipv4(l) => Some(FieldValue::Integer(u64::from(l.identification)))),
+        IpProto => on!(Ipv4(l) => Some(FieldValue::Integer(u64::from(l.protocol)))),
+        IpDscp => on!(Ipv4(l) => Some(FieldValue::Integer(u64::from(l.dscp)))),
+        IpEcn => on!(Ipv4(l) => Some(FieldValue::Integer(u64::from(l.ecn)))),
+        IpChecksum => on!(Ipv4(l) => Some(FieldValue::Integer(u64::from(l.header_checksum)))),
+        IpDf => on!(Ipv4(l) => Some(FieldValue::Bool(l.dont_fragment))),
+        IpMf => on!(Ipv4(l) => Some(FieldValue::Bool(l.more_fragments))),
+        IpFragOffset => on!(Ipv4(l) => Some(FieldValue::Integer(u64::from(l.fragment_offset)))),
+
+        Ipv6HopLimit => on!(Ipv6(l) => Some(FieldValue::Integer(u64::from(l.hop_limit)))),
+        Ipv6Flow => on!(Ipv6(l) => Some(FieldValue::Integer(u64::from(l.flow_label)))),
+        Ipv6Class => on!(Ipv6(l) => Some(FieldValue::Integer(u64::from(l.traffic_class)))),
+        Ipv6Next => on!(Ipv6(l) => Some(FieldValue::Integer(u64::from(l.next_header)))),
+
+        TcpSrcPort => on!(Tcp(l) => Some(FieldValue::Integer(u64::from(l.source_port)))),
+        TcpDstPort => on!(Tcp(l) => Some(FieldValue::Integer(u64::from(l.destination_port)))),
+        TcpPort => on!(Tcp(l) => Some(FieldValue::PortPair(l.source_port, l.destination_port))),
+        TcpSeq => on!(Tcp(l) => Some(FieldValue::Integer(u64::from(l.seq)))),
+        TcpAck => on!(Tcp(l) => Some(FieldValue::Integer(u64::from(l.ack)))),
+        TcpWindow => on!(Tcp(l) => Some(FieldValue::Integer(u64::from(l.window)))),
+        TcpHeaderLength => on!(Tcp(l) => Some(FieldValue::Integer(u64::from(l.data_offset) * 4))),
+        TcpUrgentPointer => {
+            on!(Tcp(l) => l.flags.urg.then_some(FieldValue::Integer(u64::from(l.urgent_pointer))))
+        }
+        TcpUrgentPointerRaw => {
+            on!(Tcp(l) => Some(FieldValue::Integer(u64::from(l.urgent_pointer))))
+        }
+        TcpFlags => on!(Tcp(l) => Some(FieldValue::Integer(u64::from(l.flag_bits)))),
+        TcpSyn => on!(Tcp(l) => Some(FieldValue::Bool(l.flags.syn))),
+        TcpAckFlag => on!(Tcp(l) => Some(FieldValue::Bool(l.flags.ack))),
+        TcpFin => on!(Tcp(l) => Some(FieldValue::Bool(l.flags.fin))),
+        TcpRst => on!(Tcp(l) => Some(FieldValue::Bool(l.flags.rst))),
+        TcpPsh => on!(Tcp(l) => Some(FieldValue::Bool(l.flags.psh))),
+        TcpUrg => on!(Tcp(l) => Some(FieldValue::Bool(l.flags.urg))),
+        TcpEce => on!(Tcp(l) => Some(FieldValue::Bool(l.flags.ece))),
+        TcpCwr => on!(Tcp(l) => Some(FieldValue::Bool(l.flags.cwr))),
+
+        UdpSrcPort => on!(Udp(l) => Some(FieldValue::Integer(u64::from(l.source_port)))),
+        UdpDstPort => on!(Udp(l) => Some(FieldValue::Integer(u64::from(l.destination_port)))),
+        UdpPort => on!(Udp(l) => Some(FieldValue::PortPair(l.source_port, l.destination_port))),
+        UdpLength => on!(Udp(l) => Some(FieldValue::Integer(u64::from(l.length)))),
+
+        IcmpType => on!(Icmp(l) => Some(FieldValue::Integer(u64::from(l.type_)))),
+        IcmpCode => on!(Icmp(l) => Some(FieldValue::Integer(u64::from(l.code)))),
+
+        ArpOpcode => on!(Arp(l) => Some(FieldValue::Integer(u64::from(l.operation)))),
+        ArpSender => on!(Arp(l) => Some(FieldValue::Address(IpAddr::V4(l.sender_protocol_addr)))),
+        ArpTarget => on!(Arp(l) => Some(FieldValue::Address(IpAddr::V4(l.target_protocol_addr)))),
+
+        EthType => on!(Ethernet(l) => Some(FieldValue::Integer(u64::from(l.ether_type)))),
+
+        WifiType => on!(Wifi(l) => Some(FieldValue::Integer(u64::from(l.frame_type)))),
+        WifiSubtype => on!(Wifi(l) => Some(FieldValue::Integer(u64::from(l.subtype)))),
+        WifiProtected => on!(Wifi(l) => Some(FieldValue::Bool(l.protected))),
+        WifiRetry => on!(Wifi(l) => Some(FieldValue::Bool(l.retry))),
+        WifiReceiver => on!(Wifi(l) => l.receiver.map(FieldValue::Mac)),
+        WifiTransmitter => on!(Wifi(l) => l.transmitter.map(FieldValue::Mac)),
+        WifiDestination => on!(Wifi(l) => l.destination.map(FieldValue::Mac)),
+        WifiSource => on!(Wifi(l) => l.source.map(FieldValue::Mac)),
+        WifiBssid => on!(Wifi(l) => l.bssid.map(FieldValue::Mac)),
+
+        SllPacketType => on!(Sll(l) => Some(FieldValue::Integer(u64::from(l.packet_type)))),
+        SllDeviceType => on!(Sll(l) => Some(FieldValue::Integer(u64::from(l.device_type)))),
+        SllSource => on!(Sll(l) => l.source.map(FieldValue::Mac)),
+        SllType => on!(Sll(l) => l.ether_type().map(|v| FieldValue::Integer(u64::from(v)))),
+        SllInterface => on!(Sll(l) => l.interface_index.map(|v| FieldValue::Integer(u64::from(v)))),
+
+        DnsName => on!(Dns(l) => l.query_name.as_deref().map(FieldValue::Str)),
+        DnsId => on!(Dns(l) => Some(FieldValue::Integer(u64::from(l.transaction_id)))),
+        DnsResponse => on!(Dns(l) => Some(FieldValue::Bool(l.is_response))),
+        DnsOpcode => on!(Dns(l) => Some(FieldValue::Integer(u64::from(l.opcode)))),
+        DnsRcode => on!(Dns(l) => Some(FieldValue::Integer(u64::from(l.rcode)))),
+        DnsQuestions => on!(Dns(l) => Some(FieldValue::Integer(u64::from(l.question_count)))),
+        DnsAnswers => on!(Dns(l) => Some(FieldValue::Integer(u64::from(l.answer_count)))),
+        DnsQuestionType => on!(Dns(l) => l.query_type.map(|t| FieldValue::Integer(u64::from(t)))),
+        DnsAnswer => on!(Dns(l) => Some(FieldValue::Bool(!l.answers.is_empty()))),
+
+        TlsServerName => on!(TlsClientHello(l) => l.sni.as_deref().map(FieldValue::Str)),
+        TlsHandshake => on!(
+            TlsClientHello(_) => Some(FieldValue::Integer(1)),
+            TlsServerHello(_) => Some(FieldValue::Integer(2)),
+        ),
+        TlsRecordVersion => on!(
+            TlsClientHello(l) => l.record_version.map(|v| FieldValue::Integer(u64::from(v))),
+            TlsServerHello(l) => Some(FieldValue::Integer(u64::from(l.record_version))),
+        ),
+        TlsClientVersion => {
+            on!(TlsClientHello(l) => Some(FieldValue::Integer(u64::from(l.client_version))))
+        }
+        TlsSelectedVersion => {
+            on!(TlsServerHello(l) => l.selected_version.map(|v| FieldValue::Integer(u64::from(v))))
+        }
+        TlsCipherSuite => {
+            on!(TlsServerHello(l) => Some(FieldValue::Integer(u64::from(l.cipher_suite))))
+        }
+
+        HttpMethod => on!(Http(l) => l.method.as_deref().map(FieldValue::Str)),
+        HttpUri => on!(Http(l) => l.uri.as_deref().map(FieldValue::Str)),
+        HttpHost => on!(Http(l) => l.host.as_deref().map(FieldValue::Str)),
+        HttpStatus => on!(Http(l) => l.status_code.map(|c| FieldValue::Integer(u64::from(c)))),
+        HttpContentType => on!(Http(l) => l.content_type.as_deref().map(FieldValue::Str)),
     }
 }
-
-fn resolve_layer_field<'a>(field: &str, decoded: &'a DecodedFrame) -> Option<FieldValue<'a>> {
-    for layer in decoded.packet().layers() {
-        match (field, layer) {
-            // IPv4
-            ("ip.src", Layer::Ipv4(l)) => return Some(FieldValue::Address(IpAddr::V4(l.source))),
-            ("ip.dst", Layer::Ipv4(l)) => {
-                return Some(FieldValue::Address(IpAddr::V4(l.destination)));
-            }
-            ("ip.ttl", Layer::Ipv4(l)) => return Some(FieldValue::Integer(u64::from(l.ttl))),
-            ("ip.id", Layer::Ipv4(l)) => {
-                return Some(FieldValue::Integer(u64::from(l.identification)));
-            }
-            ("ip.proto", Layer::Ipv4(l)) => {
-                return Some(FieldValue::Integer(u64::from(l.protocol)));
-            }
-            ("ip.dscp", Layer::Ipv4(l)) => return Some(FieldValue::Integer(u64::from(l.dscp))),
-            ("ip.ecn", Layer::Ipv4(l)) => return Some(FieldValue::Integer(u64::from(l.ecn))),
-            ("ip.checksum", Layer::Ipv4(l)) => {
-                return Some(FieldValue::Integer(u64::from(l.header_checksum)));
-            }
-            ("ip.flags.df", Layer::Ipv4(l)) => return Some(FieldValue::Bool(l.dont_fragment)),
-            ("ip.flags.mf", Layer::Ipv4(l)) => return Some(FieldValue::Bool(l.more_fragments)),
-            ("ip.frag_offset", Layer::Ipv4(l)) => {
-                return Some(FieldValue::Integer(u64::from(l.fragment_offset)));
-            }
-
-            // IPv6
-            ("ip.src", Layer::Ipv6(l)) => return Some(FieldValue::Address(IpAddr::V6(l.source))),
-            ("ip.dst", Layer::Ipv6(l)) => {
-                return Some(FieldValue::Address(IpAddr::V6(l.destination)));
-            }
-            ("ipv6.hlim", Layer::Ipv6(l)) => {
-                return Some(FieldValue::Integer(u64::from(l.hop_limit)));
-            }
-            ("ipv6.flow", Layer::Ipv6(l)) => {
-                return Some(FieldValue::Integer(u64::from(l.flow_label)));
-            }
-            ("ipv6.tc", Layer::Ipv6(l)) => {
-                return Some(FieldValue::Integer(u64::from(l.traffic_class)));
-            }
-            ("ipv6.nxt", Layer::Ipv6(l)) => {
-                return Some(FieldValue::Integer(u64::from(l.next_header)));
-            }
-
-            // TCP
-            ("tcp.srcport", Layer::Tcp(l)) => {
-                return Some(FieldValue::Integer(u64::from(l.source_port)));
-            }
-            ("tcp.dstport", Layer::Tcp(l)) => {
-                return Some(FieldValue::Integer(u64::from(l.destination_port)));
-            }
-            ("tcp.port", Layer::Tcp(l)) => {
-                return Some(FieldValue::PortPair(l.source_port, l.destination_port));
-            }
-            ("tcp.seq", Layer::Tcp(l)) => return Some(FieldValue::Integer(u64::from(l.seq))),
-            ("tcp.ack", Layer::Tcp(l)) => return Some(FieldValue::Integer(u64::from(l.ack))),
-            ("tcp.window", Layer::Tcp(l)) => {
-                return Some(FieldValue::Integer(u64::from(l.window)));
-            }
-            ("tcp.hdr_len", Layer::Tcp(l)) => {
-                return Some(FieldValue::Integer(u64::from(l.data_offset) * 4));
-            }
-            ("tcp.urgent_pointer", Layer::Tcp(l)) => {
-                return Some(FieldValue::Integer(u64::from(l.urgent_pointer)));
-            }
-            ("tcp.flags", Layer::Tcp(l)) => {
-                return Some(FieldValue::Integer(u64::from(l.flag_bits)));
-            }
-            ("tcp.flags.syn", Layer::Tcp(l)) => return Some(FieldValue::Bool(l.flags.syn)),
-            ("tcp.flags.ack", Layer::Tcp(l)) => return Some(FieldValue::Bool(l.flags.ack)),
-            ("tcp.flags.fin", Layer::Tcp(l)) => return Some(FieldValue::Bool(l.flags.fin)),
-            ("tcp.flags.rst", Layer::Tcp(l)) => return Some(FieldValue::Bool(l.flags.rst)),
-            ("tcp.flags.psh", Layer::Tcp(l)) => return Some(FieldValue::Bool(l.flags.psh)),
-            ("tcp.flags.urg", Layer::Tcp(l)) => return Some(FieldValue::Bool(l.flags.urg)),
-            ("tcp.flags.ece", Layer::Tcp(l)) => return Some(FieldValue::Bool(l.flags.ece)),
-            ("tcp.flags.cwr", Layer::Tcp(l)) => return Some(FieldValue::Bool(l.flags.cwr)),
-
-            // UDP
-            ("udp.srcport", Layer::Udp(l)) => {
-                return Some(FieldValue::Integer(u64::from(l.source_port)));
-            }
-            ("udp.dstport", Layer::Udp(l)) => {
-                return Some(FieldValue::Integer(u64::from(l.destination_port)));
-            }
-            ("udp.port", Layer::Udp(l)) => {
-                return Some(FieldValue::PortPair(l.source_port, l.destination_port));
-            }
-            ("udp.length", Layer::Udp(l)) => {
-                return Some(FieldValue::Integer(u64::from(l.length)));
-            }
-
-            // ICMP
-            ("icmp.type", Layer::Icmp(l)) => {
-                return Some(FieldValue::Integer(u64::from(l.type_)));
-            }
-            ("icmp.code", Layer::Icmp(l)) => return Some(FieldValue::Integer(u64::from(l.code))),
-
-            // ARP
-            ("arp.opcode", Layer::Arp(l)) => {
-                return Some(FieldValue::Integer(u64::from(l.operation)));
-            }
-            ("arp.spa", Layer::Arp(l)) => {
-                return Some(FieldValue::Address(IpAddr::V4(l.sender_protocol_addr)));
-            }
-            ("arp.tpa", Layer::Arp(l)) => {
-                return Some(FieldValue::Address(IpAddr::V4(l.target_protocol_addr)));
-            }
-
-            // Ethernet
-            ("eth.type", Layer::Ethernet(l)) => {
-                return Some(FieldValue::Integer(u64::from(l.ether_type)));
-            }
-
-            // 802.11, named as in Wireshark
-            ("wlan.fc.type", Layer::Wifi(l)) => {
-                return Some(FieldValue::Integer(u64::from(l.frame_type)));
-            }
-            ("wlan.fc.subtype", Layer::Wifi(l)) => {
-                return Some(FieldValue::Integer(u64::from(l.subtype)));
-            }
-            ("wlan.fc.protected", Layer::Wifi(l)) => return Some(FieldValue::Bool(l.protected)),
-            ("wlan.fc.retry", Layer::Wifi(l)) => return Some(FieldValue::Bool(l.retry)),
-            ("wlan.ra", Layer::Wifi(l)) => return l.receiver.map(FieldValue::Mac),
-            ("wlan.ta", Layer::Wifi(l)) => return l.transmitter.map(FieldValue::Mac),
-            ("wlan.da", Layer::Wifi(l)) => return l.destination.map(FieldValue::Mac),
-            ("wlan.sa", Layer::Wifi(l)) => return l.source.map(FieldValue::Mac),
-            ("wlan.bssid", Layer::Wifi(l)) => return l.bssid.map(FieldValue::Mac),
-
-            // Linux cooked header, named as in Wireshark
-            ("sll.pkttype", Layer::Sll(l)) => {
-                return Some(FieldValue::Integer(u64::from(l.packet_type)));
-            }
-            ("sll.hatype", Layer::Sll(l)) => {
-                return Some(FieldValue::Integer(u64::from(l.device_type)));
-            }
-            ("sll.src.eth", Layer::Sll(l)) => return l.source.map(FieldValue::Mac),
-            ("sll.etype", Layer::Sll(l)) => {
-                return l.ether_type().map(|v| FieldValue::Integer(u64::from(v)));
-            }
-            ("sll.ifindex", Layer::Sll(l)) => {
-                return l.interface_index.map(|v| FieldValue::Integer(u64::from(v)));
-            }
-
-            // DNS -- string fields
-            ("dns.qname", Layer::Dns(l)) => {
-                return l.query_name.as_deref().map(FieldValue::Str);
-            }
-
-            // DNS
-            ("dns.id", Layer::Dns(l)) => {
-                return Some(FieldValue::Integer(u64::from(l.transaction_id)));
-            }
-            ("dns.qr", Layer::Dns(l)) => return Some(FieldValue::Bool(l.is_response)),
-            ("dns.opcode", Layer::Dns(l)) => {
-                return Some(FieldValue::Integer(u64::from(l.opcode)));
-            }
-            ("dns.rcode", Layer::Dns(l)) => {
-                return Some(FieldValue::Integer(u64::from(l.rcode)));
-            }
-            ("dns.qcount", Layer::Dns(l)) => {
-                return Some(FieldValue::Integer(u64::from(l.question_count)));
-            }
-            ("dns.acount", Layer::Dns(l)) => {
-                return Some(FieldValue::Integer(u64::from(l.answer_count)));
-            }
-            ("dns.qtype", Layer::Dns(l)) => {
-                return l.query_type.map(|t| FieldValue::Integer(u64::from(t)));
-            }
-            ("dns.answer", Layer::Dns(l)) => {
-                return Some(FieldValue::Bool(!l.answers.is_empty()));
-            }
-
-            // TLS -- string fields
-            ("tls.sni", Layer::TlsClientHello(l)) => {
-                return l.sni.as_deref().map(FieldValue::Str);
-            }
-
-            // TLS ClientHello
-            ("tls.handshake.type", Layer::TlsClientHello(_)) => {
-                return Some(FieldValue::Integer(1));
-            }
-            ("tls.record_version", Layer::TlsClientHello(l)) => {
-                return l.record_version.map(|v| FieldValue::Integer(u64::from(v)));
-            }
-            ("tls.client_version", Layer::TlsClientHello(l)) => {
-                return Some(FieldValue::Integer(u64::from(l.client_version)));
-            }
-
-            // TLS ServerHello
-            ("tls.handshake.type", Layer::TlsServerHello(_)) => {
-                return Some(FieldValue::Integer(2));
-            }
-            ("tls.record_version", Layer::TlsServerHello(l)) => {
-                return Some(FieldValue::Integer(u64::from(l.record_version)));
-            }
-            ("tls.selected_version", Layer::TlsServerHello(l)) => {
-                return l
-                    .selected_version
-                    .map(|v| FieldValue::Integer(u64::from(v)));
-            }
-            ("tls.cipher_suite", Layer::TlsServerHello(l)) => {
-                return Some(FieldValue::Integer(u64::from(l.cipher_suite)));
-            }
-
-            // HTTP
-            ("http.method", Layer::Http(l)) => {
-                return l.method.as_deref().map(FieldValue::Str);
-            }
-            ("http.uri", Layer::Http(l)) => {
-                return l.uri.as_deref().map(FieldValue::Str);
-            }
-            ("http.host", Layer::Http(l)) => {
-                return l.host.as_deref().map(FieldValue::Str);
-            }
-            ("http.status_code", Layer::Http(l)) => {
-                return l.status_code.map(|c| FieldValue::Integer(u64::from(c)));
-            }
-            ("http.content_type", Layer::Http(l)) => {
-                return l.content_type.as_deref().map(FieldValue::Str);
-            }
-
-            _ => {}
-        }
-    }
-    None
-}
-
-/// All recognized field names. Used by [`crate::unknown_field_names`] to
-/// detect typos in filter expressions.
-pub(crate) const KNOWN_FIELDS: &[&str] = &[
-    "frame.len",
-    "frame.cap_len",
-    "tcp.stream",
-    "udp.stream",
-    "ip.src",
-    "ip.dst",
-    "ip.ttl",
-    "ip.id",
-    "ip.proto",
-    "ip.dscp",
-    "ip.ecn",
-    "ip.checksum",
-    "ip.flags.df",
-    "ip.flags.mf",
-    "ip.frag_offset",
-    "ipv6.hlim",
-    "ipv6.flow",
-    "ipv6.tc",
-    "ipv6.nxt",
-    "tcp.srcport",
-    "tcp.dstport",
-    "tcp.port",
-    "tcp.seq",
-    "tcp.ack",
-    "tcp.window",
-    "tcp.hdr_len",
-    "tcp.urgent_pointer",
-    "tcp.flags",
-    "tcp.flags.syn",
-    "tcp.flags.ack",
-    "tcp.flags.fin",
-    "tcp.flags.rst",
-    "tcp.flags.psh",
-    "tcp.flags.urg",
-    "tcp.flags.ece",
-    "tcp.flags.cwr",
-    "udp.srcport",
-    "udp.dstport",
-    "udp.port",
-    "udp.length",
-    "icmp.type",
-    "icmp.code",
-    "arp.opcode",
-    "arp.spa",
-    "arp.tpa",
-    "eth.type",
-    "wlan.fc.type",
-    "wlan.fc.subtype",
-    "wlan.fc.protected",
-    "wlan.fc.retry",
-    "wlan.ra",
-    "wlan.ta",
-    "wlan.da",
-    "wlan.sa",
-    "wlan.bssid",
-    "sll.pkttype",
-    "sll.hatype",
-    "sll.src.eth",
-    "sll.etype",
-    "sll.ifindex",
-    "dns.qname",
-    "dns.id",
-    "dns.qr",
-    "dns.opcode",
-    "dns.rcode",
-    "dns.qcount",
-    "dns.acount",
-    "dns.qtype",
-    "dns.answer",
-    "tls.sni",
-    "tls.handshake.type",
-    "tls.record_version",
-    "tls.client_version",
-    "tls.selected_version",
-    "tls.cipher_suite",
-    "http.method",
-    "http.uri",
-    "http.host",
-    "http.status_code",
-    "http.content_type",
-];
-
-/// Fields that v1.0.2 did not know and that exist in packets it decoded.
-pub(crate) const ADDED_AFTER_V1_0_2: &[&str] = &["tcp.urgent_pointer", "tcp.flags"];
 
 #[cfg(test)]
 mod tests {
