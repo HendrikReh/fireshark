@@ -12,11 +12,11 @@ Exposes fireshark's capture analysis capabilities through the Model Context Prot
 cargo run -p fireshark-mcp
 ```
 
-Run `fireshark-mcp --version` to check the release. The server speaks MCP over stdin/stdout. It supports 2026-07-28 discovery and older initialization handshakes. All 36 tools advertise output schemas and side-effect hints. Use `just mcp-swift-test` on macOS 26+ to exercise the [offline Swift client](../../docs/references/mcp-server.md#generic-mcp-clients).
+Run `fireshark-mcp --version` to check the release. The server speaks MCP over stdin/stdout. It supports 2026-07-28 discovery and older initialization handshakes. All 37 tools advertise output schemas and side-effect hints. Use `just mcp-swift-test` on macOS 26+ to exercise the [offline Swift client](../../docs/references/mcp-server.md#generic-mcp-clients).
 
 ## Tools
 
-The [v1.0.3 release](../../docs/releases/v1.0.3.md) has 34 tools. This checkout also exposes `list_services` and `list_changes`. See the [tool families](../../docs/references/feature-parity.md#command-reference) and verify them with `tools/list`.
+The [v1.0.3 release](../../docs/releases/v1.0.3.md) has 34 tools. This checkout also exposes `list_services`, `list_changes` and `list_fields`. See the [tool families](../../docs/references/feature-parity.md#command-reference) and verify them with `tools/list`.
 
 ### Monitoring
 
@@ -38,6 +38,7 @@ The [v1.0.3 release](../../docs/releases/v1.0.3.md) has 34 tools. This checkout 
 
 | Tool | Description |
 |------|-------------|
+| `list_fields` | [Native filter names and operators](../../docs/references/mcp-server.md#list_fields) without a session |
 | `list_packets` | Paginated packet summaries with optional protocol/issue filters |
 | `get_packet` | Full packet detail with all layer fields and decode issues |
 | `search_packets` | Search packets by protocol, address, port, text, or issues |

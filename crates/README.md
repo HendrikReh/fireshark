@@ -34,8 +34,8 @@ separate process. The [fuzz targets](../fuzz/Cargo.toml) have their own workspac
 | [fireshark-backend](fireshark-backend/) | Backend abstraction + domain logic | `BackendCapture`, `AnalyzedCapture`, `AuditEngine`, `compare` |
 | [fireshark-monitor](fireshark-monitor/) | Replay, flow history and encrypted recording | Monitor worker and grant types |
 | [fireshark-collector](fireshark-collector/) | Separate macOS capture helper | `fireshark-collector` binary |
-| [fireshark-cli](fireshark-cli/) | CLI binary (15 commands) | `fireshark` binary |
-| [fireshark-mcp](fireshark-mcp/) | MCP server (36 tools) | `fireshark-mcp` binary |
+| [fireshark-cli](fireshark-cli/) | CLI binary (16 commands) | `fireshark` binary |
+| [fireshark-mcp](fireshark-mcp/) | MCP server (37 tools) | `fireshark-mcp` binary |
 
 ## Key Rules
 

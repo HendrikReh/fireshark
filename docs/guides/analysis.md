@@ -1,6 +1,6 @@
 # Fireshark User Guide
 
-This guide covers the source checkout. [v1.0.3 downloads](../releases/v1.0.3.md) predate `services`, `changes`, QUIC ClientHello decoding, versioned stats JSON and the expanded viewer. See the [unreleased changes](../../CHANGELOG.md#unreleased) before comparing output across versions.
+This guide covers the source checkout. [v1.0.3 downloads](../releases/v1.0.3.md) predate `services`, `changes`, `fields`, QUIC ClientHello decoding, versioned stats JSON and the expanded viewer. See the [unreleased changes](../../CHANGELOG.md#unreleased) before comparing output across versions.
 
 ## Table of Contents
 
@@ -670,6 +670,10 @@ Shows packet count, stream count, capture duration, protocol distribution, and t
 
 ### Filtered Summary
 
+Run `fireshark fields` to see which fields and operators the native filter
+accepts. Check one with `fireshark fields dns.answer` before using it in a
+[display filter](../reference/display-filters.md#supported-fields).
+
 Apply a display filter to show only matching packets:
 
 ```bash
@@ -833,6 +837,7 @@ The tables below cover common file queries. See the [complete tool inventory](..
 
 | Tool | Parameters | Returns |
 |------|-----------|---------|
+| [`list_fields`](../references/mcp-server.md#list_fields) | Optional exact `name`, no session needed | Native filter definitions and protocol keywords |
 | `list_packets` | `session_id`, optional `offset`, `limit`, `protocol`, `has_issues` | Paginated packet summaries |
 | `get_packet` | `session_id`, `packet_number` | Full packet detail with all layer fields |
 | `search_packets` | `session_id`, optional `protocol`, `source`, `destination`, `port`, `text`, `has_issues`, `filter` | Matching packet list |

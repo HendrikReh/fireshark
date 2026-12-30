@@ -103,21 +103,9 @@ Use `tcp.urgent_pointer.raw` to read the recorded bits regardless of URG.
 `compile_v1_0_3` preserves the old raw behavior and `compile_v1_0_2` treats
 both names as unknown.
 
-| Category | Fields |
-|----------|--------|
-| Frame | `frame.len`, `frame.cap_len` |
-| IPv4 | `ip.src`, `ip.dst`, `ip.ttl`, `ip.id`, `ip.proto`, `ip.dscp`, `ip.ecn`, `ip.checksum`, `ip.flags.df`, `ip.flags.mf`, `ip.frag_offset` |
-| IPv6 | `ip.src`, `ip.dst` (dual-stack), `ipv6.hlim`, `ipv6.flow`, `ipv6.tc`, `ipv6.nxt` |
-| TCP | `tcp.srcport`, `tcp.dstport`, `tcp.port`, `tcp.seq`, `tcp.ack`, `tcp.window`, `tcp.hdr_len`, `tcp.urgent_pointer`, `tcp.urgent_pointer.raw`, `tcp.flags`, `tcp.flags.{syn,ack,fin,rst,psh,urg,ece,cwr}`, `tcp.stream` |
-| UDP | `udp.srcport`, `udp.dstport`, `udp.port`, `udp.length`, `udp.stream` |
-| ICMP | `icmp.type`, `icmp.code` |
-| ARP | `arp.opcode`, `arp.spa`, `arp.tpa` |
-| DNS | `dns.id`, `dns.qr`, `dns.opcode`, `dns.rcode`, `dns.qcount`, `dns.acount`, `dns.answer` (boolean, at least one decoded answer), `dns.qtype`, `dns.qname` (string) |
-| TLS | `tls.handshake.type`, `tls.record_version`, `tls.client_version`, `tls.selected_version`, `tls.cipher_suite`, `tls.sni` (string) |
-| HTTP | `http.method` (string), `http.uri` (string), `http.host` (string), `http.status_code` (integer), `http.content_type` (string) |
-| Ethernet | `eth.type` |
-| Wi-Fi | `wlan.fc.type`, `wlan.fc.subtype`, `wlan.fc.protected`, `wlan.fc.retry`, `wlan.ra`, `wlan.ta`, `wlan.da`, `wlan.sa`, `wlan.bssid` |
-| Linux cooked | `sll.pkttype`, `sll.hatype`, `sll.src.eth`, `sll.etype`, `sll.ifindex` |
+See the [generated field, protocol and operator tables](../../docs/reference/display-filters.md)
+or run `fireshark fields --json` for the full definitions. The
+[field_names example](examples/field_names.rs) lists only spellings from Rust.
 
 ## Architecture
 

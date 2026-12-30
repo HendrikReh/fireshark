@@ -1,5 +1,5 @@
 use crate::FilterError;
-use crate::ast::{AddrValue, CmpOp, Expr, Protocol, RegexPattern, ShorthandKind, Value};
+use crate::ast::{AddrValue, CmpOp, Expr, RegexPattern, ShorthandKind, Value};
 use crate::lexer::{SpannedToken, Token, tokenize_spanned};
 
 /// Maximum nesting depth for parenthesized and unary expressions.
@@ -181,58 +181,10 @@ fn parse_atom(cursor: &mut Cursor<'_>) -> Result<Expr, FilterError> {
             }
         }
 
-        // Protocol keywords
-        Token::Tcp => {
+        Token::Protocol(protocol) => {
+            let protocol = *protocol;
             cursor.advance();
-            Ok(Expr::HasProtocol(Protocol::Tcp))
-        }
-        Token::Udp => {
-            cursor.advance();
-            Ok(Expr::HasProtocol(Protocol::Udp))
-        }
-        Token::Arp => {
-            cursor.advance();
-            Ok(Expr::HasProtocol(Protocol::Arp))
-        }
-        Token::Icmp => {
-            cursor.advance();
-            Ok(Expr::HasProtocol(Protocol::Icmp))
-        }
-        Token::Ipv4 => {
-            cursor.advance();
-            Ok(Expr::HasProtocol(Protocol::Ipv4))
-        }
-        Token::Ipv6 => {
-            cursor.advance();
-            Ok(Expr::HasProtocol(Protocol::Ipv6))
-        }
-        Token::Ethernet => {
-            cursor.advance();
-            Ok(Expr::HasProtocol(Protocol::Ethernet))
-        }
-        Token::Wifi => {
-            cursor.advance();
-            Ok(Expr::HasProtocol(Protocol::Wifi))
-        }
-        Token::Sll => {
-            cursor.advance();
-            Ok(Expr::HasProtocol(Protocol::Sll))
-        }
-        Token::Dns => {
-            cursor.advance();
-            Ok(Expr::HasProtocol(Protocol::Dns))
-        }
-        Token::Tls => {
-            cursor.advance();
-            Ok(Expr::HasProtocol(Protocol::Tls))
-        }
-        Token::Quic => {
-            cursor.advance();
-            Ok(Expr::HasProtocol(Protocol::Quic))
-        }
-        Token::Http => {
-            cursor.advance();
-            Ok(Expr::HasProtocol(Protocol::Http))
+            Ok(Expr::HasProtocol(protocol))
         }
 
         // Shorthand: port N
@@ -489,6 +441,7 @@ fn parse_string_value(cursor: &mut Cursor<'_>) -> Result<String, FilterError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ast::Protocol;
     use std::net::Ipv4Addr;
 
     #[test]

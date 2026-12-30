@@ -20,6 +20,11 @@ test:
 
 check: fmt-check clippy test
 
+# Refresh the native display filter tables after changing the catalog.
+docs-fields:
+    cargo build --locked --offline -p fireshark-cli
+    python3 -B scripts/check_docs.py --write-fields
+
 # Uses only the locked dependency cache and local synthetic captures.
 docs-check:
     cargo build --locked --offline -p fireshark-cli -p fireshark-mcp

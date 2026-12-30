@@ -64,7 +64,7 @@ async fn discovery_and_legacy_handshakes_identify_fireshark() {
         assert_eq!(info.name, "fireshark-mcp");
         assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
         assert!(peer.capabilities.tools.is_some());
-        assert_eq!(client.list_all_tools().await.unwrap().len(), 36);
+        assert_eq!(client.list_all_tools().await.unwrap().len(), 37);
         client.cancel().await.unwrap();
     }
 }
@@ -944,5 +944,38 @@ async fn an_oversized_filter_is_an_error_and_the_server_lives_on() {
     let page = client.call_tool(filtered(65_536)).await.unwrap();
     let packets = &page.structured_content.unwrap()["packets"];
     assert_eq!(packets.as_array().unwrap().len(), 1);
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn field_catalog_without_a_session_matches_the_native_catalog() {
+    use serde_json::json;
+    let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
+    let client = ().serve(transport).await.unwrap();
+    for name in [
+        None,
+        Some("dns.answer"),
+        Some("tcp.port"),
+        Some("tcp.urgent_pointer"),
+    ] {
+        let args = name.map_or(json!({}), |name| json!({"name":name}));
+        let result = client
+            .call_tool(request("list_fields", args))
+            .await
+            .unwrap();
+        let catalog = fireshark_backend::filter_catalog::list_fields(name).unwrap();
+        assert_eq!(result.structured_content.unwrap(), json!(catalog));
+    }
+    let error = client
+        .call_tool(request("list_fields", json!({"name":"dns.answr"})))
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("list_fields"), "{error}");
+    let invalid = client
+        .call_tool(request("list_fields", json!({"nam":"tcp.port"})))
+        .await
+        .unwrap();
+    assert_eq!(invalid.is_error, Some(true));
+    assert!(invalid.structured_content.is_none());
     client.cancel().await.unwrap();
 }

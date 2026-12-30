@@ -65,7 +65,7 @@ pub fn compile_known(input: &str) -> Result<CompiledFilter, FilterError> {
     let filter = compile(input)?;
     match unknown_field_names(&filter).first() {
         Some(name) => Err(FilterError::new(
-            format!("unknown field '{name}'"),
+            catalog::unknown_field(name),
             input.find(name.as_str()).unwrap_or(0),
         )),
         None => Ok(filter),

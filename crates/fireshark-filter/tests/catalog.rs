@@ -63,3 +63,40 @@ fn field_metadata_distinguishes_presence_multiplicity_and_disclosure() {
     assert_eq!(WifiReceiver.definition().privacy, Privacy::Address);
     assert_eq!(TlsRecordVersion.definition().presence, Presence::TlsRecord);
 }
+
+#[test]
+fn discovered_protocols_and_operator_spellings_compile() {
+    use fireshark_filter::ast::Expr;
+    let mut names = HashSet::new();
+    for &protocol in Protocol::ALL {
+        for word in std::iter::once(protocol.keyword()).chain(protocol.aliases().iter().copied()) {
+            assert!(names.insert(word));
+            assert_eq!(
+                fireshark_filter::parse(word).unwrap(),
+                Expr::HasProtocol(protocol)
+            );
+        }
+    }
+    for field in FIELDS {
+        let literal = match field.value_type {
+            ValueType::Integer => "1",
+            ValueType::Boolean => "true",
+            ValueType::Address => "192.0.2.1",
+            ValueType::Mac => "02:00:00:00:00:01",
+            ValueType::Text => r#""name""#,
+        };
+        for &op in field.value_type.operators() {
+            let name = field.name;
+            let symbol = op.spelling();
+            let query = match op {
+                Operator::Bare => name.to_owned(),
+                Operator::In => format!("{name} {symbol} {{{literal}}}"),
+                Operator::Compare(CmpOp::Contains | CmpOp::Matches) => {
+                    format!(r#"{name} {symbol} "name""#)
+                }
+                _ => format!("{name} {symbol} {literal}"),
+            };
+            compile_known(&query).unwrap_or_else(|e| panic!("{query}: {e}"));
+        }
+    }
+}

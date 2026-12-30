@@ -17,6 +17,7 @@ pub mod case;
 pub mod certificates;
 pub mod compare;
 mod error;
+pub mod filter_catalog;
 pub mod history;
 pub mod index;
 mod native;

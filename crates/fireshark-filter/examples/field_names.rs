@@ -1,4 +1,4 @@
-//! List the compiled field inventory for the offline documentation check.
+//! List native display filter names directly from the compiled Rust catalog.
 fn main() {
     for field in fireshark_filter::catalog::FIELDS {
         println!("{}", field.name);

@@ -1,5 +1,6 @@
 """Run with the same locked CLI as the documentation checks."""
 from pathlib import Path
+import json
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -73,8 +74,16 @@ class ExampleTests(unittest.TestCase):
                  "```"]
         with patch("check_docs.run", return_value='{"index":23}'):
             _, errors = docs.check_examples({docs.FILTERS: lines})
-        self.assertIn(f"{docs.FILTERS}:2: expected tcp.urgent_pointer.raw on frames [23, 24]",
+        self.assertIn(f"{docs.FILTERS}:2: expected tcp.urgent_pointer.raw == 5 on frames [23, 24]",
                       errors)
+
+    def test_port_inequality_excludes_the_other_endpoint_and_missing_layer(self):
+        lines = ["```sh docs-check",
+                 "fireshark summary fixtures/smoke/icmp-details.pcap -f 'tcp.port != 23' --json",
+                 "```"]
+        with patch("check_docs.run", return_value='{"index":1}\n{"index":23}'):
+            _, errors = docs.check_examples({docs.FILTERS: lines})
+        self.assertIn(f"{docs.FILTERS}:2: expected tcp.port != 23 on frames []", errors)
 
     def test_tutorial_must_isolate_the_observed_reset(self):
         lines = ["```sh docs-check",
@@ -119,6 +128,25 @@ class ExampleTests(unittest.TestCase):
 
 
 class InventoryTests(unittest.TestCase):
+    def test_catalog_tables_detect_semantic_drift_without_renaming_fields(self):
+        catalog = json.loads(docs.run(docs.CLI, "fields", "--json"))
+        lines = docs.documents()[docs.FILTERS]
+        docs.sync_filter_tables(lines, catalog, write=True)
+        self.assertEqual(docs.sync_filter_tables(lines, catalog), [])
+        catalog["protocols"][0]["aliases"].append("stale")
+        for field in catalog["fields"]:
+            if field["value_type"] == "integer":
+                field["operators"].remove("&")
+            if field["name"] == "tcp.urgent_pointer":
+                field["presence"] = "layer"
+            if field["name"] == "tcp.port":
+                field["multiplicity"] = "single"
+        errors = "\n".join(docs.sync_filter_tables(lines, catalog))
+        for table in ["fields", "protocols", "operators"]:
+            self.assertIn(f"stale {table} table", errors)
+        with self.assertRaises(ValueError):
+            docs.sync_filter_tables([], catalog, write=True)
+
     def test_stale_names_counts_and_dependency_edges(self):
         files = {
             docs.PARITY: ["### CLI (9 commands)", "| `wrong` | Text |",

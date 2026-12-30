@@ -17,7 +17,7 @@
 ## [MCP Server Operation](../guides/operations.md#mcp-server-operation)
 
 - <a name="session-limits"></a>[Session Limits](../guides/operations.md#session-limits)
-- <a name="mcp-tool-families-36-tools"></a>[MCP Tool Families (36 tools)](../guides/operations.md#mcp-tool-families-36-tools)
+- <a name="mcp-tool-families-36-tools"></a>[MCP Tool Families (37 tools)](../guides/operations.md#mcp-tool-families-37-tools)
 
 ## [Resource Usage](../guides/operations.md#resource-usage)
 

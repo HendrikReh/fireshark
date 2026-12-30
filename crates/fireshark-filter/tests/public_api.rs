@@ -134,7 +134,8 @@ fn new_syntax_explains_mistakes() {
         assert_eq!(error.position, position, "{text}: {error}");
     }
     let error = compile_known("tcp.falgs & 2").unwrap_err();
-    assert_eq!(error.message, "unknown field 'tcp.falgs'");
+    assert!(error.message.starts_with("unknown field 'tcp.falgs'"));
+    assert!(error.message.contains("fireshark fields"));
     assert!(compile_known("tcp.prot in {80, 443}").is_err());
 }
 
@@ -231,7 +232,7 @@ fn compile_known_names_the_unknown_field() {
     let error = compile_known("tcp and tcp.srport == 80").unwrap_err();
     assert_eq!(
         error.to_string(),
-        "filter error: unknown field 'tcp.srport' at position 8"
+        "filter error: unknown field 'tcp.srport' (use 'fireshark fields' or 'list_fields' for valid names) at position 8"
     );
 }
 

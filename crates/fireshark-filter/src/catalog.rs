@@ -75,6 +75,26 @@ pub enum Operator {
     Mask,
 }
 
+impl Operator {
+    /// Public query syntax. Bare means using a field without an operator.
+    pub const fn spelling(self) -> &'static str {
+        use CmpOp::*;
+        match self {
+            Self::Bare => "bare",
+            Self::Compare(Eq) => "==",
+            Self::Compare(Neq) => "!=",
+            Self::Compare(Lt) => "<",
+            Self::Compare(Lte) => "<=",
+            Self::Compare(Gt) => ">",
+            Self::Compare(Gte) => ">=",
+            Self::Compare(Contains) => "contains",
+            Self::Compare(Matches) => "matches",
+            Self::In => "in",
+            Self::Mask => "&",
+        }
+    }
+}
+
 impl ValueType {
     /// The current evaluator accepts contains and matches on formatted
     /// non-text values too. Set membership expands to equality comparisons.
@@ -156,6 +176,11 @@ macro_rules! catalog {
     };
 }
 
+/// Shared diagnostic for strict filters and exact catalog lookups.
+pub fn unknown_field(name: &str) -> String {
+    format!("unknown field '{name}' (use 'fireshark fields' or 'list_fields' for valid names)")
+}
+
 impl FieldId {
     /// Resolve an unversioned case's spelling to its original meaning.
     /// Older readers silently treated unknown names as absent.
@@ -214,7 +239,7 @@ catalog! {
     TcpDstPort = 21, "tcp.dstport", [Tcp], Integer, Single, Layer, Identifier, V0_5_1, Decode,
         "Destination port", "TCP receiver port.";
     TcpPort = 22, "tcp.port", [Tcp], Integer, PortPair, Layer, Identifier, V0_5_1, Decode,
-        "Port", "Either TCP endpoint port.";
+        "Port", "Either TCP endpoint port. For != both must differ.";
     TcpSeq = 23, "tcp.seq", [Tcp], Integer, Single, Layer, Identifier, V0_5_1, Decode,
         "Sequence number", "TCP sequence number.";
     TcpAck = 24, "tcp.ack", [Tcp], Integer, Single, Layer, Identifier, V0_5_1, Decode,
@@ -248,7 +273,7 @@ catalog! {
     UdpDstPort = 38, "udp.dstport", [Udp], Integer, Single, Layer, Identifier, V0_5_1, Decode,
         "Destination port", "UDP receiver port.";
     UdpPort = 39, "udp.port", [Udp], Integer, PortPair, Layer, Identifier, V0_5_1, Decode,
-        "Port", "Either UDP endpoint port.";
+        "Port", "Either UDP endpoint port. For != both must differ.";
     UdpLength = 40, "udp.length", [Udp], Integer, Single, Layer, Metadata, V0_5_1, Decode,
         "Datagram length", "UDP length in bytes, including the header.";
     IcmpType = 41, "icmp.type", [Icmp], Integer, Single, Layer, Metadata, V0_5_1, Decode,

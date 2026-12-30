@@ -4,11 +4,17 @@ Command-line interface for the fireshark packet analyzer.
 
 ## Overview
 
-Run `fireshark --help` for the [public command list](../../docs/references/feature-parity.md#command-reference). This checkout adds `services` and `changes` to the 13 commands in v1.0.3. See [unreleased changes](../../CHANGELOG.md#unreleased) for versioned stats output and viewer updates. The private `browse` command serves the Mac app.
+Run `fireshark --help` for the [public command list](../../docs/references/feature-parity.md#command-reference). This checkout adds `services`, `changes` and `fields` to the 13 commands in v1.0.3. See [unreleased changes](../../CHANGELOG.md#unreleased) for versioned stats output and viewer updates. The private `browse` command serves the Mac app.
 
 Run `fireshark --version` to identify a release. See [monitoring](../../docs/monitoring.md) for opt-in recording and the [user guide](../../docs/guides/analysis.md) for process history and offline cases.
 
 ## Commands
+
+### `fields`
+
+List native protocol keywords, fields and operators without a recording.
+Use `fireshark fields tcp.port` to inspect one name or `fireshark fields --json`
+for the [complete catalog](../../docs/reference/display-filters.md#supported-fields).
 
 ### `monitor`
 
@@ -165,6 +171,7 @@ fireshark audit capture.pcap --json
 | `follow.rs` | Follow stream command: packets by conversation ID |
 | `stats.rs` | Capture statistics: packets, streams, duration, protocols, endpoints |
 | `issues.rs` | Decode issue listing |
+| `field_list.rs` | Native display filter discovery |
 | `services.rs` | Connections and DNS lookups by service or app |
 | `audit.rs` | Security audit heuristics |
 | `browse.rs` | Hidden `browse` command: one session per file for the Mac app |

@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-Fireshark is a library-first Rust packet analyzer. This checkout has 15 public CLI commands and 36 MCP tools. Verify those inventories with `fireshark --help` (exclude generated help and hidden helpers) and MCP `tools/list`. See the [capability tables](docs/references/feature-parity.md#command-reference) and [unreleased changes](CHANGELOG.md#unreleased) for differences from v1.0.3.
+Fireshark is a library-first Rust packet analyzer. This checkout has 16 public CLI commands and 37 MCP tools. Verify those inventories with `fireshark --help` (exclude generated help and hidden helpers) and MCP `tools/list`. See the [capability tables](docs/references/feature-parity.md#command-reference) and [unreleased changes](CHANGELOG.md#unreleased) for differences from v1.0.3.
 
 ## Workspace Layout
 

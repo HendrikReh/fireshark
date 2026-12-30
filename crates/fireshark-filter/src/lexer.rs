@@ -1,6 +1,7 @@
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 use crate::FilterError;
+use crate::ast::Protocol;
 
 /// A single token produced by the lexer.
 #[derive(Debug, Clone, PartialEq)]
@@ -9,20 +10,7 @@ pub enum Token {
     And,
     Or,
     Not,
-    // Protocol keywords
-    Tcp,
-    Udp,
-    Arp,
-    Icmp,
-    Ipv4,
-    Ipv6,
-    Ethernet,
-    Wifi,
-    Sll,
-    Dns,
-    Tls,
-    Quic,
-    Http,
+    Protocol(Protocol),
     // Shorthand keywords
     Port,
     Src,
@@ -435,19 +423,6 @@ fn scan_identifier(input: &str, pos: &mut usize) -> Result<Token, FilterError> {
         "and" => Token::And,
         "or" => Token::Or,
         "not" => Token::Not,
-        "tcp" => Token::Tcp,
-        "udp" => Token::Udp,
-        "arp" => Token::Arp,
-        "icmp" => Token::Icmp,
-        "ip" => Token::Ipv4,
-        "ipv6" => Token::Ipv6,
-        "eth" | "ethernet" => Token::Ethernet,
-        "wlan" => Token::Wifi,
-        "sll" => Token::Sll,
-        "dns" => Token::Dns,
-        "tls" => Token::Tls,
-        "quic" => Token::Quic,
-        "http" => Token::Http,
         "port" => Token::Port,
         "src" => Token::Src,
         "dst" => Token::Dst,
@@ -456,7 +431,9 @@ fn scan_identifier(input: &str, pos: &mut usize) -> Result<Token, FilterError> {
         "matches" => Token::Matches,
         "true" => Token::Bool(true),
         "false" => Token::Bool(false),
-        _ => Token::Ident(text.to_string()),
+        _ => Protocol::from_keyword(text)
+            .map(Token::Protocol)
+            .unwrap_or_else(|| Token::Ident(text.to_string())),
     })
 }
 
@@ -470,7 +447,12 @@ mod tests {
         let tokens = tokenize("tcp and port 443").unwrap();
         assert_eq!(
             tokens,
-            vec![Token::Tcp, Token::And, Token::Port, Token::Integer(443)]
+            vec![
+                Token::Protocol(Protocol::Tcp),
+                Token::And,
+                Token::Port,
+                Token::Integer(443)
+            ]
         );
     }
 
@@ -504,9 +486,9 @@ mod tests {
             vec![
                 Token::Not,
                 Token::LParen,
-                Token::Tcp,
+                Token::Protocol(Protocol::Tcp),
                 Token::Or,
-                Token::Udp,
+                Token::Protocol(Protocol::Udp),
                 Token::RParen,
             ]
         );
@@ -611,10 +593,10 @@ mod tests {
     #[test]
     fn tokenize_ethernet_keyword() {
         let tokens = tokenize("eth").unwrap();
-        assert_eq!(tokens, vec![Token::Ethernet]);
+        assert_eq!(tokens, vec![Token::Protocol(Protocol::Ethernet)]);
 
         let tokens = tokenize("ethernet").unwrap();
-        assert_eq!(tokens, vec![Token::Ethernet]);
+        assert_eq!(tokens, vec![Token::Protocol(Protocol::Ethernet)]);
     }
 
     #[test]
@@ -639,7 +621,7 @@ mod tests {
     #[test]
     fn tokenize_ip_keyword_is_ipv4() {
         let tokens = tokenize("ip").unwrap();
-        assert_eq!(tokens, vec![Token::Ipv4]);
+        assert_eq!(tokens, vec![Token::Protocol(Protocol::Ipv4)]);
     }
 
     #[test]
@@ -690,13 +672,13 @@ mod tests {
     #[test]
     fn tokenize_dns_keyword() {
         let tokens = tokenize("dns").unwrap();
-        assert_eq!(tokens, vec![Token::Dns]);
+        assert_eq!(tokens, vec![Token::Protocol(Protocol::Dns)]);
     }
 
     #[test]
     fn tokenize_http_keyword() {
         let tokens = tokenize("http").unwrap();
-        assert_eq!(tokens, vec![Token::Http]);
+        assert_eq!(tokens, vec![Token::Protocol(Protocol::Http)]);
     }
 
     #[test]

@@ -39,22 +39,52 @@ pub enum Expr {
     BareField(FieldPath),
 }
 
-/// Protocols that can appear as bare keywords.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Protocol {
-    Tcp,
-    Udp,
-    Arp,
-    Icmp,
-    Ipv4,
-    Ipv6,
-    Ethernet,
-    Wifi,
-    Sll,
-    Dns,
-    Tls,
-    Quic,
-    Http,
+// Keep the lexer's keywords, discovery names and aliases together.
+macro_rules! protocols {
+    ($($kind:ident, $name:literal $(| $alias:literal)*, $label:literal;)+) => {
+        /// Protocols that can appear as bare keywords.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum Protocol { $($kind,)+ }
+
+        impl Protocol {
+            pub const ALL: &[Self] = &[$(Self::$kind,)+];
+
+            pub fn from_keyword(word: &str) -> Option<Self> {
+                match word {
+                    $($name $(| $alias)* => Some(Self::$kind),)+
+                    _ => None,
+                }
+            }
+
+            pub fn keyword(self) -> &'static str {
+                match self { $(Self::$kind => $name,)+ }
+            }
+
+            pub fn aliases(self) -> &'static [&'static str] {
+                match self { $(Self::$kind => &[$($alias),*],)+ }
+            }
+
+            pub fn label(self) -> &'static str {
+                match self { $(Self::$kind => $label,)+ }
+            }
+        }
+    };
+}
+
+protocols! {
+    Tcp, "tcp", "TCP";
+    Udp, "udp", "UDP";
+    Arp, "arp", "ARP";
+    Icmp, "icmp", "ICMP";
+    Ipv4, "ip", "IPv4";
+    Ipv6, "ipv6", "IPv6";
+    Ethernet, "eth" | "ethernet", "Ethernet";
+    Wifi, "wlan", "Wi-Fi (802.11)";
+    Sll, "sll", "Linux cooked capture";
+    Dns, "dns", "DNS";
+    Tls, "tls", "TLS ClientHello or ServerHello";
+    Quic, "quic", "QUIC";
+    Http, "http", "HTTP";
 }
 
 /// A dotted field path, e.g. `"ip.src"` or `"tcp.flags.syn"`.

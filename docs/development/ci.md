@@ -54,11 +54,13 @@ the recipe's commands in the native job after the workspace tests.
   also cover links that no longer appear in this repository. Preserve an
   old target when moving material and link it to the new section.
 - Compare the [command and tool tables](../references/feature-parity.md#command-reference)
-  with CLI help and MCP `tools/list`, the [field tables](../reference/display-filters.md#supported-fields)
-  with the [compiled field catalog](../../crates/fireshark-filter/examples/field_names.rs),
+  with CLI help and MCP `tools/list`, the generated [protocol, operator and field tables](../reference/display-filters.md)
+  with `fireshark fields --json`,
   and the [crate graph](../../crates/README.md#dependency-layers)
   and [fuzz targets](../../fuzz/README.md#layout) with Cargo metadata. To inspect
   the generated names, run `python3 -B scripts/check_docs.py --inventory`.
+  Regenerate the filter tables with `just docs-fields`. CI compares all rows
+  including presence, multiplicity, aliases and operator support.
 - Run shell examples whose opening fence says `sh docs-check` or
   `bash docs-check`. Put one command per line, with the input first.
   The checker passes parsed arguments directly to the local CLI. It accepts
