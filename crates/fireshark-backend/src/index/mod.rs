@@ -4,8 +4,8 @@ mod build;
 mod query;
 pub use query::{ConnectionSummary, Gap, Hit, IndexQuery, SearchPage, Unavailable};
 
-use crate::reread::{HELLO_LOOKBACK, decode_again};
-use fireshark_core::{DecodedFrame, Frame, FrameOrigin};
+use crate::reread::{HELLO_LOOKBACK, Replay, RereadError, decode_again};
+use fireshark_core::{DecodedFrame, Frame, FrameDecoder, FrameOrigin};
 use rusqlite::{Connection, OpenFlags};
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -15,7 +15,7 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
-const VERSION: i64 = 1;
+const VERSION: i64 = 2;
 const MAGIC: i64 = 0x4653484b;
 const CACHE: &str = "PRAGMA trusted_schema=OFF; PRAGMA temp_store=FILE; PRAGMA cache_size=-16384; PRAGMA mmap_size=0;";
 const MAX_SEGMENTS: usize = 1024;
@@ -37,6 +37,8 @@ pub enum IndexError {
     Invalid(&'static str),
     #[error("capture exceeds maximum packet count ({0})")]
     Limit(usize),
+    #[error("packet detail unavailable: incomplete context for the TLS hello")]
+    IncompleteContext,
 }
 pub type Result<T> = std::result::Result<T, IndexError>;
 
@@ -147,6 +149,7 @@ impl Index {
 pub struct Index {
     pub(crate) db: Connection,
     segments: Vec<Segment>,
+    version: i64,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -169,7 +172,7 @@ impl Index {
         db.execute_batch(CACHE)?;
         let magic: i64 = db.query_row("PRAGMA application_id", [], |r| r.get(0))?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if magic != MAGIC || version != VERSION {
+        if magic != MAGIC || !matches!(version, 1 | VERSION) {
             return Err(IndexError::Invalid(
                 "unrecognized index or incompatible schema",
             ));
@@ -214,7 +217,11 @@ impl Index {
         {
             return Err(IndexError::Invalid("invalid segment directory"));
         }
-        Ok(Self { db, segments })
+        Ok(Self {
+            db,
+            segments,
+            version,
+        })
     }
 
     pub fn segments(&self) -> &[Segment] {
@@ -271,30 +278,68 @@ impl Index {
             return Err(IndexError::Stale(segment));
         }
         let (packet, stream, frame) = self.read_frame(s, number, &mut file)?;
-        let decoded = decode_again(&frame, || -> Result<_> {
-            let mut earlier = self
-                .db
-                .prepare(
-                    "SELECT number FROM frames WHERE seg=? AND stream=? AND number<?
-                     ORDER BY number DESC LIMIT ?",
-                )?
-                .query_map(
-                    rusqlite::params![segment, stream, number, HELLO_LOOKBACK],
-                    |r| r.get::<_, u64>(0),
-                )?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            earlier.reverse();
-            earlier
-                .into_iter()
-                .map(|number| Ok(self.read_frame(s, number, &mut file)?.2))
-                .collect()
+        let expected = self.replay_marker(segment, number)?;
+        let decoded = decode_again(&frame, expected, |decoder| -> Result<_> {
+            for prior in self.replay_numbers(segment, stream, number)? {
+                let frame = self.read_frame(s, prior, &mut file)?.2;
+                decoder
+                    .decode(&frame)
+                    .map_err(|_| IndexError::Invalid("prior frame no longer decodes"))?;
+            }
+            Ok(())
         })?
-        .map_err(|_| IndexError::Invalid("frame no longer decodes"))?;
+        .map_err(|error| match error {
+            RereadError::Decode => IndexError::Invalid("frame no longer decodes"),
+            RereadError::Incomplete => IndexError::IncompleteContext,
+        })?;
         s.check()?;
         Ok((
             packet,
             DecodedFrame::new(frame, decoded).with_stream_id(stream),
         ))
+    }
+
+    fn replay_marker(&self, segment: u32, number: u64) -> Result<Option<Replay>> {
+        if self.version == 1 {
+            return Ok(None);
+        }
+        let code: u8 = self
+            .db
+            .prepare_cached("SELECT replay FROM frames WHERE seg=? AND number=?")?
+            .query_row(rusqlite::params![segment, number], |r| r.get(0))?;
+        Replay::from_code(code)
+            .map(Some)
+            .ok_or(IndexError::Invalid("invalid replay marker"))
+    }
+
+    fn replay_numbers(&self, segment: u32, stream: Option<u32>, number: u64) -> Result<Vec<u64>> {
+        // An extra row in a legacy index tells us whether the window is complete.
+        // Never read that extra frame from the source.
+        let (sql, limit) =
+            if self.version == 1 {
+                (
+                    "SELECT number FROM frames WHERE seg=? AND stream=? AND number<?
+              ORDER BY number DESC LIMIT ?",
+                    HELLO_LOOKBACK + 1,
+                )
+            } else {
+                ("SELECT number FROM frames WHERE seg=? AND stream=? AND number<? AND replay != 0
+              ORDER BY number DESC LIMIT ?", HELLO_LOOKBACK)
+            };
+        let mut earlier = self
+            .db
+            .prepare_cached(sql)?
+            .query_map(rusqlite::params![segment, stream, number, limit], |r| {
+                r.get(0)
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if earlier.len() > HELLO_LOOKBACK {
+            return Err(IndexError::Invalid(
+                "packet detail unavailable: incomplete context in legacy index. Run index build --rebuild",
+            ));
+        }
+        earlier.reverse();
+        Ok(earlier)
     }
 
     fn read_frame(
