@@ -45,6 +45,16 @@ the transition from `native-audit-3` to `native-audit-4`. The unversioned
 [TShark](../smoke/mixed-streams-stats-tshark-v1.0.3.json) stats examples
 are shared with the [stats schema tests](../../crates/fireshark-cli/tests/stats_command.rs).
 
+## Detached case attestation
+
+The [version 1 attestation](case-attestation-v1.json) covers the unchanged
+[released QUIC case](../smoke/quic-v1.0.3.json). It was made with a disposable
+OpenSSL Ed25519 key. OpenSSL also verified the signature independently.
+Only public material is retained. The [CLI tests](../../crates/fireshark-cli/tests/case_attestation.rs)
+and [MCP tests](../../crates/fireshark-mcp/tests/stdio_smoke.rs) compare
+the [expected report](case-report-v1.json) using a fixed test public key.
+Keep these examples intact when the contract evolves.
+
 ## MCP over stdio
 
 The [handshakes](v1.0.3/handshakes.json) map protocol dates to JSON-RPC

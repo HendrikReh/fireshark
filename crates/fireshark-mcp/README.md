@@ -68,7 +68,7 @@ Use `process_history` to [query an open snapshot](../../docs/references/mcp-serv
 | Tool | Purpose |
 |------|---------|
 | `export_case` | Return the session's [JSON manifest](../../docs/references/mcp-server.md#offline-cases) without notes or payload bytes |
-| `verify_case` | Compare the digest and replay the recorded queries against a session. Open a fresh session to check the file on disk. |
+| `verify_case` | Replay against a session and optionally [check a publisher signature](../../docs/references/mcp-server.md#verify_case). Open a fresh session to check the file on disk. |
 
 ### Comparison
 

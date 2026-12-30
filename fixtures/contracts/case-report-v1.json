@@ -1,0 +1,14 @@
+{
+  "verified": true,
+  "source_sha256": "5a95b98eb3f2dce3a19171707255783964fa8448b8dc5e0eedcb3b3207359759",
+  "frame_count": 37,
+  "findings": [],
+  "report": {
+    "report_version": 1,
+    "observed_bytes": 39604,
+    "source_matches": true,
+    "replay": "reproduced",
+    "signature": "trusted",
+    "publisher_key": "d5dd0a63349cbf41f9a685094245bcde60b91efed5f79bdd94b31f0f0001dbec"
+  }
+}

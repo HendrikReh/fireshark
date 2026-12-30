@@ -64,7 +64,7 @@ enum Command {
     Services(services::ServicesArgs),
     /// Compare two recordings: what each app does differently in the second one
     Changes(changes::ChangesArgs),
-    /// Export or verify an offline case against its original capture
+    /// Export, sign or verify an offline case
     #[command(subcommand)]
     Case(case::CaseCommand),
     /// Keep a capture open and answer requests from the Mac app on standard input

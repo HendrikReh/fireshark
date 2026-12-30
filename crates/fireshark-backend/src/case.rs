@@ -1,4 +1,9 @@
 //! Deterministic, offline case handoff. No paths or commands are read from a case.
+mod attestation;
+pub use attestation::{
+    AttestationInput, CaseAttestation, EvidenceReport, PublisherKey, ReplayStatus, SignatureStatus,
+};
+
 use std::borrow::Cow;
 use std::collections::HashMap;
 
@@ -142,10 +147,14 @@ pub struct CaseEvidence {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CaseVerification {
+    /// Whether replay succeeded, independent of any publisher attestation.
     pub verified: bool,
     pub source_sha256: String,
     pub frame_count: usize,
     pub findings: Vec<CaseFinding>,
+    /// Opt in to the evidence report without changing legacy JSON.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report: Option<EvidenceReport>,
 }
 
 /// Rebuild the old analysis from retained bytes, before interface scoping, QUIC
@@ -515,6 +524,7 @@ impl CaseManifest {
             source_sha256: replay.source_sha256,
             frame_count: replay.frames.len(),
             findings: replay.findings,
+            report: None,
         })
     }
 }
