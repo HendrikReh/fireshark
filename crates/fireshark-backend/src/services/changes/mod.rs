@@ -94,7 +94,8 @@ pub struct AppFacts {
 pub enum ChangeKind {
     /// The app contacts a server whose main domain is new for it.
     NewServer,
-    /// A server that worked before fails every time.
+    /// A previously successful server has failures and no observed success.
+    /// Some attempts may still be unresolved.
     ServerFails,
     /// The app sends at least 3 times as much per hour and at least 5 MB.
     SendsMore,
@@ -138,6 +139,8 @@ pub struct ChangeSide {
     pub connections: usize,
     pub lookups: usize,
     pub failed: usize,
+    /// Attempts without enough evidence to classify as successful or failed.
+    pub unresolved: usize,
     /// Payload that this Mac sent in the connections.
     pub uploaded_bytes: u64,
     /// For [`ChangeKind::SendsMore`].

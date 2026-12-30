@@ -344,7 +344,11 @@ async fn changes_between_two_sessions_have_packets_in_both() {
     let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
     let client = ().serve(transport).await.unwrap();
     let mut sessions = Vec::new();
-    for name in ["changes-before.pcapng", "changes-after.pcapng"] {
+    for name in [
+        "changes-before.pcapng",
+        "changes-after.pcapng",
+        "changes-mixed.pcapng",
+    ] {
         let path = support::repo_root().join("fixtures/smoke").join(name);
         let opened = client
             .call_tool(request("open_capture", serde_json::json!({"path":path})))
@@ -352,13 +356,13 @@ async fn changes_between_two_sessions_have_packets_in_both() {
             .unwrap();
         sessions.push(opened.structured_content.unwrap()["session_id"].clone());
     }
-    let list = async |mut arguments: serde_json::Value| {
+    let list = async |after: usize, mut arguments: serde_json::Value| {
         arguments["session_id_before"] = sessions[0].clone();
-        arguments["session_id_after"] = sessions[1].clone();
+        arguments["session_id_after"] = sessions[after].clone();
         let answer = client.call_tool(request("list_changes", arguments)).await;
         answer.unwrap().structured_content.unwrap()
     };
-    let changes = list(serde_json::json!({})).await;
+    let changes = list(1, serde_json::json!({})).await;
     assert_eq!(changes["total_changes"], 10);
     assert_eq!(changes["updated_apps"], serde_json::json!(["Chatter"]));
     let refused = &changes["changes"][3];
@@ -384,9 +388,37 @@ async fn changes_between_two_sessions_have_packets_in_both() {
     assert!(stream.to_string().contains("198.51.100.11"), "{stream}");
 
     let one = serde_json::json!({"app":"macos","ignore_new_servers":["macOS"]});
-    let one = list(one).await;
+    let one = list(1, one).await;
     assert_eq!(one["total_changes"], 1);
     assert_eq!(one["changes"][0]["server"], "time.local.example");
+
+    let mixed = list(2, serde_json::json!({})).await;
+    assert_eq!(mixed["total_changes"], 1);
+    let change = &mixed["changes"][0];
+    assert_eq!(change["kind"], "server_fails");
+    assert_eq!(
+        change["summary"],
+        "Of 4 attempts by Chatter to reach log.chatter.example, 1 failed (connection refused) and 3 remain unresolved"
+    );
+    let after = &change["after"];
+    assert_eq!(after["failed"], 1);
+    assert_eq!(after["unresolved"], 3);
+    let refusal = &after["evidence"][0];
+    assert_eq!(refusal["first_frame"], 4);
+    assert_eq!(refusal["first_packet_index"], 3);
+    assert_eq!(refusal["failures"][0]["kind"], "refused");
+    let stream = client
+        .call_tool(request(
+            "get_stream",
+            serde_json::json!({
+                "session_id": sessions[2], "stream_id": refusal["stream_id"]
+            }),
+        ))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(stream["packets"][1]["frame"]["frame_number"], 5);
     client.cancel().await.unwrap();
 }
 

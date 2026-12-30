@@ -1,4 +1,4 @@
-"""Write changes-before.pcapng and changes-after.pcapng: the same Mac on two days."""
+"""Write the Changes recordings of one Mac, including a short alternate second day."""
 from pathlib import Path
 
 import packets
@@ -153,3 +153,14 @@ mac.app("Late Caller")
 wait(mac.end - packets.clock)
 Connection(50019, ("198.51.100.70", HTTPS)).send(0, SYN)  # the recording ends here
 mac.write("changes-after.pcapng")
+
+# A short second day. All three pending attempts fall within the last five seconds.
+mac = Mac(1)
+mac.app("Chatter", "a1")
+for port in (50001, 50002, 50003):
+    Connection(port, ("198.51.100.11", HTTPS)).send(0, SYN)
+refuse(50004, "198.51.100.11")
+# A different server refuses one connection but then works.
+refuse(50005, "198.51.100.10")
+visit(50006, "198.51.100.10", "api.chatter.example")
+mac.write("changes-mixed.pcapng")

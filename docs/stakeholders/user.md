@@ -429,14 +429,23 @@ together.
   another server of a known company is no change. Customers of hosting services, such
   as `one.github.io` and `two.github.io`, count as different. If the name is unknown,
   Fireshark compares the address and says so.
-- **Server no longer works**: at least one connection worked before, and now all of
-  them fail. The reasons are the same as in the [services](#group-a-capture-by-service).
-  If the name of the server is no longer found, the failed DNS lookups are shown.
+- **Server no longer works** means at least one attempt worked before and
+  every attempt in the later recording failed. If some failed and others
+  remain unresolved, Fireshark shows both counts. For example, an unanswered
+  TCP attempt or DNS query in the final five seconds can still get a reply
+  after recording stops. Fireshark omits this change if any later attempt
+  succeeds or all are unresolved. See [services](#group-a-capture-by-service) for failure
+  reasons. If DNS cannot find the server, Fireshark shows the lookups.
 - **Sends much more**: the app sends at least 3 times as much per hour, and at least
   5 MB in the second recording. Both must last at least a minute. Only the contents of
   connections count, not their headers.
 - **Unencrypted web requests**: the app sends HTTP requests that anyone on the way can
   read, and did not before.
+
+The three examples for a failing server show failures first, then unresolved
+attempts if space remains. Try `fireshark changes fixtures/smoke/changes-before.pcapng fixtures/smoke/changes-mixed.pcapng`.
+The first three attempts are unresolved. The first example starts at frame 4
+and shows the refusal in frame 5.
 
 **Which app.** Browsers do not report new servers, because you visit new websites.
 Use `--ignore-new-servers` for other apps, such as a mail app that loads images. All

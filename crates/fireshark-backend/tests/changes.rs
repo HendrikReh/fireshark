@@ -212,6 +212,62 @@ fn without_processes_all_traffic_is_compared_together() {
 }
 
 #[test]
+fn mixed_attempts_show_the_refusal_before_unresolved_connections() {
+    let before = read("changes-before.pcapng");
+    let compare = |after: &Recording| changes(&before, after, &ChangesQuery::default());
+    let list = compare(&read("changes-mixed.pcapng"));
+    // The other server succeeded after a refusal.
+    assert_eq!(list.changes.len(), 1, "{:?}", summaries(&list));
+    let change = &list.changes[0];
+    assert_eq!(change.kind, ChangeKind::ServerFails);
+    assert_eq!(change.server.as_deref(), Some("log.chatter.example"));
+    assert!(
+        change.summary.contains("3 remain unresolved"),
+        "{}",
+        change.summary
+    );
+    assert!(!change.summary.contains("no longer works"));
+    assert_eq!((change.after.connections, change.after.failed), (4, 1));
+    assert_eq!(change.after.unresolved, 3);
+    assert_eq!(frames(&change.after), [4, 1, 2]);
+    assert_eq!(change.after.failures.len(), 1);
+    assert_eq!(change.after.failures[0].kind, FailureKind::Refused);
+
+    let subset = |range: std::ops::RangeInclusive<u64>| {
+        part("changes-mixed.pcapng", |packet| {
+            range.contains(&packet.frame().origin().unwrap().frame_number)
+        })
+    };
+    assert!(compare(&subset(1..=3)).changes.is_empty());
+    let failed = compare(&subset(4..=5));
+    assert_eq!(failed.changes[0].after.unresolved, 0);
+    assert_eq!(
+        summaries(&failed),
+        ["log.chatter.example no longer works for Chatter: connection refused"]
+    );
+    assert!(compare(&subset(6..=17)).changes.is_empty());
+}
+
+#[test]
+fn mixed_dns_lookups_without_app_names_show_the_dns_error_first() {
+    let before = without_apps("changes-before.pcapng");
+    // Drop the reply to the first query, retaining the second query and NXDOMAIN.
+    let after = part("changes-after.pcapng", |packet| {
+        matches!(packet.frame().origin().unwrap().frame_number, 3 | 5 | 6)
+    });
+    let list = changes(&before, &after, &ChangesQuery::default());
+    assert_eq!(
+        summaries(&list),
+        [
+            "Of 2 DNS lookups for sync.notes.example, 1 failed (DNS: NXDOMAIN) and 1 remains unresolved"
+        ]
+    );
+    let side = &list.changes[0].after;
+    assert_eq!((side.lookups, side.failed, side.unresolved), (2, 1, 1));
+    assert_eq!(frames(side), [5, 3]);
+}
+
+#[test]
 fn a_mac_without_a_network_does_not_make_every_server_fail() {
     let before = read("changes-before.pcapng");
     let client: std::net::IpAddr = [192, 0, 2, 10].into();
