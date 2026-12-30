@@ -20,9 +20,13 @@ FILTERS = "docs/reference/display-filters.md"
 DEVELOPER = "docs/development/contributing.md"
 
 
-def run(*command, stdin="", timeout=20):
+def run(*command, stdin="", timeout=20, expected_error=None):
     result = subprocess.run(command, cwd=ROOT, text=True, input=stdin,
                             capture_output=True, timeout=timeout)
+    if expected_error is not None:
+        if result.returncode != 1 or result.stdout or result.stderr.strip() != expected_error:
+            raise ValueError(f"expected exit 1 and diagnostic {expected_error!r}")
+        return ""
     if result.returncode:
         raise ValueError(result.stderr.strip() or f"{command[0]} exited {result.returncode}")
     return result.stdout
@@ -290,6 +294,14 @@ def check_examples(docs):
                 continue
             try:
                 args = example_args(line)
+                if (args[:2] == ["summary", "fixtures/smoke/dns-records.pcap"]
+                        and 'dns.qtype == "A"' in args):
+                    run(CLI, *args, expected_error=(
+                        "error: filter error: expected integer for 'dns.qtype' at position 13"
+                    ))
+                    expected.pop((path, "typed comparison"), None)
+                    count += 1
+                    continue
                 output = run(CLI, *args)
                 count += 1
                 if path == TUTORIAL and args[0] == "history":
@@ -311,11 +323,6 @@ def check_examples(docs):
                         raise ValueError(f"expected {query} on frames {frames}")
                     expected.pop((path, query), None)
                 elif args[:2] == ["summary", "fixtures/smoke/dns-records.pcap"]:
-                    if 'dns.qtype == "A"' in args:
-                        if output.strip():
-                            raise ValueError("expected no matches for a string DNS type")
-                        expected.pop((path, "typed comparison"), None)
-                        continue
                     if "--json" not in args or not any("dns.answer" in arg for arg in args):
                         raise ValueError("expected dns.answer and --json in DNS example")
                     if [json.loads(row)["index"] for row in output.splitlines()] != [1]:

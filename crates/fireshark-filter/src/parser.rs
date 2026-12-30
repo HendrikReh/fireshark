@@ -1,6 +1,10 @@
 use crate::FilterError;
 use crate::ast::{AddrValue, CmpOp, Expr, RegexPattern, ShorthandKind, Value};
+use crate::catalog::Operator;
+use crate::compile::Binding;
 use crate::lexer::{SpannedToken, Token, tokenize_spanned};
+
+type Bind<'a, F> = dyn FnMut(&str, usize) -> Result<Binding<F>, FilterError> + 'a;
 
 /// Maximum nesting depth for parenthesized and unary expressions.
 const MAX_DEPTH: usize = 128;
@@ -12,12 +16,23 @@ const MAX_TERMS: usize = 1 << 16;
 
 /// Parse a display filter expression string into an AST.
 pub fn parse(input: &str) -> Result<Expr, FilterError> {
+    parse_with(input, &mut |name, _| {
+        Ok(Binding::unchecked(name.to_owned()))
+    })
+}
+
+/// Bind at the original tokens, before "in" expands into equalities.
+/// The public syntax parser retains spellings without consulting the catalog.
+pub(crate) fn parse_with<F: Clone>(
+    input: &str,
+    bind: &mut Bind<'_, F>,
+) -> Result<Expr<F>, FilterError> {
     if input.trim().is_empty() {
         return Err(FilterError::new("empty filter expression", 0));
     }
     let tokens = tokenize_spanned(input)?;
     let mut cursor = Cursor::new(&tokens, input.len());
-    let expr = parse_expr(&mut cursor)?;
+    let expr = parse_or(&mut cursor, bind)?;
     if cursor.pos < tokens.len() {
         return Err(FilterError::new(
             format!("unexpected token {:?}", tokens[cursor.pos].token),
@@ -88,33 +103,35 @@ impl<'a> Cursor<'a> {
     }
 }
 
-fn parse_expr(cursor: &mut Cursor<'_>) -> Result<Expr, FilterError> {
-    parse_or(cursor)
-}
-
-fn parse_or(cursor: &mut Cursor<'_>) -> Result<Expr, FilterError> {
-    let first = parse_and(cursor)?;
+fn parse_or<F: Clone>(
+    cursor: &mut Cursor<'_>,
+    bind: &mut Bind<'_, F>,
+) -> Result<Expr<F>, FilterError> {
+    let first = parse_and(cursor, bind)?;
     let mut rest = Vec::new();
     while cursor.peek() == Some(&Token::Or) {
         cursor.advance();
-        rest.push(parse_and(cursor)?);
+        rest.push(parse_and(cursor, bind)?);
     }
     Ok(join(first, rest, Expr::Or))
 }
 
-fn parse_and(cursor: &mut Cursor<'_>) -> Result<Expr, FilterError> {
-    let first = parse_unary(cursor)?;
+fn parse_and<F: Clone>(
+    cursor: &mut Cursor<'_>,
+    bind: &mut Bind<'_, F>,
+) -> Result<Expr<F>, FilterError> {
+    let first = parse_unary(cursor, bind)?;
     let mut rest = Vec::new();
     while cursor.peek() == Some(&Token::And) {
         cursor.advance();
-        rest.push(parse_unary(cursor)?);
+        rest.push(parse_unary(cursor, bind)?);
     }
     Ok(join(first, rest, Expr::And))
 }
 
 /// Join a chain of terms, in order, as a balanced tree. Evaluating, cloning and
 /// dropping an `Expr` recurse, so a one-sided tree would exhaust the stack.
-fn join(mut first: Expr, mut rest: Vec<Expr>, op: fn(Box<Expr>, Box<Expr>) -> Expr) -> Expr {
+fn join<T>(mut first: T, mut rest: Vec<T>, op: fn(Box<T>, Box<T>) -> T) -> T {
     while !rest.is_empty() {
         let mut terms = rest.into_iter();
         if let Some(second) = terms.next() {
@@ -131,7 +148,10 @@ fn join(mut first: Expr, mut rest: Vec<Expr>, op: fn(Box<Expr>, Box<Expr>) -> Ex
     first
 }
 
-fn parse_unary(cursor: &mut Cursor<'_>) -> Result<Expr, FilterError> {
+fn parse_unary<F: Clone>(
+    cursor: &mut Cursor<'_>,
+    bind: &mut Bind<'_, F>,
+) -> Result<Expr<F>, FilterError> {
     if cursor.peek() == Some(&Token::Not) {
         cursor.depth += 1;
         if cursor.depth > MAX_DEPTH {
@@ -141,14 +161,17 @@ fn parse_unary(cursor: &mut Cursor<'_>) -> Result<Expr, FilterError> {
             ));
         }
         cursor.advance();
-        let inner = parse_unary(cursor)?;
+        let inner = parse_unary(cursor, bind)?;
         cursor.depth -= 1;
         return Ok(Expr::Not(Box::new(inner)));
     }
-    parse_atom(cursor)
+    parse_atom(cursor, bind)
 }
 
-fn parse_atom(cursor: &mut Cursor<'_>) -> Result<Expr, FilterError> {
+fn parse_atom<F: Clone>(
+    cursor: &mut Cursor<'_>,
+    bind: &mut Bind<'_, F>,
+) -> Result<Expr<F>, FilterError> {
     if cursor.peek() != Some(&Token::LParen) {
         cursor.count_term()?;
     }
@@ -167,7 +190,7 @@ fn parse_atom(cursor: &mut Cursor<'_>) -> Result<Expr, FilterError> {
                 ));
             }
             cursor.advance();
-            let expr = parse_expr(cursor)?;
+            let expr = parse_or(cursor, bind)?;
             cursor.depth -= 1;
             match cursor.peek() {
                 Some(Token::RParen) => {
@@ -216,48 +239,10 @@ fn parse_atom(cursor: &mut Cursor<'_>) -> Result<Expr, FilterError> {
         }
 
         // Identifier: field comparison or bare field
-        Token::Ident(_) => {
-            // Clone the identifier string so we don't hold a borrow
-            let field = match cursor.advance() {
-                Some(SpannedToken {
-                    token: Token::Ident(s),
-                    ..
-                }) => s.clone(),
-                _ => unreachable!(),
-            };
-
-            // Check if next token is a comparison operator
-            if let Some(op) = peek_cmp_op(cursor) {
-                cursor.advance(); // consume the operator
-                let value = parse_value(cursor)?;
-                Ok(Expr::Compare(field, op, value))
-            } else if cursor.peek() == Some(&Token::BitAnd) {
-                cursor.advance();
-                parse_masked(cursor, field)
-            } else if matches!(cursor.peek(), Some(Token::Ident(word)) if word == "in") {
-                cursor.advance();
-                parse_set(cursor, field)
-            } else if cursor.peek() == Some(&Token::Contains) {
-                cursor.advance();
-                let value = parse_string_value(cursor)?;
-                Ok(Expr::Compare(field, CmpOp::Contains, Value::Str(value)))
-            } else if cursor.peek() == Some(&Token::Matches) {
-                let matches_pos = cursor.current_position();
-                cursor.advance();
-                let pattern_str = parse_string_value(cursor)?;
-                let compiled = regex::Regex::new(&pattern_str)
-                    .map_err(|e| FilterError::new(format!("invalid regex: {e}"), matches_pos))?;
-                Ok(Expr::Compare(
-                    field,
-                    CmpOp::Matches,
-                    Value::Regex(RegexPattern {
-                        pattern: pattern_str,
-                        compiled,
-                    }),
-                ))
-            } else {
-                Ok(Expr::BareField(field))
-            }
+        Token::Ident(name) => {
+            let field = bind(name, cursor.current_position())?;
+            cursor.advance();
+            parse_field(cursor, field)
         }
 
         Token::FrameSlice { offset, length } => {
@@ -273,24 +258,69 @@ fn parse_atom(cursor: &mut Cursor<'_>) -> Result<Expr, FilterError> {
     }
 }
 
+fn parse_field<F: Clone>(
+    cursor: &mut Cursor<'_>,
+    field: Binding<F>,
+) -> Result<Expr<F>, FilterError> {
+    let op = match cursor.peek() {
+        Some(Token::BitAnd) => Operator::Mask,
+        Some(Token::Ident(word)) if word == "in" => Operator::In,
+        Some(Token::Contains) => Operator::Compare(CmpOp::Contains),
+        Some(Token::Matches) => Operator::Compare(CmpOp::Matches),
+        _ => peek_cmp_op(cursor).map_or(Operator::Bare, Operator::Compare),
+    };
+    field.check_operator(op, cursor.current_position())?;
+    if op != Operator::Bare {
+        cursor.advance();
+    }
+    match op {
+        Operator::Bare => Ok(Expr::BareField(field.key)),
+        Operator::In => parse_set(cursor, field),
+        Operator::Mask => parse_masked(cursor, field),
+        Operator::Compare(op) => {
+            let value = match op {
+                CmpOp::Contains => Value::Str(parse_string_value(cursor)?),
+                CmpOp::Matches => {
+                    let position = cursor.current_position();
+                    let pattern = parse_string_value(cursor)?;
+                    let compiled = regex::Regex::new(&pattern)
+                        .map_err(|e| FilterError::new(format!("invalid regex: {e}"), position))?;
+                    Value::Regex(RegexPattern { pattern, compiled })
+                }
+                _ => parse_literal(cursor, &field)?,
+            };
+            Ok(Expr::Compare(field.key, op, value))
+        }
+    }
+}
+
+fn parse_literal<F>(cursor: &mut Cursor<'_>, field: &Binding<F>) -> Result<Value, FilterError> {
+    let position = cursor.current_position();
+    let value = parse_value(cursor)?;
+    field.check_literal(&value, position)?;
+    Ok(value)
+}
+
 /// Parse the rest of `field & mask`, alone or compared with an integer. Alone,
 /// it asks whether any of the selected bits is set.
-fn parse_masked(cursor: &mut Cursor<'_>, field: String) -> Result<Expr, FilterError> {
-    let mask = parse_integer(cursor, "mask")?;
+fn parse_masked<F>(cursor: &mut Cursor<'_>, field: Binding<F>) -> Result<Expr<F>, FilterError> {
+    let integer = |cursor: &mut Cursor<'_>, context: &str| {
+        let position = cursor.current_position();
+        let value = parse_integer(cursor, context)?;
+        field.check_literal(&Value::Integer(value), position)?;
+        Ok::<u64, FilterError>(value)
+    };
+    let mask = integer(cursor, "mask")?;
     let Some(op) = peek_cmp_op(cursor) else {
-        return Ok(Expr::Masked(field, mask, CmpOp::Gt, 0));
+        return Ok(Expr::Masked(field.key, mask, CmpOp::Gt, 0));
     };
     cursor.advance();
-    Ok(Expr::Masked(
-        field,
-        mask,
-        op,
-        parse_integer(cursor, "integer")?,
-    ))
+    let value = integer(cursor, "integer")?;
+    Ok(Expr::Masked(field.key, mask, op, value))
 }
 
 /// Parse the rest of `field in {a, b}` as `field == a or field == b`.
-fn parse_set(cursor: &mut Cursor<'_>, field: String) -> Result<Expr, FilterError> {
+fn parse_set<F: Clone>(cursor: &mut Cursor<'_>, field: Binding<F>) -> Result<Expr<F>, FilterError> {
     let open = cursor.expect_advance("'{'")?;
     if open.token != Token::LBrace {
         return Err(FilterError::new(
@@ -299,7 +329,8 @@ fn parse_set(cursor: &mut Cursor<'_>, field: String) -> Result<Expr, FilterError
         ));
     }
     let member = |cursor: &mut Cursor<'_>| {
-        parse_value(cursor).map(|value| Expr::Compare(field.clone(), CmpOp::Eq, value))
+        parse_literal(cursor, &field)
+            .map(|value| Expr::Compare(field.key.clone(), CmpOp::Eq, value))
     };
     let first = member(cursor)?;
     let mut rest = Vec::new();
@@ -317,11 +348,11 @@ fn parse_set(cursor: &mut Cursor<'_>, field: String) -> Result<Expr, FilterError
 }
 
 /// Parse the rest of `frame[offset:length] == bytes`.
-fn parse_frame_bytes(
+fn parse_frame_bytes<F>(
     cursor: &mut Cursor<'_>,
     offset: usize,
     length: usize,
-) -> Result<Expr, FilterError> {
+) -> Result<Expr<F>, FilterError> {
     let operator = cursor.expect_advance("'==' or '!='")?;
     let equal = match operator.token {
         Token::Eq => true,

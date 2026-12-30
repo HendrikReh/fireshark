@@ -270,13 +270,17 @@ fn scan_number(input: &str, pos: &mut usize) -> Result<Token, FilterError> {
         .map_err(|_| FilterError::new(format!("invalid integer '{text}'"), start))
 }
 
+pub(crate) fn is_mac(text: &str) -> bool {
+    text.len() == 17
+        && text
+            .split(':')
+            .all(|g| g.len() == 2 && g.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 /// Read an address that contains colons. Six two-digit groups are a MAC
 /// address, which can never be valid IPv6, and compare as text.
 fn colon_address(text: &str, start: usize) -> Result<Token, FilterError> {
-    let groups = || text.split(':');
-    if groups().count() == 6
-        && groups().all(|g| g.len() == 2 && g.bytes().all(|b| b.is_ascii_hexdigit()))
-    {
+    if is_mac(text) {
         return Ok(Token::Str(text.to_string()));
     }
     text.parse::<Ipv6Addr>()

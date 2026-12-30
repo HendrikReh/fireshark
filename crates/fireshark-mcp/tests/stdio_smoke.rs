@@ -920,6 +920,44 @@ async fn stdio_server_handles_open_capture_tool() {
 }
 
 #[tokio::test]
+async fn typed_filter_failures_identify_the_bad_literal_and_leave_the_session_open() {
+    use serde_json::json;
+    let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
+    let client = ().serve(transport).await.unwrap();
+    let path = support::repo_root().join("fixtures/smoke/minimal.pcap");
+    let opened = client
+        .call_tool(request("open_capture", json!({"path": path})))
+        .await
+        .unwrap();
+    let id = opened.structured_content.unwrap()["session_id"].clone();
+    let query = |tool, filter: &str| request(tool, json!({"session_id": id, "filter": filter}));
+    for tool in ["list_packets", "export_case"] {
+        let error = client
+            .call_tool(query(tool, r#"tcp.port == "443""#))
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("expected integer for 'tcp.port' at position 12"),
+            "{error}"
+        );
+    }
+    let page = client
+        .call_tool(query("list_packets", "tcp.port == 443"))
+        .await
+        .unwrap();
+    assert_eq!(
+        page.structured_content.unwrap()["packets"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
 async fn an_oversized_filter_is_an_error_and_the_server_lives_on() {
     let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
     let client = ().serve(transport).await.unwrap();

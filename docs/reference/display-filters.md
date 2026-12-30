@@ -70,8 +70,24 @@ Compare specific protocol fields against values:
 ### Comparison Operators
 
 `bare` means using a field alone. A bare boolean must be true. Any other bare
-field matches if present. The operator table describes meaningful comparisons.
-A mismatched literal such as `dns.qtype == "A"` may parse but never match.
+field matches if present. A missing field fails every comparison, including
+`!=`. For example, on a UDP packet `tcp.port != 443` is false and
+`not (tcp.port == 443)` is true.
+
+The native compiler checks field names, operators, bit masks and every set
+member before matching packets. Diagnostics count UTF-8 bytes from zero.
+For `tcp.port == "443"` the opening quote at byte 12 is the error location.
+Use `tcp.port == 443`. Likewise, compare `dns.qtype` with `1` for A records.
+
+Integer literals and masks must fit the declared unsigned width. Ports
+accept 0 through 65535 and `tcp.flags` accepts 0 through `0xfff`. Use an
+unquoted address or IPv4 prefix for address fields. MAC addresses use six
+colon-separated hexadecimal byte pairs. Use `true` or `false` for booleans.
+The string operators below still accept formatted non-text fields.
+
+[Saved cases](../references/compatibility.md#verify-cases-and-rebuild-indexes)
+retain the comparison behavior of the original exporter, including
+previously accepted comparisons that could never match.
 
 <!-- catalog operators -->
 | Field type | Supported operators |

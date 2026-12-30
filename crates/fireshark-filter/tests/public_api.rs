@@ -55,8 +55,7 @@ fn a_mask_selects_bits_of_a_number() {
         ("tcp.port & 1 == 1", true),
         ("tcp.port & 1 == 0", true),
         ("tcp.port & 1 != 1", false),
-        // A mask means nothing for text and addresses or a missing field.
-        ("ip.src & 1", false),
+        // A mask does not turn an absent field into zero.
         ("udp.length & 0 == 0", false),
     ]);
 }

@@ -18,15 +18,17 @@ impl PartialEq for RegexPattern {
 impl Eq for RegexPattern {}
 
 /// A display filter expression AST node.
+/// Parsed expressions use field names. The compiler builds the same balanced
+/// tree with catalog IDs, so packet evaluation never searches for a name.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Expr {
-    And(Box<Expr>, Box<Expr>),
-    Or(Box<Expr>, Box<Expr>),
-    Not(Box<Expr>),
+pub enum Expr<F = FieldPath> {
+    And(Box<Expr<F>>, Box<Expr<F>>),
+    Or(Box<Expr<F>>, Box<Expr<F>>),
+    Not(Box<Expr<F>>),
     HasProtocol(Protocol),
-    Compare(FieldPath, CmpOp, Value),
+    Compare(F, CmpOp, Value),
     /// Compare the bits of an integer field that a mask selects.
-    Masked(FieldPath, u64, CmpOp, u64),
+    Masked(F, u64, CmpOp, u64),
     /// Whether the frame has these bytes at an offset or, if not `equal`, has
     /// others or ends before them.
     FrameBytes {
@@ -36,7 +38,7 @@ pub enum Expr {
     },
     Shorthand(ShorthandKind),
     /// Truthy check: boolean field -> true test; non-boolean -> presence check.
-    BareField(FieldPath),
+    BareField(F),
 }
 
 // Keep the lexer's keywords, discovery names and aliases together.

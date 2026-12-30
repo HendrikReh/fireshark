@@ -45,6 +45,15 @@ the transition from `native-audit-3` to `native-audit-4`. The unversioned
 [TShark](../smoke/mixed-streams-stats-tshark-v1.0.3.json) stats examples
 are shared with the [stats schema tests](../../crates/fireshark-cli/tests/stats_command.rs).
 
+## Typed filter replay
+
+The [field version 1 case](filter-untyped-v1.json) was exported by
+`7c94beb2b8fd45fbeb11d49b3c212d7750ed70c7` against [minimal.pcap](../smoke/minimal.pcap).
+Its query combines a raw TCP pointer with a quoted port and an address mask.
+The earlier reader treated the latter two comparisons as false. Negating
+their disjunction selected frame 1. The [case replay test](../../crates/fireshark-cli/tests/typed_filters.rs)
+checks the same result and verifies that a new export rejects the query.
+
 ## Detached case attestation
 
 The [version 1 attestation](case-attestation-v1.json) covers the unchanged

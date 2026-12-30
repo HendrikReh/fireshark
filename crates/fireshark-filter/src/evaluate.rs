@@ -4,24 +4,39 @@ use std::net::{IpAddr, Ipv4Addr};
 use fireshark_core::{DecodedFrame, Layer, format_mac};
 
 use crate::ast::{AddrValue, CmpOp, Expr, Protocol, ShorthandKind, Value};
+use crate::catalog::FieldId;
 use crate::fields::{FieldValue, resolve_field};
 
 /// Evaluate a display filter expression against a decoded frame.
 pub fn evaluate(expr: &Expr, decoded: &DecodedFrame) -> bool {
+    evaluate_with(expr, decoded, |name| FieldId::from_name(name))
+}
+
+pub(crate) fn evaluate_with<F>(
+    expr: &Expr<F>,
+    decoded: &DecodedFrame,
+    id: impl Fn(&F) -> Option<FieldId> + Copy,
+) -> bool {
+    let test = |e| evaluate_with(e, decoded, id);
+    let resolve = |field| id(field).and_then(|id| resolve_field(id, decoded));
     match expr {
-        Expr::And(l, r) => evaluate(l, decoded) && evaluate(r, decoded),
-        Expr::Or(l, r) => evaluate(l, decoded) || evaluate(r, decoded),
-        Expr::Not(e) => !evaluate(e, decoded),
+        Expr::And(l, r) => test(l) && test(r),
+        Expr::Or(l, r) => test(l) || test(r),
+        Expr::Not(e) => !test(e),
         Expr::HasProtocol(p) => has_protocol(p, decoded),
-        Expr::Compare(field, op, value) => compare_field(field, op, value, decoded),
-        Expr::Masked(field, mask, op, value) => compare_masked(field, *mask, op, *value, decoded),
+        Expr::Compare(field, op, value) => {
+            resolve(field).is_some_and(|left| compare_values(&left, op, value))
+        }
+        Expr::Masked(field, mask, op, value) => compare_masked(resolve(field), *mask, op, *value),
         Expr::FrameBytes {
             offset,
             bytes,
             equal,
         } => (frame_bytes(*offset, bytes.len(), decoded) == Some(bytes)) == *equal,
         Expr::Shorthand(kind) => evaluate_shorthand(kind, decoded),
-        Expr::BareField(field) => evaluate_bare_field(field, decoded),
+        Expr::BareField(field) => {
+            resolve(field).is_some_and(|value| !matches!(value, FieldValue::Bool(false)))
+        }
     }
 }
 
@@ -49,15 +64,8 @@ fn has_protocol(protocol: &Protocol, decoded: &DecodedFrame) -> bool {
         })
 }
 
-fn compare_field(field: &str, op: &CmpOp, value: &Value, decoded: &DecodedFrame) -> bool {
-    match resolve_field(field, decoded) {
-        Some(resolved) => compare_values(&resolved, op, value),
-        None => false,
-    }
-}
-
-fn compare_masked(field: &str, mask: u64, op: &CmpOp, value: u64, decoded: &DecodedFrame) -> bool {
-    let masked = match resolve_field(field, decoded) {
+fn compare_masked(field: Option<FieldValue<'_>>, mask: u64, op: &CmpOp, value: u64) -> bool {
+    let masked = match field {
         Some(FieldValue::Integer(n)) => FieldValue::Integer(n & mask),
         Some(FieldValue::PortPair(source, destination)) => {
             let bits = |port: u16| (u64::from(port) & mask) as u16;
@@ -137,14 +145,6 @@ fn addr_matches(ip: &IpAddr, addr: &AddrValue) -> bool {
         }
         (IpAddr::V6(actual), AddrValue::V6(expected)) => actual == expected,
         _ => false,
-    }
-}
-
-fn evaluate_bare_field(field: &str, decoded: &DecodedFrame) -> bool {
-    match resolve_field(field, decoded) {
-        Some(FieldValue::Bool(b)) => b,
-        Some(_) => true,
-        None => false,
     }
 }
 
@@ -660,7 +660,7 @@ mod tests {
             "../../../fixtures/bytes/ethernet_ipv6_icmp.bin"
         ));
         // ipv6.hlim should be resolvable
-        let field = resolve_field("ipv6.hlim", &decoded);
+        let field = resolve_field(FieldId::Ipv6HopLimit, &decoded);
         assert!(field.is_some());
     }
 
@@ -750,7 +750,7 @@ mod tests {
             "../../../fixtures/bytes/ethernet_ipv4_tcp_tls_client_hello.bin"
         ));
         // Record version is present and resolvable
-        let field = resolve_field("tls.record_version", &decoded);
+        let field = resolve_field(FieldId::TlsRecordVersion, &decoded);
         assert!(field.is_some());
     }
 
