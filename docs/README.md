@@ -2,6 +2,10 @@
 
 The [v1.0.3 release notes](releases/v1.0.3.md) include Apple silicon downloads, the changes since v1.0.2 and known limits. The [v1.0.0 release notes](releases/v1.0.0.md) cover the changes since v0.9.0. See the [SwiftUI viewer guide](../apps/Fireshark/README.md) for installation, the sample capture and theme controls.
 
+## Engineering direction
+
+Read the [architecture review and decision index](architecture/README.md) for the accepted target design, evidence, engineering standards, privacy policy and implementation epics. The [roadmap](ROADMAP.md#release-sequence) distinguishes the next offline release from the conditional recording trial. The stakeholder guides below describe earlier and current behavior while the [documentation migration](architecture/documentation.md) proceeds.
+
 ## Stakeholder Guides
 
 Audience-specific guides covering the same product from different perspectives.

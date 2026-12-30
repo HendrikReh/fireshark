@@ -534,7 +534,8 @@ Detailed documentation by audience:
 | [MCP Server Reference](docs/references/mcp-server.md) | MCP installation, all 36 tools with parameters, example workflow |
 | [CLI / MCP Feature Parity](docs/references/feature-parity.md) | Side-by-side comparison of CLI and MCP capabilities |
 | [RFC Compliance Audit](docs/references/rfc-compliance-audit.md) | Canonical RFC-level protocol compliance audit summary and source list |
-| [Roadmap](docs/ROADMAP.md) | Version history, planned features, current metrics |
+| [Roadmap](docs/ROADMAP.md) | Release sequence, recording trial and measurement targets |
+| [Architecture review and decisions](docs/architecture/README.md) | Evidence, target design, engineering standards and implementation epics |
 
 ## License
 
