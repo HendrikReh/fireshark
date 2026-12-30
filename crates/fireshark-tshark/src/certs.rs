@@ -1,6 +1,8 @@
 //! TLS certificate extraction via tshark field dissection.
 
+use std::fs::File;
 use std::path::Path;
+use std::process::Command;
 
 use crate::command::{DEFAULT_TIMEOUT, run_with_timeout, tshark};
 use crate::reassembly::TlsCertInfo;
@@ -18,12 +20,25 @@ pub fn extract_certificates(
     capture_path: &Path,
 ) -> Result<Vec<TlsCertInfo>, TsharkError> {
     let mut cmd = tshark(tshark_path);
+    cmd.arg("-r").arg(capture_path);
+    run(cmd)
+}
+
+/// Read a capture from its current file position without reopening a path.
+pub fn extract_certificates_from_file(
+    tshark_path: &Path,
+    input: File,
+) -> Result<Vec<TlsCertInfo>, TsharkError> {
+    let mut cmd = tshark(tshark_path);
+    cmd.args(["-r", "-"]).stdin(input);
+    run(cmd)
+}
+
+fn run(mut cmd: Command) -> Result<Vec<TlsCertInfo>, TsharkError> {
     // Only extract fields that are portable across tshark versions.
     // x509sat.OrganizationName is not recognized by all versions, so we
     // omit it and leave organization as None.
-    cmd.arg("-r")
-        .arg(capture_path)
-        .arg("-Y")
+    cmd.arg("-Y")
         .arg("tls.handshake.type == 11")
         .arg("-T")
         .arg("fields")
@@ -66,9 +81,9 @@ pub fn parse_cert_output(output: &str) -> Result<Vec<TlsCertInfo>, TsharkError> 
         let frame_number: usize = fields[0].parse().map_err(|e| {
             TsharkError::ParseOutput(format!("invalid frame number '{}': {e}", fields[0]))
         })?;
-        // tshark frame.number is 1-based; convert to 0-based for consistency
-        // with the rest of the fireshark API.
-        let packet_index = frame_number.saturating_sub(1);
+        let packet_index = frame_number
+            .checked_sub(1)
+            .ok_or_else(|| TsharkError::ParseOutput("frame number must be positive".into()))?;
 
         let common_name = fields.get(1).and_then(|s| non_empty(s)).map(String::from);
 
@@ -81,6 +96,7 @@ pub fn parse_cert_output(output: &str) -> Result<Vec<TlsCertInfo>, TsharkError> 
         let organization = fields.get(3).and_then(|s| non_empty(s)).map(String::from);
 
         certs.push(TlsCertInfo {
+            frame_number: frame_number as u64,
             packet_index,
             common_name,
             san_dns_names,
@@ -105,6 +121,7 @@ mod tests {
         let output = "42\texample.com\twww.example.com,example.com\tExample Inc.\n";
         let certs = parse_cert_output(output).unwrap();
         assert_eq!(certs.len(), 1);
+        assert_eq!(certs[0].frame_number, 42);
         assert_eq!(certs[0].packet_index, 41);
         assert_eq!(certs[0].common_name.as_deref(), Some("example.com"));
         assert_eq!(certs[0].san_dns_names, ["www.example.com", "example.com"]);
@@ -147,6 +164,7 @@ mod tests {
 
     #[test]
     fn parse_cert_tsv_bad_frame_number() {
+        assert!(parse_cert_output("0\texample.com\t\t\n").is_err());
         let output = "notanumber\texample.com\t\t\n";
         assert!(parse_cert_output(output).is_err());
     }

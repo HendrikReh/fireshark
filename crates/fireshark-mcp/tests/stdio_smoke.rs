@@ -440,6 +440,82 @@ async fn services_link_lookups_connections_and_failures() {
     client.cancel().await.unwrap();
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn certificates_use_verified_bytes_and_decoded_frame_references() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("input.pcap");
+    let original = dir.path().join("original.pcap");
+    let rows = dir.path().join("rows");
+    let mut bytes = fs::read(support::repo_root().join("fixtures/smoke/minimal.pcap")).unwrap();
+    // The short first record is skipped by native decoding.
+    bytes.splice(24..24, [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 60, 0, 0, 0, 0]);
+    fs::write(&input, &bytes).unwrap();
+    fs::write(&original, &bytes).unwrap();
+    fs::write(&rows, "2\texample.test\twww.example.test\n").unwrap();
+
+    // Only the child server sees the stand-in. Verify the entire input stream.
+    let tshark = dir.path().join("tshark");
+    fs::write(
+        &tshark,
+        r#"#!/bin/sh
+if [ "$1" = "--version" ]; then echo "TShark (Wireshark) 5.0.1"; exit 0; fi
+[ "$1 $2 $3" = "-n -r -" ] || exit 1
+/usr/bin/cmp - "$ORIGINAL" || exit 2
+/bin/cat "$ROWS"
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&tshark, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut cmd = Command::new(cargo_bin("fireshark-mcp"));
+    cmd.env("PATH", dir.path())
+        .env("ORIGINAL", &original)
+        .env("ROWS", &rows);
+    let client = ().serve(TokioChildProcess::new(cmd).unwrap()).await.unwrap();
+    let opened = client
+        .call_tool(request("open_capture", serde_json::json!({"path": input})))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    let certificates = || {
+        request(
+            "get_certificates",
+            serde_json::json!({"session_id": opened["session_id"]}),
+        )
+    };
+    let result = client
+        .call_tool(certificates())
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    let cert = &result["certificates"][0];
+    assert_eq!(cert["packet_index"], 0);
+    assert_eq!(cert["frame"]["frame_number"], 2);
+    assert_eq!(cert["frame"]["record_offset"], 41);
+    assert_eq!(cert["common_name"], "example.test");
+    assert_eq!(cert["san_dns_names"][0], "www.example.test");
+
+    for frame in [1, 3] {
+        fs::write(&rows, format!("{frame}\tunknown.test\t\n")).unwrap();
+        let error = client.call_tool(certificates()).await.unwrap_err();
+        assert!(error.to_string().contains("no decoded packet"), "{error}");
+    }
+
+    // Replace the source with another valid capture of the same size.
+    bytes[24] ^= 1;
+    let replacement = dir.path().join("replacement.pcap");
+    fs::write(&replacement, bytes).unwrap();
+    fs::rename(replacement, input).unwrap();
+    let error = client.call_tool(certificates()).await.unwrap_err();
+    assert!(error.to_string().contains("source changed"), "{error}");
+    client.cancel().await.unwrap();
+}
+
 #[tokio::test]
 async fn case_replays_the_open_snapshot_and_detects_a_changed_source_on_reopen() {
     let path = support::repo_root().join("fixtures/smoke/cleartext-observations.pcap");

@@ -21,8 +21,9 @@ use fireshark_backend::{AnalyzedCapture, AuditEngine, DEFAULT_MAX_PACKETS, VALID
 
 const DEFAULT_MAX_SESSIONS: usize = 8;
 
-/// Lightweight snapshot of session metadata for reassembly operations.
+/// Capture and source path acquired together under the session lock.
 pub struct SessionSnapshot {
+    pub(crate) capture: Arc<AnalyzedCapture>,
     path: Option<PathBuf>,
 }
 
@@ -147,7 +148,7 @@ impl ToolService {
         })
     }
 
-    /// Acquire the session path for certificate extraction.
+    /// Acquire the analysis and its source path for certificate extraction.
     pub async fn acquire_capture_for_reassembly(
         &self,
         session_id: &str,
@@ -159,6 +160,7 @@ impl ToolService {
             .ok_or_else(|| SessionError::NotFound(session_id.to_string()))?;
         session.touch();
         Ok(SessionSnapshot {
+            capture: session.capture_arc(),
             path: session.path().map(|p| p.to_path_buf()),
         })
     }

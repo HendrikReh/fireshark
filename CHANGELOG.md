@@ -20,6 +20,8 @@ Versions that are missing here, such as 0.6 or 0.10, were never published. Their
 
 ### Changed
 
+- MCP `get_certificates` now returns the original `frame` alongside the decoded `packet_index`. It rejects changed files and reports an error if a certificate cannot be linked to a decoded packet.
+- Rust `TlsCertInfo` now includes the one-based `frame_number` from TShark. Its existing `packet_index` remains the zero-based file position.
 - MCP: `record_version` is `null` for a TLS hello in QUIC, because QUIC has no TLS records.
 - Rust crates: `TlsClientHelloLayer::record_version` is now an `Option`, and `encrypted_client_hello` is new.
 

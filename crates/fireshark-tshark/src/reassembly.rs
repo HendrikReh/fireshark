@@ -51,6 +51,9 @@ pub struct HttpExchange {
 /// TLS certificate information extracted via tshark field dissection.
 #[derive(Debug, Clone)]
 pub struct TlsCertInfo {
+    /// One-based frame.number reported by TShark.
+    pub frame_number: u64,
+    /// Zero-based file position for the CLI. Decoded sessions can skip records.
     pub packet_index: usize,
     pub common_name: Option<String>,
     pub san_dns_names: Vec<String>,

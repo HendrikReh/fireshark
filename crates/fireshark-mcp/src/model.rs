@@ -794,10 +794,25 @@ pub struct StreamPayloadView {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct CertificateView {
+    /// Original capture record, including the one-based frame number.
+    pub frame: fireshark_backend::FrameReference,
+    /// Zero-based index for get_packet in this session.
     pub packet_index: usize,
     pub common_name: Option<String>,
     pub san_dns_names: Vec<String>,
     pub organization: Option<String>,
+}
+
+impl From<fireshark_backend::certificates::CertificateObservation> for CertificateView {
+    fn from(cert: fireshark_backend::certificates::CertificateObservation) -> Self {
+        Self {
+            frame: cert.frame,
+            packet_index: cert.packet_index,
+            common_name: cert.common_name,
+            san_dns_names: cert.san_dns_names,
+            organization: cert.organization,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

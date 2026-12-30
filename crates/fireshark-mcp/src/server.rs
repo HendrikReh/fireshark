@@ -16,10 +16,9 @@ use std::path::PathBuf;
 
 use crate::model::{
     CaptureComparisonView, CaptureDescriptionView, CaptureSummaryView, CertificateListView,
-    CertificateView, CloseCaptureResponse, DecodeIssueListResponse, EndpointListResponse,
-    FindingListResponse, OpenCaptureResponse, PacketDetailView, PacketListResponse,
-    ProtocolSummaryResponse, StreamListResponse, StreamPacketsResponse, StreamPayloadView,
-    StreamSegmentView,
+    CloseCaptureResponse, DecodeIssueListResponse, EndpointListResponse, FindingListResponse,
+    OpenCaptureResponse, PacketDetailView, PacketListResponse, ProtocolSummaryResponse,
+    StreamListResponse, StreamPacketsResponse, StreamPayloadView, StreamSegmentView,
 };
 use crate::query::PacketSearch;
 use crate::tools::{ToolError, ToolService};
@@ -766,50 +765,32 @@ impl FiresharkMcpServer {
     }
 
     #[tool(
-        description = "Extract TLS certificate information from a capture",
+        description = "Extract TLS certificates with source frames and decoded packet indexes. Requires TShark and the unchanged capture file.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn get_certificates(
         &self,
         Parameters(request): Parameters<SessionRequest>,
     ) -> Result<Json<CertificateListView>, ErrorData> {
-        let (tshark_path, _version) = fireshark_tshark::discover().map_err(|e| {
-            ErrorData::internal_error(
-                format!("tshark required for certificate extraction: {e}"),
-                None,
-            )
-        })?;
-
-        let capture = self
+        let snapshot = self
             .tools
             .acquire_capture_for_reassembly(&request.session_id)
             .await
             .map_err(tool_error)?;
 
-        let capture_path = capture
-            .path()
-            .ok_or_else(|| {
-                ErrorData::internal_error(
-                    "session has no capture path for certificate extraction",
-                    None,
-                )
-            })?
-            .to_path_buf();
+        let certificates = tokio::task::spawn_blocking(move || {
+            let path = snapshot
+                .path()
+                .ok_or(fireshark_backend::certificates::CertificateError::MissingEvidence)?;
+            snapshot.capture.certificates(path)
+        })
+        .await
+        .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
+        .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
 
-        let certs = fireshark_tshark::certs::extract_certificates(&tshark_path, &capture_path)
-            .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
-
-        let certificates = certs
-            .into_iter()
-            .map(|c| CertificateView {
-                packet_index: c.packet_index,
-                common_name: c.common_name,
-                san_dns_names: c.san_dns_names,
-                organization: c.organization,
-            })
-            .collect();
-
-        Ok(Json(CertificateListView { certificates }))
+        Ok(Json(CertificateListView {
+            certificates: certificates.into_iter().map(Into::into).collect(),
+        }))
     }
 }
 

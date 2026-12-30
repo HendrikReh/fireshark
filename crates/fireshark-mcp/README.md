@@ -83,7 +83,7 @@ Use `process_history` to [query an open snapshot](../../docs/references/mcp-serv
 
 | Tool | Description |
 |------|-------------|
-| `get_certificates` | Extract TLS certificate details: subject CN, SAN DNS names, organization (requires tshark backend) |
+| `get_certificates` | Return TLS certificate details with original frame references and decoded packet indexes. Requires TShark and an unchanged source file. |
 
 For complete tool documentation including parameters and examples, see [MCP Server Reference](../../docs/references/mcp-server.md).
 
