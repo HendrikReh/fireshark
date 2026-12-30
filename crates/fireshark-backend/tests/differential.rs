@@ -3,13 +3,22 @@ mod support;
 use fireshark_backend::{BackendCapture, BackendKind};
 
 fn has_tshark() -> bool {
-    fireshark_tshark::is_available()
+    // A successful shell preflight alone does not guarantee a supported version.
+    match fireshark_tshark::discover() {
+        Ok(_) => true,
+        Err(error) if std::env::var_os("FIRESHARK_REQUIRE_TSHARK").is_some() => {
+            panic!("differential tests require TShark: {error}")
+        }
+        Err(error) => {
+            eprintln!("skipping: {error}");
+            false
+        }
+    }
 }
 
 #[test]
 fn native_and_tshark_agree_on_packet_count() {
     if !has_tshark() {
-        eprintln!("skipping: tshark not available");
         return;
     }
     let fixture = support::repo_root().join("fixtures/smoke/minimal.pcap");
@@ -21,7 +30,6 @@ fn native_and_tshark_agree_on_packet_count() {
 #[test]
 fn native_and_tshark_agree_on_protocol() {
     if !has_tshark() {
-        eprintln!("skipping: tshark not available");
         return;
     }
     let fixture = support::repo_root().join("fixtures/smoke/minimal.pcap");
@@ -37,7 +45,6 @@ fn native_and_tshark_agree_on_protocol() {
 #[test]
 fn native_and_tshark_agree_on_fuzz_fixture_packet_count() {
     if !has_tshark() {
-        eprintln!("skipping: tshark not available");
         return;
     }
     let fixture = support::repo_root().join("fixtures/smoke/fuzz-2006-06-26-2594.pcap");
@@ -49,7 +56,6 @@ fn native_and_tshark_agree_on_fuzz_fixture_packet_count() {
 #[test]
 fn native_and_tshark_agree_on_source_endpoint() {
     if !has_tshark() {
-        eprintln!("skipping: tshark not available");
         return;
     }
     let fixture = support::repo_root().join("fixtures/smoke/minimal.pcap");
@@ -80,7 +86,6 @@ fn native_and_tshark_agree_on_source_endpoint() {
 #[test]
 fn native_and_tshark_agree_on_destination_endpoint() {
     if !has_tshark() {
-        eprintln!("skipping: tshark not available");
         return;
     }
     let fixture = support::repo_root().join("fixtures/smoke/minimal.pcap");
@@ -111,7 +116,6 @@ fn native_and_tshark_agree_on_destination_endpoint() {
 #[test]
 fn native_and_tshark_agree_on_dns_packet_count() {
     if !has_tshark() {
-        eprintln!("skipping: tshark not available");
         return;
     }
     let fixture = support::repo_root().join("fixtures/smoke/wireshark-dns.pcap");

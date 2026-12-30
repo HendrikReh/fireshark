@@ -684,7 +684,7 @@ Always run `just check` before considering any work complete. It runs three stag
 2. **`clippy`** -- fails on any warning (since `-D warnings` is set)
 3. **`test`** -- runs all workspace tests
 
-For locked Rust checks and the mocked release suites, see the [pull request workflow](devops.md#verification-commands).
+For locked Rust checks, mocked packaging, Swift viewer and MCP tests, and required TShark comparisons, see the [pull request verification commands](devops.md#verification-commands).
 
 If clippy fails, fix the issue rather than suppressing the lint. If tests fail, investigate before proceeding.
 
