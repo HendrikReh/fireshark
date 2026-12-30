@@ -14,6 +14,7 @@ mod backend;
 pub mod browse;
 mod capture;
 pub mod case;
+pub mod certificates;
 pub mod compare;
 mod error;
 pub mod history;

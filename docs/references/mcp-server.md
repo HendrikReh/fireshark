@@ -476,7 +476,22 @@ Extract TLS certificate information.
 |-----------|------|----------|-------------|
 | `session_id` | string | yes | Session ID |
 
-Returns: list of `CertificateView` (packet_index, common_name, san_dns_names, organization)
+The result contains a `certificates` array. Each entry includes `common_name`,
+`san_dns_names`, `organization`, the original `frame` reference and the
+zero-based `packet_index` to use with `get_packet`. For example, if the
+decoder skipped the first record, `frame.frame_number` can be 2 while
+`packet_index` is 0. If any certificate has no matching decoded packet,
+the request fails and identifies the source frame.
+
+`common_name` carries TShark's `x509sat.printableString` output, which may
+include other names. The adapter leaves `organization` set to `null`.
+These fields describe observations only. The tool does not validate certificates.
+
+Keep the original file available. Each call makes a private temporary copy
+of the entire capture, including skipped records, and checks its length and
+SHA-256 against the bytes read at session open. Allow temporary disk space
+for one capture per concurrent call. TShark reads the verified copy. If the
+source changes, open a new session to inspect the new file.
 
 ## Example Workflow
 

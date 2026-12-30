@@ -165,13 +165,15 @@ for the recognized messages and limits.
 
 ### TLS Certificate Extraction
 
-TLS certificate details can be extracted from captures using the `get_certificates` MCP tool (requires tshark backend). This extracts:
+Use [`get_certificates`](../references/mcp-server.md#get_certificates) to
+inspect TLS certificate messages visible to TShark. Keep the original capture
+available and unchanged. Each result includes the original frame and the
+packet index you can pass to `get_packet`.
 
-- Subject Common Name (CN)
-- Subject Alternative Name (SAN) DNS entries
-- Organization name
-
-This is useful for identifying which services are being contacted and verifying certificate validity during security audits.
+Look in `san_dns_names` for DNS names listed in the certificate. The
+`common_name` field contains printable strings from TShark and may include
+other names. The current adapter leaves `organization` empty. This tool
+does not validate the certificate or verify the identity of the server.
 
 ### Compare Two Captures
 
@@ -1171,7 +1173,7 @@ Any MCP-compatible client can connect by spawning the binary as a subprocess ove
 
 | Tool | Parameters | Returns |
 |------|-----------|---------|
-| `get_certificates` | `session_id` | TLS certificate details: subject CN, SAN DNS names, organization (requires tshark backend) |
+| `get_certificates` | `session_id` | TLS certificate fields and packet references from a verified capture copy (requires TShark) |
 
 ### Workflow Example
 
