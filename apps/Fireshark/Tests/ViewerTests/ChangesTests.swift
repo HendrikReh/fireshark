@@ -51,6 +51,22 @@ private func copy(_ file: URL, as name: String = "copy.pcapng") throws -> URL {
     #expect(sections.map(\.updated) == [true, false, false, false, false])
 }
 
+@Test @MainActor func mixedAttemptsLeadToTheRefusal() async throws {
+    let mixed = fixtures.appending(path: "changes-mixed.pcapng")
+    let model = try await compared(before, mixed)
+    let change = try #require(model.comparison?.list.changes.first)
+    #expect(change.summary == "Of 4 attempts by Chatter to reach log.chatter.example, 1 failed (connection refused) and 3 remain unresolved")
+    #expect(change.label == "Chatter, Failed and unresolved, log.chatter.example")
+    #expect(change.matches("unresolved") && !change.matches("no longer works"))
+    #expect(change.after.facts == "4 connections · 1 failed · 3 unresolved")
+    #expect(change.after.evidence.map(\.firstFrame) == [4, 1, 2])
+    let refusal = try #require(change.after.evidence.first)
+    #expect(refusal.problem == "Connection refused")
+    model.showPackets(of: [refusal], .after, label: refusal.label)
+    try await eventually { model.view == .packets && !model.isSearching }
+    #expect(model.url == mixed && model.total == 2 && model.selection?.id == 4)
+}
+
 @Test @MainActor func everyChangeLeadsToItsPacketsInTheRightRecording() async throws {
     let model = try await compared()
     let comparison = try #require(model.comparison)

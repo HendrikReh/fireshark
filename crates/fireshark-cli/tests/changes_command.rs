@@ -48,6 +48,27 @@ fn shows_each_change_with_its_packets() {
 }
 
 #[test]
+fn mixed_attempts_show_the_refusal_first() {
+    let files = [DAYS[0], "changes-mixed.pcapng"];
+    let output = text(&files);
+    assert!(output.contains("Of 4 attempts by Chatter to reach log.chatter.example, 1 failed (connection refused) and 3 remain unresolved"), "{output}");
+    assert!(!output.contains("no longer works"));
+    let first = output
+        .lines()
+        .find(|line| line.starts_with("  after "))
+        .unwrap();
+    assert!(
+        first.starts_with("  after  frame 4 · stream 3 ·") && first.ends_with("connection refused"),
+        "{first}"
+    );
+    let result = json(&files);
+    let after = &result["changes"][0]["after"];
+    assert_eq!(after["failed"], 1);
+    assert_eq!(after["unresolved"], 3);
+    assert_eq!(after["evidence"][0]["first_frame"], 4);
+}
+
+#[test]
 fn says_so_if_nothing_changed() {
     let text = text(&[DAYS[0], DAYS[0]]);
     assert!(text.contains("\nNo changes found\n"), "{text}");

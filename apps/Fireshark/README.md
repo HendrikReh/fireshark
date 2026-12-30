@@ -75,7 +75,7 @@ Click **Changes** above the list (**⌘3**) to see what each app does differentl
 
 Open the later recording first. Then click **Choose Earlier Recording…**, or pick one from the recent files below the button. **File → Compare with Earlier Recording…** does the same from any view. Fireshark reads both files and changes neither.
 
-Each line is one change in a plain sentence, grouped by app. An icon and a text at the end of the line tell the kinds apart: **New server**, **No longer works**, **Sends much more** and **Unencrypted**. Every change has packets that show it.
+Each line describes one change, grouped by app. The labels include **New server**, **No longer works**, **Sends much more** and **Unencrypted**. **No longer works** means every later attempt failed. When some failed and the others have no clear outcome, the label reads **Failed and unresolved**. The first example shows a failure even if earlier attempts had no recorded reply.
 
 | To see | Do this |
 |---|---|

@@ -93,6 +93,7 @@ struct Change: Decodable, Sendable {
         let connections: Int
         let lookups: Int
         let failed: Int
+        let unresolved: Int?
         let uploadedBytes: Int
         let uploadedBytesPerHour: Int?
         /// At most 3 of them.
@@ -103,6 +104,7 @@ struct Change: Decodable, Sendable {
             if connections > 0 { parts.append(counted(connections, "connection")) }
             if lookups > 0 { parts.append(counted(lookups, "DNS lookup")) }
             if failed > 0 { parts.append("\(failed.formatted()) failed") }
+            if let unresolved, unresolved > 0 { parts.append("\(unresolved.formatted()) unresolved") }
             if uploadedBytes > 0 { parts.append("\(shortSize(uploadedBytes)) sent") }
             if let uploadedBytesPerHour { parts.append("\(shortSize(uploadedBytesPerHour)) per hour") }
             return parts.joined(separator: " · ")
@@ -127,8 +129,13 @@ struct Change: Decodable, Sendable {
 
     subscript(period: ChangeList.Period) -> Side { period == .before ? before : after }
 
+    var title: String {
+        if kind == .serverFails && (after.unresolved ?? 0) > 0 { return "Failed and unresolved" }
+        return kind.title
+    }
+
     /// Tells the line apart from the others, for VoiceOver.
-    var label: String { [app, kind.title, server].compactMap { $0 }.joined(separator: ", ") }
+    var label: String { [app, title, server].compactMap { $0 }.joined(separator: ", ") }
 
     /// What the sentence leaves out.
     var notes: [String] {
@@ -143,7 +150,7 @@ struct Change: Decodable, Sendable {
 
     /// Every word must be part of what is known about the change.
     func matches(_ text: String) -> Bool {
-        let known = [summary, kind.title, app, server].compactMap { $0 } + (names ?? []) + (processes ?? [])
+        let known = [summary, title, app, server].compactMap { $0 } + (names ?? []) + (processes ?? [])
         return text.split(whereSeparator: \.isWhitespace).allSatisfy { word in
             known.contains { $0.localizedCaseInsensitiveContains(word) }
         }

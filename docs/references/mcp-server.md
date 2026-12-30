@@ -424,6 +424,7 @@ Show what each app does differently in the later of two recordings. Open both fi
 Returns: `before` and `after` with facts about each recording, `by_app`, `limits`, `updated_apps`, `apps_only_before`, `apps_only_after`, `total_changes` and `changes`.
 
 - Each change has a `kind` (`new_server`, `server_fails`, `sends_more` or `unencrypted`), the `app`, a `summary` in one sentence, the `server` with its exact `names`, and the sides `before` and `after`. A side has counts, `failures` and at most 3 `evidence` entries like those of [`list_services`](#list_services). Their `first_frame`, `first_packet_index` and `stream_id` belong to the session of that side.
+- For `server_fails`, the server worked before, at least one later attempt failed and none succeeded. Read `after.failed` and `after.unresolved` together. If `after.unresolved` is zero, every later attempt failed. The evidence lists failures first. A service entry can say `no_reply` while the comparison still counts it as unresolved if the recording ended too soon.
 - `limits` says in full sentences what makes the result less certain. Read it before drawing conclusions.
 - If `by_app` is false, at least one recording does not name processes. All traffic is then compared together, and `app` is missing.
 - `updated_apps` lists apps whose program has a different build in the later recording.

@@ -47,7 +47,7 @@ struct ChangesView: View {
             Label("Compare with an earlier recording", systemImage: "arrow.left.arrow.right")
         } description: {
             Text("Fireshark lists what each app does differently in “\(model.url?.lastPathComponent ?? "")”: new servers, "
-                + "servers that no longer work, much more data sent and unencrypted web requests.")
+                + "failed attempts to reach servers, much more data sent and unencrypted web requests.")
         } actions: {
             let recents = model.recents.filter { $0 != model.url }.prefix(5)
             VStack(spacing: 6) {
@@ -148,7 +148,7 @@ struct ChangeRows: View {
                         let change = list.changes[at]
                         ChangeLine(
                             symbol: change.kind.symbol, color: change.kind.color, title: change.summary,
-                            note: change.kind.title, selected: at == visible
+                            note: change.title, selected: at == visible
                         )
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(change.label).accessibilityValue(change.summary)
@@ -236,7 +236,7 @@ struct ChangeDetailPane: View {
                 } icon: {
                     if let change {
                         Image(systemName: change.kind.symbol).foregroundStyle(change.kind.color)
-                            .accessibilityLabel(change.kind.title)
+                            .accessibilityLabel(change.title)
                     }
                 }
                 .font(.headline)

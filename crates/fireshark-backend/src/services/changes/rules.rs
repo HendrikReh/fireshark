@@ -362,7 +362,8 @@ impl<'a> Rules<'a> {
         }
     }
 
-    /// A change if all attempts fail, at least one of them for sure.
+    /// Report failures only when no attempt succeeded. A late reply may be
+    /// outside the capture, so distinguish unresolved attempts in the summary.
     fn failing(
         &self,
         id: &AppId,
@@ -371,18 +372,27 @@ impl<'a> Rules<'a> {
         worked: &Entries<'a>,
         attempts: &Entries<'a>,
     ) -> Option<Change> {
-        let outcomes: Vec<_> = attempts
-            .iter()
-            .map(|(_, entry)| outcome(entry, self.after.last))
-            .collect();
         // Another app that reaches the server shows that its name is still there.
-        if !outcomes.contains(&Outcome::Failed)
-            || outcomes.contains(&Outcome::Worked)
-            || (port.is_none() && self.reached.contains(name))
-        {
+        if port.is_none() && self.reached.contains(name) {
             return None;
         }
-        let after = side(self.after, attempts, attempts);
+        // Keep only enough examples to fill the display, in order within each
+        // outcome. A success anywhere, even after the sample, rules this out.
+        let mut examples = Vec::new();
+        let mut pending = Vec::new();
+        for &attempt in attempts {
+            match outcome(attempt.1, self.after.last) {
+                Outcome::Worked => return None,
+                Outcome::Failed if examples.len() < MAX_EVIDENCE => examples.push(attempt),
+                Outcome::Unknown if pending.len() < MAX_EVIDENCE => pending.push(attempt),
+                _ => {}
+            }
+        }
+        if examples.is_empty() {
+            return None;
+        }
+        examples.extend(pending.into_iter().take(MAX_EVIDENCE - examples.len()));
+        let after = side(self.after, attempts, &examples);
         let server = match (port, name.parse()) {
             (None | Some(80 | 443), _) => name.to_owned(),
             (Some(port), Ok(ip)) => SocketAddr::new(ip, port).to_string(),
@@ -390,9 +400,23 @@ impl<'a> Rules<'a> {
         };
         let reasons: Vec<_> = after.failures.iter().map(Failure::to_string).collect();
         let reasons = reasons.join(", ");
-        let summary = match subject(id, old) {
-            Some(app) => format!("{server} no longer works for {app}: {reasons}"),
-            None => format!("{server} no longer works: {reasons}"),
+        let summary = match (after.unresolved, subject(id, old)) {
+            (0, Some(app)) => format!("{server} no longer works for {app}: {reasons}"),
+            (0, None) => format!("{server} no longer works: {reasons}"),
+            (unresolved, app) => {
+                let by = app.map(|name| format!(" by {name}")).unwrap_or_default();
+                let what = if port.is_some() {
+                    format!("attempts{by} to reach")
+                } else {
+                    format!("DNS lookups{by} for")
+                };
+                let verb = if unresolved == 1 { "remains" } else { "remain" };
+                format!(
+                    "Of {} {what} {server}, {} failed ({reasons}) and {unresolved} {verb} unresolved",
+                    attempts.len(),
+                    after.failed
+                )
+            }
         };
         let latest = &worked[worked.len().saturating_sub(MAX_EVIDENCE)..];
         Some(Change {
@@ -565,16 +589,25 @@ fn lookups<'a>(entries: &[(usize, &'a Entry)]) -> Lookups<'a> {
 
 /// Sums of all entries, and descriptions of the first ones in `evidence`.
 fn side(from: &Recording, entries: &Entries, evidence: &[(usize, &Entry)]) -> ChangeSide {
-    let failed: Vec<_> = entries
-        .iter()
-        .filter(|(_, entry)| outcome(entry, from.last) == Outcome::Failed)
-        .collect();
-    let reasons: BTreeSet<Failure> = failed.iter().flat_map(|(_, e)| failures(e)).collect();
+    let mut failed = 0;
+    let mut unresolved = 0;
+    let mut reasons = BTreeSet::new();
+    for (_, entry) in entries {
+        match outcome(entry, from.last) {
+            Outcome::Failed => {
+                failed += 1;
+                reasons.extend(failures(entry));
+            }
+            Outcome::Unknown => unresolved += 1,
+            Outcome::Worked => {}
+        }
+    }
     let count = |test: fn(&Kind) -> bool| entries.iter().filter(|(_, e)| test(&e.kind)).count();
     ChangeSide {
         connections: count(|kind| matches!(kind, Kind::Connection(_))),
         lookups: count(|kind| matches!(kind, Kind::Lookup(_))),
-        failed: failed.len(),
+        failed,
+        unresolved,
         uploaded_bytes: entries.iter().map(|(_, e)| super::uploaded(e)).sum(),
         uploaded_bytes_per_hour: None,
         failures: reasons.into_iter().collect(),
