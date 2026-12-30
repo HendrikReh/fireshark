@@ -13,6 +13,7 @@ use crate::fields;
 use crate::hexdump;
 use crate::json::{IssueLocationJson, LayerJson, PacketDetailJson};
 use crate::render;
+use crate::viewer::Wire;
 
 pub fn run(
     path: &Path,
@@ -34,14 +35,18 @@ pub fn run(
     if json {
         outln!(
             "{}",
-            serde_json::to_string(&detail_json(&decoded, packet_number))?
+            serde_json::to_string(&detail_json(&decoded, packet_number, Wire::Legacy))?
         );
         return Ok(());
     }
     render(decoded, packet_number)
 }
 
-pub(crate) fn detail_json(decoded: &DecodedFrame, packet_number: usize) -> PacketDetailJson {
+pub(crate) fn detail_json(
+    decoded: &DecodedFrame,
+    packet_number: usize,
+    wire: Wire,
+) -> PacketDetailJson {
     let summary = decoded.summary();
     let packet = decoded.packet();
     PacketDetailJson {
@@ -63,6 +68,13 @@ pub(crate) fn detail_json(decoded: &DecodedFrame, packet_number: usize) -> Packe
                 let mut fields = fields::layer_fields(layer);
                 if i + 1 == packet.layers().len() {
                     fields.extend(fields::split_hello(packet));
+                }
+                if matches!(wire, Wire::Legacy) {
+                    for field in &mut fields {
+                        field.id = None;
+                    }
+                } else {
+                    fields::identify_fallback(layer, &mut fields);
                 }
                 LayerJson {
                     name: layer.name(),

@@ -112,3 +112,44 @@ new interpretation, affected readers, transition and rollback. Add a current
 example and a test that identifies each permitted difference. The examples
 cover selected interfaces. They do not stabilize terminal wording, internal
 Rust layouts or the private viewer helper protocol.
+
+## Keep the viewer and decoder together
+
+Install or roll back the entire Mac app, including its bundled Rust executable.
+The viewer starts a separate process for each open capture and comparison.
+Each launch negotiates a private JSON Lines protocol before Rust reads the files.
+This also applies to the automatic restart after a decoder exits. The exchange
+is independent of the app release number, public CLI JSON and MCP.
+
+With the hidden `--viewer` flag, the first line from Swift offers a capability
+and supported transport and result versions. For example, packet browsing uses
+
+```json
+{"protocol_versions":[1],"capability":"browse","result_versions":[1]}
+```
+
+The helper selects one supported version of each and confirms the capability.
+
+```json
+{"protocol_version":1,"capability":"browse","result_version":1}
+```
+
+The comparison helper uses `changes` instead of `browse`. The app rejects a
+missing or incompatible selection. Only negotiation has a ten-second timeout.
+Subsequent requests keep their original order and format. The helper wraps
+each reply, including progress and errors, in a versioned result.
+
+```json
+{"result_version":1,"result":{"progress":{"packets":1,"bytes":42,"total_bytes":100}}}
+```
+
+Collapsed summaries use the field's `id`, independent of its display label.
+These keys use canonical catalog names such as `tcp.srcport`. The display-only
+keys `viewer.eth.src`, `viewer.eth.dst` and `viewer.wlan.flags` are private to
+the viewer. When there is no endpoint pair, Rust tags the original summary
+values as `viewer.primary` and `viewer.secondary` so the viewer can reorder the fields.
+
+Older viewers can still invoke the original commands without `--viewer` and
+receive unwrapped replies. The [protocol tests](../../crates/fireshark-cli/tests/viewer_protocol.rs)
+compare both paths. The current viewer requires a compatible selection and
+never retries an incompatible session in legacy mode.

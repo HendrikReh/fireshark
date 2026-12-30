@@ -233,7 +233,7 @@ struct Comparison: Sendable {
         let request = try JSONEncoder().encode(Request(text: text, offset: offset))
         let line = try await helper.line(sending: request + [10])
         try Task.checkCancellation()
-        let reply: Reply = try CaptureSession.decode(line)
+        let reply: Reply = try Helper.result(line)
         try validateSources()
         // Never show an empty result for a short or inconsistent reply.
         guard (0...list.totalChanges).contains(reply.totalMatches),
@@ -262,8 +262,8 @@ struct Comparison: Sendable {
         let files = try [before, after].map(CaptureSession.FileStamp.init)
         guard files[0] != files[1] else { throw Failure.sameFile(before.lastPathComponent) }
         try Task.checkCancellation()
-        let helper = try Helper(cli, [
-            "changes", "--json", "--interactive", "--limit", String(pageSize), "--", before.path, after.path
+        let helper = try await Helper.connect(cli, .changes, [
+            "--json", "--interactive", "--limit", String(pageSize), "--", before.path, after.path
         ])
         let line = try await withTaskCancellationHandler {
             do {
@@ -276,7 +276,7 @@ struct Comparison: Sendable {
             helper.stop()
         }
         try Task.checkCancellation()
-        let list: ChangeList = try CaptureSession.decode(line)
+        let list: ChangeList = try Helper.result(line)
         guard list.changes.count == min(pageSize, list.totalChanges) else { throw CaptureSession.Failure.invalidOutput }
         let comparison = Comparison(
             before: Recording(url: before, file: files[0]), after: Recording(url: after, file: files[1]),

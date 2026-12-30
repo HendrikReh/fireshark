@@ -14,6 +14,7 @@ use fireshark_backend::services::ServiceEntry;
 
 use crate::color::terminal_text;
 use crate::services::{counted, describe_request, duration};
+use crate::viewer::{Capability, Wire};
 
 #[derive(Debug, Args)]
 pub struct ChangesArgs {
@@ -30,6 +31,8 @@ pub struct ChangesArgs {
     /// Keep a comparison open for the viewer. One JSON request per line.
     #[arg(long, hide = true, requires = "json", conflicts_with_all = ["app", "text", "ignore_new_servers", "offset"])]
     interactive: bool,
+    #[arg(long, hide = true, requires = "interactive")]
+    viewer: bool,
     /// Do not report new servers of this app. Browsers never report them. Can be repeated
     #[arg(long, value_name = "APP")]
     ignore_new_servers: Vec<String>,
@@ -45,10 +48,11 @@ pub struct ChangesArgs {
 }
 
 pub fn run(args: ChangesArgs) -> Result<(), Box<dyn std::error::Error>> {
+    let wire = Wire::negotiate(args.viewer, Capability::Changes)?;
     let before = read(&args.before)?;
     let after = read(&args.after)?;
     if args.interactive {
-        return serve(before, after, args.limit);
+        return serve(before, after, args.limit, wire);
     }
     let query = ChangesQuery {
         app: args.app,
@@ -119,6 +123,7 @@ fn serve(
     before: Recording,
     after: Recording,
     limit: usize,
+    wire: Wire,
 ) -> Result<(), Box<dyn std::error::Error>> {
     #[derive(serde::Deserialize)]
     struct Request {
@@ -128,17 +133,12 @@ fn serve(
 
     let (first, search) = ChangeSearch::open(&before, &after, limit);
     drop((before, after));
-    let mut out = crate::output::stdout();
-    serde_json::to_writer(&mut out, &first)?;
-    writeln!(out)?;
-    out.flush()?;
+    wire.reply(&first)?;
     drop(first);
     for line in io::stdin().lock().lines() {
         let request: Request = serde_json::from_str(&line?)?;
         let page = search.page(&request.text, request.offset, limit);
-        serde_json::to_writer(&mut out, &page)?;
-        writeln!(out)?;
-        out.flush()?;
+        wire.reply(&page)?;
     }
     Ok(())
 }

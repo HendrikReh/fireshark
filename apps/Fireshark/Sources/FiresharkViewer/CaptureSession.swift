@@ -121,6 +121,7 @@ final class Helper: Sendable {
             var rest = buffer[..<count]
             while let newline = rest.firstIndex(of: 10) {
                 line.append(contentsOf: rest[..<newline])
+                guard line.count <= maxLine else { return }
                 output.deliver(line)
                 line = Data()
                 rest = rest[(newline + 1)...]
@@ -134,13 +135,14 @@ final class Helper: Sendable {
 /// One capture file, kept open by a helper of its own.
 final class CaptureSession: Sendable {
     enum Failure: LocalizedError, Equatable {
-        case invalidFile, unreadable(String?), invalidOutput, stopped, refused(String)
+        case invalidFile, unreadable(String?), invalidOutput, incompatible, stopped, refused(String)
 
         var errorDescription: String? {
             switch self {
             case .invalidFile: "Choose a capture file, not a folder."
             case .unreadable(let reason):
                 "Choose a valid pcap or pcapng file." + (reason.map { "\n\nDecoder message: \($0)" } ?? "")
+            case .incompatible: "The decoder and viewer are incompatible. Reinstall the complete Fireshark app."
             case .invalidOutput: "The decoder returned something this version of Fireshark cannot read."
             case .stopped: "The decoder stopped."
             case .refused(let reason): reason.prefix(1).uppercased() + reason.dropFirst() + "."
@@ -185,11 +187,13 @@ final class CaptureSession: Sendable {
         }
     }
 
+    private let url: URL
     let capture: Capture
     let file: FileStamp
     let helper: Helper
 
-    private init(capture: Capture, file: FileStamp, helper: Helper) {
+    private init(url: URL, capture: Capture, file: FileStamp, helper: Helper) {
+        self.url = url
         self.capture = capture
         self.file = file
         self.helper = helper
@@ -203,16 +207,18 @@ final class CaptureSession: Sendable {
         else { throw Failure.invalidFile }
         try Task.checkCancellation()
         let file = try FileStamp(url)
-        let helper = try Helper(cli, ["browse", "--", url.path])
+        let helper = try await Helper.connect(cli, .browse, ["--", url.path])
         return try await withTaskCancellationHandler {
             do {
                 while true {
-                    let reply: Reply = try decode(await helper.line())
+                    let reply: Reply = try Helper.result(await helper.line())
                     try Task.checkCancellation()
                     if let now = reply.progress {
                         await progress(now)
                     } else if let capture = reply.overview {
-                        return CaptureSession(capture: capture, file: file, helper: helper)
+                        let session = CaptureSession(url: url, capture: capture, file: file, helper: helper)
+                        try session.validateSource()
+                        return session
                     } else {
                         throw Failure.invalidOutput
                     }
@@ -223,6 +229,14 @@ final class CaptureSession: Sendable {
             }
         } onCancel: {
             helper.stop()
+        }
+    }
+
+    // A replacement may leave the original descriptor readable. Check the
+    // path as well as the decoder's per-frame check before publishing a reply.
+    private func validateSource() throws {
+        guard (try? FileStamp(url)) == file else {
+            throw Failure.refused("the capture file has changed since it was opened")
         }
     }
 
@@ -264,7 +278,8 @@ final class CaptureSession: Sendable {
     ) async throws -> Answer {
         let encoder = JSONEncoder()
         encoder.keyEncodingStrategy = .convertToSnakeCase
-        let reply: Reply = try Self.decode(await helper.line(sending: encoder.encode(request) + [10]))
+        let reply: Reply = try Helper.result(await helper.line(sending: encoder.encode(request) + [10]))
+        try validateSource()
         if let error = reply.error { throw Failure.refused(error) }
         guard let value = answer(reply) else { throw Failure.invalidOutput }
         return value
