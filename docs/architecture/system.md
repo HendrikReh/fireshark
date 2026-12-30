@@ -156,7 +156,7 @@ MCP client
 | `CaptureDecoder` | Maintain state across sequential frames |
 | `DecodeError` | Truncated (with layer name + offset) or Malformed |
 
-**Dispatch.** [link.rs](../../crates/fireshark-dissectors/src/link.rs) selects the link decoder. Network decoders provide a bounded payload to transport dispatch. Application detection includes DNS over UDP port 53 and signature checks for TLS and HTTP over TCP.
+**Dispatch.** [link.rs](../../crates/fireshark-dissectors/src/link.rs) selects the link decoder. Network decoders provide a bounded payload to transport dispatch. The [application dispatcher](../../crates/fireshark-dissectors/src/application.rs) checks DNS before QUIC on UDP and a TLS hello before HTTP on TCP. The first matching detector owns both the result and any error. See the [contribution template](../development/protocol-contribution.md) for minimum input and state requirements.
 
 **Depends on:** `fireshark-core`, `ring`, `thiserror`
 

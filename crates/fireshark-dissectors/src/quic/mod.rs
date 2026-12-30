@@ -11,6 +11,7 @@ pub(crate) use hello::QuicReader;
 
 const V1: u32 = 1;
 const V2: u32 = 0x6b33_43cf;
+pub(super) const VERSION_PREFIX_LEN: usize = 5;
 const HEADER_LEN: usize = 7;
 const MAX_ID_LEN: usize = 20;
 
@@ -48,7 +49,7 @@ struct Header {
 }
 
 pub fn candidate(bytes: &[u8]) -> bool {
-    bytes.len() >= 5
+    bytes.len() >= VERSION_PREFIX_LEN
         && bytes[0] & 0xc0 == 0xc0
         && matches!(
             u32::from_be_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]),

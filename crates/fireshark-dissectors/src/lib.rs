@@ -8,6 +8,7 @@
 mod link;
 pub use link::{CaptureDecodeError, CaptureDecoder, decode_frame, decode_frame_into};
 
+mod application;
 mod arp;
 mod cleartext;
 mod dns;
@@ -476,117 +477,16 @@ fn append_network_layer(
                 }
             }
 
-            // Application-layer dispatch: attempt to decode protocols above transport.
-            // Extract port info and span details before the mutable borrow.
-            let app_dispatch_info = layers.last().and_then(|last_transport| {
-                let (src_port, dst_port, hdr_len, is_tcp) = match last_transport {
-                    Layer::Udp(udp) => (
-                        udp.source_port,
-                        udp.destination_port,
-                        udp::HEADER_LEN,
-                        false,
-                    ),
-                    Layer::Tcp(tcp) => (
-                        tcp.source_port,
-                        tcp.destination_port,
-                        usize::from(tcp.data_offset) * 4,
-                        true,
-                    ),
-                    _ => return None,
-                };
-                let last_span = spans.last()?;
-                let transport_end = last_span.offset + last_span.len;
-                let app_payload_start = transport_end.saturating_sub(payload_offset);
-                let app_payload_len = if is_tcp {
-                    payload.len().saturating_sub(app_payload_start)
-                } else {
-                    // For UDP, respect the declared length field
-                    let declared = match last_transport {
-                        Layer::Udp(udp) => usize::from(udp.length).saturating_sub(hdr_len),
-                        _ => 0,
-                    };
-                    declared.min(payload.len().saturating_sub(app_payload_start))
-                };
-                let app_payload_end = app_payload_start + app_payload_len;
-                if transport_end > payload_offset
-                    && app_payload_start <= app_payload_end
-                    && app_payload_end <= payload.len()
-                {
-                    Some((src_port, dst_port, transport_end, app_payload_end, is_tcp))
-                } else {
-                    None
-                }
-            });
-            if let Some((src_port, dst_port, transport_end, app_payload_end, is_tcp)) =
-                app_dispatch_info
+            let app =
+                application::Payload::from_transport(layers.last()?, *spans.last()?, payload)?;
+            if let Some(result) = app.decode(profile, issues) {
+                append_layer_with_span(result, app.span.offset, app.span, layers, spans, issues);
+            }
+            if let application::Parent::Tcp { destination } = app.parent
+                && !is_fragmented
             {
-                let app_payload = &payload[transport_end - payload_offset..app_payload_end];
-                if !app_payload.is_empty() {
-                    let app_span = LayerSpan {
-                        offset: transport_end,
-                        len: app_payload.len(),
-                    };
-                    if !is_tcp && (src_port == dns::UDP_PORT || dst_port == dns::UDP_PORT) {
-                        match dns::parse(app_payload, transport_end) {
-                            Ok((layer, app_issues)) => {
-                                layers.push(layer);
-                                spans.push(app_span);
-                                issues.extend(app_issues);
-                            }
-                            Err(DecodeError::Truncated { offset, .. }) => {
-                                issues.push(DecodeIssue::truncated(offset));
-                            }
-                            Err(DecodeError::Malformed(_)) => {
-                                issues.push(DecodeIssue::malformed(transport_end));
-                            }
-                        }
-                    } else if !is_tcp
-                        && profile != DecodeProfile::LegacyEthernet
-                        && quic::candidate(app_payload)
-                    {
-                        append_layer_with_span(
-                            quic::parse(app_payload, transport_end),
-                            transport_end,
-                            app_span,
-                            layers,
-                            spans,
-                            issues,
-                        );
-                    } else if is_tcp
-                        && app_payload.len() >= 9
-                        && app_payload[0] == 0x16
-                        && app_payload[1] == 0x03
-                        && app_payload[2] <= 0x03
-                        && (app_payload[5] == 0x01 || app_payload[5] == 0x02)
-                    {
-                        match tls::parse(app_payload, transport_end, profile) {
-                            Ok((layer, app_issues)) => {
-                                layers.push(layer);
-                                spans.push(app_span);
-                                issues.extend(app_issues);
-                            }
-                            Err(DecodeError::Truncated { offset, .. }) => {
-                                issues.push(DecodeIssue::truncated(offset));
-                            }
-                            Err(DecodeError::Malformed(_)) => {
-                                issues.push(DecodeIssue::malformed(transport_end));
-                            }
-                        }
-                    } else if is_tcp && http::is_http_signature(app_payload) {
-                        append_layer_with_span(
-                            http::parse(app_payload, transport_end),
-                            transport_end,
-                            app_span,
-                            layers,
-                            spans,
-                            issues,
-                        );
-                    }
-                    if is_tcp && !is_fragmented {
-                        *tcp_payload = Some(app_span);
-                        return cleartext::observe(layers.last()?, dst_port, app_payload);
-                    }
-                }
+                *tcp_payload = Some(app.span);
+                return cleartext::observe(layers.last()?, destination, app.bytes);
             }
         }
         Err(error) => {
