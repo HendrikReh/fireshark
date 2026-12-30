@@ -115,6 +115,15 @@ when selecting up to 64 earlier frames. Preserve segment order and all
 originals. Build at a new path for rollback, or pass `--rebuild` to replace
 the old index after a successful import.
 
+[Indexed display filters](../guides/analysis.md#filter-indexed-packets)
+preserve the existing page format. On an older MCP server an unknown
+argument can be ignored. Check that `tools/list` includes `filter` on
+`query_index` before using it. A new server also requires an explicit
+[operator grant](mcp-server.md#authorize-display-filters-on-an-index).
+Discard filtered cursors after replacing an index. Existing unfiltered
+queries still use the same cursor rules. Rust callers matching
+`IndexError` exhaustively must handle `IndexError::Filter`.
+
 ## Check an interface change
 
 Compare [captured examples and their provenance](../../fixtures/contracts/README.md)
@@ -123,7 +132,7 @@ before changing a reader or writer. Run the tests from the workspace root.
 ```sh
 cargo test --locked -p fireshark-cli --test json_output --test stats_command --test case_command
 cargo test --locked -p fireshark-mcp --test compatibility --test stdio_smoke
-cargo test --locked -p fireshark-backend --test index
+cargo test --locked -p fireshark-backend --test index --test index_filters
 ```
 
 Keep the released examples intact. For an intentional change, document the

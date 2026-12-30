@@ -233,7 +233,35 @@ fn incomplete_context_never_turns_a_known_hello_into_plain_tcp() {
         browser.decode(68),
         Err(BrowseError::IncompleteContext)
     ));
-    let db = Index::build(&dir.path().join("idx"), std::slice::from_ref(&path), false).unwrap();
+    let index = dir.path().join("idx");
+    let db = Index::build(&index, std::slice::from_ref(&path), false).unwrap();
+    let grant =
+        fireshark_backend::index::FilterGrant::new(&index, std::slice::from_ref(&path)).unwrap();
+    // An impossible indexed condition can exclude the incomplete frame,
+    // but no such inference is safe under negation or disjunction.
+    assert!(
+        grant
+            .query(
+                &index,
+                &Default::default(),
+                "frame.cap_len == 0 and not tls.sni"
+            )
+            .unwrap()
+            .hits
+            .is_empty()
+    );
+    assert!(matches!(
+        grant.query(
+            &index,
+            &Default::default(),
+            "frame.cap_len == 0 or not tls.sni"
+        ),
+        Err(IndexError::IncompleteContext)
+    ));
+    assert!(matches!(
+        grant.query(&index, &Default::default(), "not tls.sni"),
+        Err(IndexError::IncompleteContext)
+    ));
     assert!(matches!(
         db.decode(0, 68, &path),
         Err(IndexError::IncompleteContext)

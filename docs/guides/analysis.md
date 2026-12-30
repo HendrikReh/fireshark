@@ -373,6 +373,34 @@ intervals between the merged timestamp ranges of available segments.
 These intervals alone cannot distinguish quiet traffic from missing capture.
 Drop reports, skipped frames and absent clocks are separate evidence limits.
 
+### Filter indexed packets
+
+To search the two segments indexed above, supply both sources in build
+order and a [native display filter](../reference/display-filters.md).
+This example returns frame 5 in segment 0. The selector finds both the
+DNS and TLS observations. Only the TLS packet has the requested SNI.
+
+```bash
+fireshark index query trace.sqlite --segment 0 --name example.com \
+  --source fixtures/smoke/apple-history.pcapng \
+  --source fixtures/smoke/mixed-interfaces.pcapng \
+  -f 'tls.sni == "example.com"'
+```
+
+A display filter can inspect packet bytes. Repeat `--source` for every
+segment, even when a selector excludes some of them. A missing, changed,
+misordered or unreadable source stops the search. If the decoder reports
+incomplete context, run `fireshark summary` with the same filter on the
+original capture to check it sequentially.
+
+Use `-f` or `--filter` with the selectors above. Only successfully decoded
+packets qualify, including for negated expressions. Each matching frame
+appears once, even when several DNS answers have the same owner.
+`dns.answer` tests whether a decoded answer exists. Use `dns.acount`
+for the declared count. A filter may need to read every candidate to
+fill a page. Repeat the exact filter text, selectors and source list
+with `--after`. Restart pagination after rebuilding the index.
+
 ### Group a capture by service
 
 `fireshark services` shows which servers a capture is about, and what failed.

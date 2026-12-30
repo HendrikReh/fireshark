@@ -1,5 +1,5 @@
 use clap::Subcommand;
-use fireshark_backend::index::{Index, IndexQuery};
+use fireshark_backend::index::{FilterGrant, Index, IndexQuery};
 use std::path::PathBuf;
 
 #[derive(Debug, Subcommand)]
@@ -49,6 +49,12 @@ pub enum IndexCommand {
         /// DNS question, answer owner or TLS SNI
         #[arg(long)]
         name: Option<String>,
+        /// Native display filter on decoded packets, combined with the selectors
+        #[arg(short = 'f', long, requires = "source")]
+        filter: Option<String>,
+        /// Authorize a capture for filtering. Repeat for every segment in build order
+        #[arg(long, requires = "filter")]
+        source: Vec<PathBuf>,
         /// Continuation token from next_cursor
         #[arg(long)]
         after: Option<String>,
@@ -124,6 +130,8 @@ pub fn run(args: IndexCommand) -> Result<(), Box<dyn std::error::Error>> {
             process,
             pid,
             name,
+            filter,
+            source,
             after,
             limit,
         } => {
@@ -139,10 +147,11 @@ pub fn run(args: IndexCommand) -> Result<(), Box<dyn std::error::Error>> {
                 after,
                 limit,
             };
-            outln!(
-                "{}",
-                serde_json::to_string(&Index::open(&index)?.query(&query)?)?
-            );
+            let page = match filter {
+                Some(text) => FilterGrant::new(&index, &source)?.query(&index, &query, &text)?,
+                None => Index::open(&index)?.query(&query)?,
+            };
+            outln!("{}", serde_json::to_string(&page)?);
         }
         IndexCommand::Audit {
             index,

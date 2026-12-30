@@ -315,7 +315,17 @@ segment, interface, section and canonical endpoints, using the latest stream
 ID for that tuple. A query-plan regression test checks this lookup.
 
 The index uses a private staging file. Only a completed import becomes
-visible to readers. Original capture bytes are required for packet detail.
+visible to readers. Original capture bytes are required for packet detail
+and [indexed display filters](../guides/analysis.md#filter-indexed-packets).
+The backend checks the index generation and all explicitly authorized
+sources before planning. SQLite can narrow candidates using a necessary
+frame length or stream comparison in a conjunction. Negations and
+disjunctions stay with the native evaluator. The engine replays each
+candidate using the packet detail decoder and applies the complete typed
+predicate. One extra matching frame establishes whether to offer another
+page. Filtered cursors include the index generation and exact predicate
+text alongside the existing selectors and source identities.
+
 The same audit rules render findings for both retained snapshots and
 disk-backed analysis.
 
