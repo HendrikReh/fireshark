@@ -43,12 +43,7 @@ for layer in packet.layers() {
 
 Use `decode_frame` for a single frame with a declared link type. For capture iteration use one `CaptureDecoder` per capture to retain the state needed for split TLS hellos and QUIC client hellos.
 
-`decode_packet` chains dissectors: Ethernet -> (ARP | IPv4 | IPv6) -> (TCP | UDP | ICMP) -> (DNS | TLS | HTTP | QUIC). Application-layer protocols use three dispatch strategies: DNS is dispatched by port number (UDP port 53), TLS uses heuristic dispatch on any TCP port by inspecting the TLS record header bytes (`0x16 0x03`), and HTTP uses ASCII signature heuristic dispatch on TCP payloads (GET, POST, HTTP/). Each step:
-
-1. Validates minimum header length
-2. Extracts typed fields from network byte order
-3. Returns the layer and a payload slice for the next dissector
-4. Non-initial IPv4 fragments skip transport layer decoding
+`decode_packet` chains dissectors: Ethernet -> (ARP | IPv4 | IPv6) -> (TCP | UDP | ICMP) -> (DNS | TLS | HTTP | QUIC). The [application dispatcher](src/application.rs) checks a fixed list for each transport. DNS on either UDP port 53 precedes QUIC long headers. TCP checks TLS hellos before HTTP request and response signatures. A match claims the payload even if parsing fails. Empty payloads and non-initial fragments skip application detection. The [contribution template](../../docs/development/protocol-contribution.md) lists the minimum input and state requirements.
 
 Layer byte spans are tracked alongside layers for hex dump coloring.
 

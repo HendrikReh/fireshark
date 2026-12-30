@@ -169,7 +169,9 @@ Use [dns.rs](../../crates/fireshark-dissectors/src/dns.rs) as a model for return
 
 ### Step 3: Wire it into the decode pipeline
 
-Declare the module and add dispatch in [the dissector crate](../../crates/fireshark-dissectors/src/lib.rs). DNS matches either UDP port 53. Other protocols such as TLS and HTTP use signatures in the TCP payload. Check the [link dispatch](../../crates/fireshark-dissectors/src/link.rs) for non-Ethernet inputs. Record spans relative to the original frame and cover unsupported and partial input.
+Declare the module in [the dissector crate](../../crates/fireshark-dissectors/src/lib.rs). Register application protocols in the [ordered dispatcher](../../crates/fireshark-dissectors/src/application.rs). For non-Ethernet inputs check [link dispatch](../../crates/fireshark-dissectors/src/link.rs). Record spans relative to the original frame and cover unsupported and partial input.
+
+Use the [protocol contribution template](protocol-contribution.md) to record the detector, input bounds, state, evidence and costs. Its table shows where DNS and HTTP enter the decode pipeline and what wins when a second detector also matches.
 
 ### Step 4: Create test fixtures
 

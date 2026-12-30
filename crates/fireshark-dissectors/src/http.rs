@@ -2,7 +2,7 @@ use fireshark_core::{HttpLayer, Layer};
 
 use crate::DecodeError;
 
-const MIN_PAYLOAD_LEN: usize = 4;
+pub(super) const MIN_PAYLOAD_LEN: usize = 4;
 
 const HTTP_METHODS: &[&[u8]] = &[
     b"GET ",

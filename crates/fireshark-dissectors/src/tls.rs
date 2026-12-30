@@ -3,7 +3,7 @@ use fireshark_core::{DecodeIssue, Layer, TlsClientHelloLayer, TlsServerHelloLaye
 use crate::{DecodeError, DecodeProfile};
 
 /// Minimum bytes needed: 5 (TLS record header) + 4 (handshake header) = 9.
-const MIN_RECORD_LEN: usize = 9;
+pub(super) const MIN_RECORD_LEN: usize = 9;
 
 /// Minimum bytes for a complete ClientHello/ServerHello through cipher suites.
 /// Record header (5) + handshake header (4) + version (2) + random (32) +
@@ -18,6 +18,17 @@ const MAX_EXTENSIONS: usize = 50;
 
 /// A record header and the largest plaintext record (RFC 8446 section 5.1).
 pub(crate) const MAX_HELLO_LEN: usize = 5 + (1 << 14);
+
+/// A complete record and handshake header is enough to dispatch. The
+/// message itself may continue in another segment.
+pub(crate) fn is_hello(bytes: &[u8]) -> bool {
+    bytes.first_chunk::<MIN_RECORD_LEN>().is_some_and(|header| {
+        header[0] == 0x16
+            && header[1] == 0x03
+            && header[2] <= 0x03
+            && matches!(header[5], 0x01 | 0x02)
+    })
+}
 
 /// Length of a hello in a single record that continues past `bytes`.
 pub(crate) fn split_hello_len(bytes: &[u8]) -> Option<usize> {
