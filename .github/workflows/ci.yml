@@ -46,3 +46,60 @@ jobs:
 
       - name: Test archive distribution with mocks
         run: python3 -B scripts/test_distribute_macos.py
+
+  swift:
+    name: ${{ matrix.name }}
+    runs-on: macos-26
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Mac viewer
+            recipe: viewer-test
+          - name: Swift MCP offline investigation
+            recipe: mcp-swift-test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify Apple silicon and record toolchain versions
+        run: |
+          [[ "$(uname -m)" == arm64 ]]
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-version
+          swift --version
+          rustup default stable
+          rustc --version
+          command -v just || brew install just
+          just --version
+
+      - name: Run just ${{ matrix.recipe }}
+        run: just ${{ matrix.recipe }}
+
+  differential:
+    name: TShark differential tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install stable Rust and TShark
+        run: |
+          rustup default stable
+          rustc --version
+          sudo apt-get update
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tshark
+
+      - name: Require TShark and record its version
+        run: |
+          command -v tshark
+          tshark --version
+
+      - name: Compare native decoding with TShark
+        env:
+          FIRESHARK_REQUIRE_TSHARK: "1"
+        run: cargo test --locked -p fireshark-backend --test differential -- --show-output
