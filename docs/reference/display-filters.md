@@ -55,6 +55,7 @@ Convenience expressions that expand to common multi-field checks:
 | `src 192.168.1.2` | `ip.src == 192.168.1.2` | Source IP address |
 | `dst 10.0.0.0/8` | `ip.dst == 10.0.0.0/8` | Destination IP with CIDR |
 | `host 192.168.1.1` | `ip.src == 192.168.1.1 or ip.dst == 192.168.1.1` | Source or destination IP |
+| `host 2001:db8::/32` | `ip.src == 2001:db8::/32 or ip.dst == 2001:db8::/32` | Either endpoint in an IPv6 prefix |
 
 `ip.src`, `ip.dst` and the shorthands also take IPv6 addresses, such as `host ::1` or
 `src 2001:db8::1`. A filter can have up to 65,536 comparisons.
@@ -81,7 +82,7 @@ Use `tcp.port == 443`. Likewise, compare `dns.qtype` with `1` for A records.
 
 Integer literals and masks must fit the declared unsigned width. Ports
 accept 0 through 65535 and `tcp.flags` accepts 0 through `0xfff`. Use an
-unquoted address or IPv4 prefix for address fields. MAC addresses use six
+unquoted address or [IPv4 or IPv6 prefix](#cidr-notation) for address fields. MAC addresses use six
 colon-separated hexadecimal byte pairs. Use `true` or `false` for booleans.
 The string operators below still accept formatted non-text fields.
 
@@ -199,14 +200,14 @@ stream tracking. The remaining conditions specify a TCP flag or TLS message.
 | `icmp.type` | integer | `icmp` | single | layer | ICMP or ICMPv6 message type. |
 | `ip.checksum` | integer | `ip` | single | layer | Recorded IPv4 header checksum. |
 | `ip.dscp` | integer | `ip` | single | layer | Differentiated services code point. |
-| `ip.dst` | address | `ip`, `ipv6` | single | layer | IPv4 or IPv6 destination address. |
+| `ip.dst` | address | `ip`, `ipv6` | single | layer | IPv4 or IPv6 destination address. Try ip.dst == fe80::/10. |
 | `ip.ecn` | integer | `ip` | single | layer | Explicit congestion notification bits. |
 | `ip.flags.df` | boolean | `ip` | single | layer | Whether the DF bit is set. |
 | `ip.flags.mf` | boolean | `ip` | single | layer | Whether the MF bit is set. |
 | `ip.frag_offset` | integer | `ip` | single | layer | Recorded fragment offset in eight-byte units. |
 | `ip.id` | integer | `ip` | single | layer | IPv4 datagram identification. |
 | `ip.proto` | integer | `ip` | single | layer | Upper-layer protocol number. |
-| `ip.src` | address | `ip`, `ipv6` | single | layer | IPv4 or IPv6 source address. |
+| `ip.src` | address | `ip`, `ipv6` | single | layer | IPv4 or IPv6 source address. Try ip.src == 2001:db8::/32. |
 | `ip.ttl` | integer | `ip` | single | layer | Remaining IPv4 forwarding lifetime. |
 | `ipv6.flow` | integer | `ipv6` | single | layer | IPv6 flow identifier. |
 | `ipv6.hlim` | integer | `ipv6` | single | layer | Remaining IPv6 hop count. |
@@ -337,13 +338,38 @@ with a quoted string for part of an address.
 
 ### CIDR Notation
 
-IP address fields support CIDR subnet matching:
+Fireshark uses `ip.src` and `ip.dst` for both families. When translating
+a Wireshark display filter, write `ip.src == 2001:db8::/32` for
+`ipv6.src == 2001:db8::/32` and use `ip.dst` for `ipv6.dst`.
+The bare keyword `ip` still means IPv4. Use `ipv6` for IPv6.
+
+This example selects frames 10 through 22 in the mixed capture. Either
+endpoint can be in the prefix.
+
+```bash docs-check
+fireshark summary fixtures/smoke/icmp-details.pcap -f 'host 2001:db8::/32' --json
+```
+
+Specify the number of leading bits to compare in decimal, from 0 to 32
+for IPv4 or 0 to 128 for IPv6. Host bits are ignored. For example,
+`src 2001:db8::1/64` and `src 2001:db8::/64` select the same packets.
+`::/0` covers every IPv6 address and `::1/128` covers only loopback.
 
 ```
 ip.src == 10.0.0.0/8
 ip.dst == 192.168.1.0/24
 dst 172.16.0.0/12
+dst fe80::/10
+ip.src in {192.0.2.0/24, 2001:db8::/32}
 ```
+
+Prefix comparisons require the same address family, including for `!=`.
+On an IPv4 packet, both `ip.src == fe80::/10` and `ip.src != fe80::/10`
+are false. To include other families and packets with no IP source, use
+`not (ip.src == fe80::/10)`. IPv4-mapped literals such as
+`::ffff:192.0.2.0/120` stay IPv6. A mixed `in` set tests each member
+independently. Exact address comparisons keep their existing behavior,
+so an IPv4 address differs from an exact IPv6 address.
 
 ### Boolean Field Checks
 

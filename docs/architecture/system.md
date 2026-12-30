@@ -478,7 +478,7 @@ All ANSI color output, protocol-to-color mapping, hex dump formatting, and times
 | **Reassembly** | Native state joins selected TLS and QUIC hello fragments. General TCP payload reconstruction and HTTP stream extraction require TShark. Native IP fragment reassembly is unavailable. |
 | **String filter operators** | Filter language supports `contains` (case-insensitive substring) and `matches` (regex) operators on any field type via string conversion. String fields include `dns.qname`, `tls.sni` and HTTP text fields. |
 | **Filter sets, masks and slices** | `in {…}` accepts single values and subnets but no ranges. `&` works on integer fields. Byte slices exist for `frame` only, not for single protocols. |
-| **No IPv6 CIDR filtering** | IPv4 CIDR (`ip.dst == 10.0.0.0/8`, `src 10.0.0.0/8`) is supported. IPv6 CIDR is not implemented -- only exact IPv6 address matching works. |
+| **Address families** | [IPv4 and IPv6 prefixes](../reference/display-filters.md#cidr-notation) compare only within the same family. A different family fails both equality and inequality against a prefix. |
 | **Ethernet address limits** | `eth.type` is filterable as an integer, but Ethernet source and destination fields are unavailable. Wi-Fi addresses and `sll.src.eth` support MAC comparisons. |
 | **Limited application-layer dissectors** | DNS over UDP port 53, TLS ClientHello/ServerHello over any TCP port, the ClientHello in QUIC v1 and v2, and HTTP first-packet parsing via ASCII signature heuristic are supported. On TCP port 53, native DNS requires a single complete length-prefixed standard query or reply. |
 | **MCP capture sessions** | Use disk-backed tools for large segments. Ordinary capture sessions hold packets in memory. |

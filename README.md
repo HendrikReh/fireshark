@@ -245,6 +245,7 @@ cargo run -p fireshark-cli -- summary capture.pcap -f "tcp and port 443 and ip.t
 
 # Address filtering with CIDR
 cargo run -p fireshark-cli -- summary capture.pcap -f "src 10.0.0.0/8"
+cargo run -p fireshark-cli -- summary fixtures/smoke/icmp-details.pcap -f "host 2001:db8::/32"
 
 # Boolean field checks
 cargo run -p fireshark-cli -- summary capture.pcap -f "tcp.flags.syn and not tcp.flags.ack"

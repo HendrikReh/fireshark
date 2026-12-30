@@ -11,7 +11,7 @@ use fireshark_core::{
     DecodeIssueKind, DecodedFrame, Frame, FrameDecoder, Layer, Packet, StreamTracker,
 };
 use fireshark_dissectors::{CaptureDecodeError, CaptureDecoder};
-use fireshark_filter::{CompiledFilter, FilterError, catalog::FIELD_VERSION};
+use fireshark_filter::{CompiledFilter, FilterError, IPV6_PREFIX_VERSION, catalog::FIELD_VERSION};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -83,6 +83,9 @@ pub struct CaseManifest {
     /// Present only when the query needs versioned filter field semantics.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub field_version: Option<u32>,
+    /// Present only when the filter grammar requires IPv6 prefixes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter_version: Option<u32>,
     pub rules: Vec<String>,
     pub source_sha256: String,
     pub source_bytes: u64,
@@ -452,6 +455,9 @@ impl CaseManifest {
             field_version: filter
                 .as_ref()
                 .and_then(fireshark_filter::required_field_version),
+            filter_version: filter
+                .as_ref()
+                .and_then(fireshark_filter::required_filter_version),
             rules: rules.into_iter().map(String::from).collect(),
             source_sha256: source.sha256.clone(),
             source_bytes: source.bytes,
@@ -484,7 +490,12 @@ impl CaseManifest {
             Some(TCP_DNS_VERSION) => self.rules_version == RULES_VERSION,
             Some(_) => false,
         };
-        if !supported || !supported_fields || !supported_decoder {
+        let supported_filter = match self.filter_version {
+            None => true,
+            Some(IPV6_PREFIX_VERSION) => self.rules_version == RULES_VERSION,
+            Some(_) => false,
+        };
+        if !supported || !supported_fields || !supported_decoder || !supported_filter {
             return Err(CaseError::Version);
         }
         let source = capture.source.as_ref().ok_or(CaseError::MissingSource)?;
@@ -498,6 +509,7 @@ impl CaseManifest {
             .clone()
             .prepare_with(match self.rules_version.as_str() {
                 RULES_V1 | RULES_V2 => fireshark_filter::compile_v1_0_2,
+                _ if self.filter_version.is_some() => fireshark_filter::compile_known,
                 _ if self.field_version.is_none() => fireshark_filter::compile_v1_0_3,
                 _ => fireshark_filter::compile_field_v1,
             })?;

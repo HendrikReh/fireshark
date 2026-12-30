@@ -112,6 +112,7 @@ pub enum Value {
     IpV4(Ipv4Addr),
     IpV6(Ipv6Addr),
     Cidr4(Ipv4Addr, u8),
+    Cidr6(Ipv6Addr, u8),
     Bool(bool),
     Str(String),
     Regex(RegexPattern),
@@ -132,4 +133,5 @@ pub enum AddrValue {
     V4(Ipv4Addr),
     V4Cidr(Ipv4Addr, u8),
     V6(Ipv6Addr),
+    V6Cidr(Ipv6Addr, u8),
 }

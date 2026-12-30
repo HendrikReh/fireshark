@@ -1,4 +1,4 @@
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use crate::FilterError;
 use crate::ast::Protocol;
@@ -31,6 +31,7 @@ pub enum Token {
     IpV4Addr(Ipv4Addr),
     IpV6Addr(Ipv6Addr),
     Cidr4(Ipv4Addr, u8),
+    Cidr6(Ipv6Addr, u8),
     Bool(bool),
     Str(String),
     /// Bytes to compare with a slice, as in `0a:0d:0d:0a`.
@@ -225,28 +226,29 @@ fn scan_number(input: &str, pos: &mut usize) -> Result<Token, FilterError> {
 
     let text = &input[start..*pos];
 
-    // Try IPv6 first (contains colons)
-    if text.contains(':') {
-        return colon_address(text, start);
-    }
-
-    // Try CIDR (contains slash)
-    if let Some(slash_pos) = text.find('/') {
-        let addr_str = &text[..slash_pos];
-        let prefix_str = &text[slash_pos + 1..];
+    // Split before classifying colon addresses, including ::ffff:192.0.2.0/120.
+    if let Some((addr_str, prefix_str)) = text.split_once('/') {
         let addr = addr_str
-            .parse::<Ipv4Addr>()
+            .parse::<IpAddr>()
             .map_err(|_| FilterError::new(format!("invalid CIDR address '{text}'"), start))?;
         let prefix = prefix_str
             .parse::<u8>()
             .map_err(|_| FilterError::new(format!("invalid CIDR prefix '{text}'"), start))?;
-        if prefix > 32 {
+        let max = if addr.is_ipv4() { 32 } else { 128 };
+        if prefix > max {
             return Err(FilterError::new(
-                format!("CIDR prefix {prefix} exceeds maximum 32"),
+                format!("CIDR prefix {prefix} exceeds maximum {max}"),
                 start,
             ));
         }
-        return Ok(Token::Cidr4(addr, prefix));
+        return Ok(match addr {
+            IpAddr::V4(addr) => Token::Cidr4(addr, prefix),
+            IpAddr::V6(addr) => Token::Cidr6(addr, prefix),
+        });
+    }
+
+    if text.contains(':') {
+        return colon_address(text, start);
     }
 
     // Try IPv4 (contains dots)
@@ -405,8 +407,11 @@ fn scan_identifier(input: &str, pos: &mut usize) -> Result<Token, FilterError> {
                     break;
                 }
             }
-            let text = &input[start..*pos];
-            return colon_address(text, start);
+            if bytes.get(*pos) == Some(&b'/') {
+                *pos = start;
+                return scan_number(input, pos);
+            }
+            return colon_address(&input[start..*pos], start);
         }
     }
 

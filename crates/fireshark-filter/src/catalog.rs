@@ -215,9 +215,9 @@ catalog! {
     UdpStream = 4, "udp.stream", [Udp], Integer(32), Single, TrackedStream, Identifier, V0_5_1, Stream,
         "UDP stream", "Conversation ID assigned by stream tracking.";
     IpSrc = 5, "ip.src", [Ipv4, Ipv6], Address, Single, Layer, Address, V0_5_1, Decode,
-        "Source IP", "IPv4 or IPv6 source address.";
+        "Source IP", "IPv4 or IPv6 source address. Try ip.src == 2001:db8::/32.";
     IpDst = 6, "ip.dst", [Ipv4, Ipv6], Address, Single, Layer, Address, V0_5_1, Decode,
-        "Destination IP", "IPv4 or IPv6 destination address.";
+        "Destination IP", "IPv4 or IPv6 destination address. Try ip.dst == fe80::/10.";
     IpTtl = 7, "ip.ttl", [Ipv4], Integer(8), Single, Layer, Metadata, V0_5_1, Decode,
         "Time to live", "Remaining IPv4 forwarding lifetime.";
     IpId = 8, "ip.id", [Ipv4], Integer(16), Single, Layer, Identifier, V0_5_1, Decode,

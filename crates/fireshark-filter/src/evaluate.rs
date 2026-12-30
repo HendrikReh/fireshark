@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use fireshark_core::{DecodedFrame, Layer, format_mac};
 
@@ -144,6 +144,9 @@ fn addr_matches(ip: &IpAddr, addr: &AddrValue) -> bool {
             cidr4_matches(*actual, *network, *prefix)
         }
         (IpAddr::V6(actual), AddrValue::V6(expected)) => actual == expected,
+        (IpAddr::V6(actual), AddrValue::V6Cidr(network, prefix)) => {
+            cidr6_matches(*actual, *network, *prefix)
+        }
         _ => false,
     }
 }
@@ -167,14 +170,13 @@ fn compare_values(left: &FieldValue<'_>, op: &CmpOp, right: &Value) -> bool {
                 _ => false,
             }
         }
-        (FieldValue::Address(addr), Value::Cidr4(network, prefix)) => match addr {
-            IpAddr::V4(v4) => match op {
-                CmpOp::Eq => cidr4_matches(*v4, *network, *prefix),
-                CmpOp::Neq => !cidr4_matches(*v4, *network, *prefix),
-                _ => false,
-            },
-            IpAddr::V6(_) => false,
-        },
+        // Family mismatch falls through to false, including for !=.
+        (FieldValue::Address(IpAddr::V4(v4)), Value::Cidr4(network, prefix)) => {
+            compare_membership(cidr4_matches(*v4, *network, *prefix), op)
+        }
+        (FieldValue::Address(IpAddr::V6(v6)), Value::Cidr6(network, prefix)) => {
+            compare_membership(cidr6_matches(*v6, *network, *prefix), op)
+        }
         (FieldValue::Bool(l), Value::Bool(r)) => match op {
             CmpOp::Eq => *l == *r,
             CmpOp::Neq => *l != *r,
@@ -248,17 +250,21 @@ fn compare_integers(left: u64, op: &CmpOp, right: u64) -> bool {
     }
 }
 
+fn compare_membership(member: bool, op: &CmpOp) -> bool {
+    match op {
+        CmpOp::Eq => member,
+        CmpOp::Neq => !member,
+        _ => false,
+    }
+}
+
+// Count identical high bits without shifting by the address width at /0.
 fn cidr4_matches(addr: Ipv4Addr, network: Ipv4Addr, prefix: u8) -> bool {
-    if prefix == 0 {
-        return true;
-    }
-    if prefix > 32 {
-        return false;
-    }
-    let mask = u32::MAX << (32 - prefix);
-    let addr_bits = u32::from(addr);
-    let net_bits = u32::from(network);
-    (addr_bits & mask) == (net_bits & mask)
+    (addr.to_bits() ^ network.to_bits()).leading_zeros() >= u32::from(prefix)
+}
+
+fn cidr6_matches(addr: Ipv6Addr, network: Ipv6Addr, prefix: u8) -> bool {
+    (addr.to_bits() ^ network.to_bits()).leading_zeros() >= u32::from(prefix)
 }
 
 #[cfg(test)]
