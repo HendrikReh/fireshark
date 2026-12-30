@@ -75,6 +75,8 @@ Each workload's middle 50% of throughput changes included gains and losses.
 
 ## Reproduction
 
+Use the original example from `7c94beb` to reproduce these four workloads.
+The [later TCP DNS comparison](dns-tcp.md) adds a fifth workload.
 Build the same example on each revision. Copy the example alone into the
 baseline checkout. Save each binary before the next build and alternate
 their order, starting with the baseline on odd pairs. Use the same profile,

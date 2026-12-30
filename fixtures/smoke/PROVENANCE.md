@@ -1,5 +1,20 @@
 # Fixture Provenance
 
+## dns-tcp.pcap
+
+Run `python3 -B fixtures/smoke/build_dns_tcp.py` from the repository root.
+It writes the ten-frame capture and the first two Ethernet frames as
+`ethernet_ipv4_tcp_dns.bin` and `ethernet_ipv4_tcp_dns_response.bin`.
+All names and addresses are synthetic. The [coverage table](../../docs/guides/dns-tcp.md)
+identifies the query, compressed answer, split, coalesced, shortened,
+other-port and IPv6 records. The raw frames and capture seed the
+[scheduled regression replay](../../fuzz/README.md#scheduled-regression-replay).
+
+The [unmarked manifest](dns-tcp-audit-4.json) was exported with the
+original CLI at `7c94beb` using `case export fixtures/smoke/dns-tcp.pcap
+fixtures/smoke/dns-tcp-audit-4.json --filter dns`. Preserve that file.
+Its ten false matches identify the historical UDP-only decoder.
+
 ## cleartext-observations.pcap
 
 Synthetic TCP messages built from the HTTP GET fixture with distinct source

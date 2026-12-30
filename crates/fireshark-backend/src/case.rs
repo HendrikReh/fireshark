@@ -7,7 +7,9 @@ pub use attestation::{
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use fireshark_core::{DecodeIssueKind, DecodedFrame, Frame, FrameDecoder, Packet, StreamTracker};
+use fireshark_core::{
+    DecodeIssueKind, DecodedFrame, Frame, FrameDecoder, Layer, Packet, StreamTracker,
+};
 use fireshark_dissectors::{CaptureDecodeError, CaptureDecoder};
 use fireshark_filter::catalog::FIELD_VERSION;
 use schemars::JsonSchema;
@@ -19,7 +21,9 @@ use crate::{AnalyzedCapture, AuditEngine, FrameReference, VALID_PROFILES};
 
 const SCHEMA_VERSION: u32 = 2;
 const ETHERNET_SCHEMA: u32 = 1;
-// Bump whenever decoding, rules or thresholds change, including between releases.
+// Keep new decode semantics independent of audit changes. Earlier rule
+// generations also select the historical checksum, length and QUIC profiles.
+const TCP_DNS_VERSION: u32 = 1;
 const RULES_VERSION: &str = "native-audit-4";
 /// Up to v1.0.1 and in v1.0.2. See [`RuleSet`]. These versions also read some
 /// lengths differently, see [`CaptureDecoder::with_v1_0_2_lengths`], and filters,
@@ -73,6 +77,9 @@ pub struct CaseManifest {
     pub schema_version: u32,
     pub tool_version: String,
     pub rules_version: String,
+    /// Present only when the capture includes packet-local DNS over TCP.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decoder_version: Option<u32>,
     /// Present only when the query needs versioned filter field semantics.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub field_version: Option<u32>,
@@ -155,6 +162,10 @@ pub struct CaseVerification {
     /// Opt in to the evidence report without changing legacy JSON.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub report: Option<EvidenceReport>,
+}
+
+fn has_tcp_dns(packet: &Packet) -> bool {
+    matches!(packet.layers(), [.., Layer::Tcp(_), Layer::Dns(_)])
 }
 
 /// Rebuild the old analysis from retained bytes, before interface scoping, QUIC
@@ -329,9 +340,13 @@ impl CaseManifest {
             None => None,
         };
         let mut frames = Vec::with_capacity(capture.packet_count() + capture.decode_failures.len());
+        let mut decoder_version = None;
         for (index, packet) in capture.packets().iter().enumerate() {
             let frame =
                 FrameReference::from_frame(packet.frame()).ok_or(CaseError::MissingSource)?;
+            if has_tcp_dns(packet.packet()) {
+                decoder_version = Some(TCP_DNS_VERSION);
+            }
             frames.push(CaseFrame {
                 truncated: frame.captured_len < frame.original_len,
                 frame,
@@ -413,6 +428,7 @@ impl CaseManifest {
             schema_version: SCHEMA_VERSION,
             tool_version: TOOL_VERSION.into(),
             rules_version: rules_version.into(),
+            decoder_version,
             // Recompute the marker during replay, rather than copying an
             // unexpected version into the manifest we compare against.
             field_version: field_version.and_then(|_| {
@@ -447,7 +463,12 @@ impl CaseManifest {
             Some(FIELD_VERSION) => self.rules_version == RULES_VERSION,
             Some(_) => false,
         };
-        if !supported || !supported_fields {
+        let supported_decoder = match self.decoder_version {
+            None => true,
+            Some(TCP_DNS_VERSION) => self.rules_version == RULES_VERSION,
+            Some(_) => false,
+        };
+        if !supported || !supported_fields || !supported_decoder {
             return Err(CaseError::Version);
         }
         let source = capture.source.as_ref().ok_or(CaseError::MissingSource)?;
@@ -459,14 +480,24 @@ impl CaseManifest {
             Cow::Owned(legacy_input(capture)?)
         } else {
             let mut decoder = CaptureDecoder::default();
-            lengths = if self.rules_version == RULES_VERSION {
-                Cow::Borrowed(capture)
-            } else {
-                decoder = match self.rules_version.as_str() {
-                    RULES_V3 => CaptureDecoder::with_v1_0_3_quic(),
-                    _ => CaptureDecoder::with_v1_0_2_lengths(),
-                };
+            // An unmarked case could have been exported before DNS over TCP.
+            // Avoid re-decoding unaffected captures or altering an open session.
+            let historical = match self.rules_version.as_str() {
+                RULES_VERSION
+                    if self.decoder_version.is_some()
+                        || !capture.packets().iter().any(|d| has_tcp_dns(d.packet())) =>
+                {
+                    None
+                }
+                RULES_VERSION => Some(CaptureDecoder::with_udp_dns_only()),
+                RULES_V3 => Some(CaptureDecoder::with_v1_0_3_quic()),
+                _ => Some(CaptureDecoder::with_v1_0_2_lengths()),
+            };
+            lengths = if let Some(previous) = historical {
+                decoder = previous;
                 Cow::Owned(redecode(capture, |frame| decoder.decode(frame))?)
+            } else {
+                Cow::Borrowed(capture)
             };
             checksums = if old_checksums && checksums_differ(&lengths, &self.frames) {
                 decoder = CaptureDecoder::with_v1_0_checksums();

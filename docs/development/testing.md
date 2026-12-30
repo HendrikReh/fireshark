@@ -103,6 +103,7 @@ Selected handcrafted binary blobs used by dissector unit/integration tests. Each
 | `icmp_dest_unreachable.bin` | ICMP destination unreachable |
 | `udp_length_mismatch.bin` | UDP with length field mismatch |
 | `ethernet_truncated.bin` | Truncated Ethernet frame |
+| `ethernet_ipv4_tcp_dns.bin`, `ethernet_ipv4_tcp_dns_response.bin` | Length-prefixed DNS question and compressed response |
 | `ethernet_ipv4_udp_dns.bin` | Ethernet + IPv4 + UDP + DNS query |
 | TLS fixtures | Ethernet + IPv4 + TCP + TLS ClientHello/ServerHello handshake messages |
 
@@ -116,6 +117,7 @@ Selected pcap/pcapng files used by file reader, CLI, and MCP integration tests. 
 | `minimal.pcapng` | pcapng | Minimal valid pcapng capture |
 | `fuzz-2006-06-26-2594.pcap` | pcap | Regression capture from fuzzing |
 | `icmp-details.pcap` | pcap | ICMP errors, neighbor discovery and TCP flag bits, valid and damaged |
+| `dns-tcp.pcap` | pcap | [DNS over TCP](../guides/dns-tcp.md) including split, coalesced and cut payloads |
 | `dns-records.pcap` | pcap | DNS answers with common record types, valid and damaged |
 
 ## Writing a New Test

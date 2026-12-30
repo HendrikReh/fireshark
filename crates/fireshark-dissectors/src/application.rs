@@ -7,8 +7,15 @@ use crate::{DecodeError, DecodeProfile, dns, http, quic, tls};
 
 #[derive(Clone, Copy)]
 pub(super) enum Parent {
-    Udp { source: u16, destination: u16 },
-    Tcp { destination: u16 },
+    Udp {
+        source: u16,
+        destination: u16,
+    },
+    Tcp {
+        source: u16,
+        destination: u16,
+        complete: bool,
+    },
 }
 
 /// The transport header has already been checked and measured. Do not feed
@@ -20,7 +27,12 @@ pub(super) struct Payload<'a> {
 }
 
 impl<'a> Payload<'a> {
-    pub fn from_transport(layer: &Layer, header: LayerSpan, transport: &'a [u8]) -> Option<Self> {
+    pub fn from_transport(
+        layer: &Layer,
+        header: LayerSpan,
+        transport: &'a [u8],
+        complete: bool,
+    ) -> Option<Self> {
         let (parent, transport) = match layer {
             Layer::Udp(udp) => (
                 Parent::Udp {
@@ -31,7 +43,9 @@ impl<'a> Payload<'a> {
             ),
             Layer::Tcp(tcp) => (
                 Parent::Tcp {
+                    source: tcp.source_port,
                     destination: tcp.destination_port,
+                    complete,
                 },
                 transport,
             ),
@@ -67,19 +81,26 @@ impl<'a> Payload<'a> {
         &self,
         profile: DecodeProfile,
         issues: &mut Vec<DecodeIssue>,
-    ) -> Option<Result<Layer, DecodeError>> {
+    ) -> Option<(Result<Layer, DecodeError>, LayerSpan)> {
         let bytes = self.bytes;
         let offset = self.span.offset;
         let collect = |(layer, warnings): (Layer, Vec<DecodeIssue>)| {
             issues.extend(warnings);
             layer
         };
-        Some(match self.select(profile)? {
+        let mut span = self.span;
+        let result = match self.select(profile)? {
+            DNS_TCP => {
+                span.offset += dns::TCP_PREFIX;
+                span.len -= dns::TCP_PREFIX;
+                Ok(dns::parse_tcp(&bytes[dns::TCP_PREFIX..], span.offset)?)
+            }
             DNS => dns::parse(bytes, offset).map(collect),
             HTTP => http::parse(bytes, offset),
             TLS => tls::parse(bytes, offset, profile).map(collect),
             QUIC => quic::parse(bytes, offset),
-        })
+        };
+        Some((result, span))
     }
 }
 
@@ -94,6 +115,7 @@ enum Rule {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PacketParser {
     Dns,
+    DnsTcp,
     Http,
 }
 
@@ -104,19 +126,21 @@ enum CaptureParser {
 }
 
 const DNS: Rule = Rule::PacketOnly(PacketParser::Dns);
+const DNS_TCP: Rule = Rule::PacketOnly(PacketParser::DnsTcp);
 const HTTP: Rule = Rule::PacketOnly(PacketParser::Http);
 const TLS: Rule = Rule::WithCapture(CaptureParser::TlsHello);
 const QUIC: Rule = Rule::WithCapture(CaptureParser::QuicLongHeader);
 
 // Order is precedence within the parent. There is no cross-transport scan.
 const UDP: &[Rule] = &[DNS, QUIC];
-const TCP: &[Rule] = &[TLS, HTTP];
+const TCP: &[Rule] = &[TLS, HTTP, DNS_TCP];
 
 impl Rule {
     /// Minimum to claim a payload, independent of the full parser header.
     const fn minimum(self) -> usize {
         match self {
             DNS => 1,
+            DNS_TCP => dns::MIN_TCP_PAYLOAD,
             HTTP => http::MIN_PAYLOAD_LEN,
             TLS => tls::MIN_RECORD_LEN,
             QUIC => quic::VERSION_PREFIX_LEN,
@@ -134,13 +158,19 @@ impl Rule {
             DNS => matches!(
                 payload.parent,
                 Parent::Udp {
-                    source: dns::UDP_PORT,
+                    source: dns::PORT,
                     ..
                 } | Parent::Udp {
-                    destination: dns::UDP_PORT,
+                    destination: dns::PORT,
                     ..
                 }
             ),
+            DNS_TCP => {
+                matches!(payload.parent, Parent::Tcp { source, destination, complete: true }
+                    if source == dns::PORT || destination == dns::PORT)
+                    && profile == DecodeProfile::Current
+                    && dns::tcp_candidate(bytes)
+            }
             HTTP => http::is_http_signature(bytes),
             TLS => tls::is_hello(bytes),
             QUIC => profile != DecodeProfile::LegacyEthernet && quic::candidate(bytes),
@@ -167,7 +197,11 @@ mod tests {
 
     #[test]
     fn signatures_require_their_parent_and_minimum_prefix() {
-        let tcp = Parent::Tcp { destination: 53 };
+        let tcp = Parent::Tcp {
+            source: 8080,
+            destination: 53,
+            complete: true,
+        };
         let udp = Parent::Udp {
             source: 8080,
             destination: 443,
@@ -209,7 +243,7 @@ mod tests {
         ));
         for port in [34, 36] {
             let mut frame = *original;
-            frame[port..port + 2].copy_from_slice(&dns::UDP_PORT.to_be_bytes());
+            frame[port..port + 2].copy_from_slice(&dns::PORT.to_be_bytes());
             assert!(matches!(
                 decode_packet(&frame).unwrap().layers().last(),
                 Some(Layer::Dns(_))

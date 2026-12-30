@@ -31,7 +31,7 @@ fixture or binary. Either failed or skipped makes the job fail. Reproduce
 the results at the same commit using the commands above.
 
 The packet seeds use handcrafted Ethernet bytes. The capture seeds use the
-synthetic [minimal and reused TCP recordings](../fixtures/smoke/PROVENANCE.md).
+synthetic [minimal, reused TCP and DNS over TCP recordings](../fixtures/smoke/PROVENANCE.md).
 The [QUIC seed](regressions/quic-hello.bin) uses the harness's choice, packet
 number and length bytes, followed by one CRYPTO frame carrying the handcrafted
 [TLS hello](../fixtures/bytes/ethernet_ipv4_tcp_tls_client_hello.bin) without

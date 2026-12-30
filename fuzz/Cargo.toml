@@ -13,6 +13,8 @@ cargo-fuzz = true
 owner = "fireshark-dissectors"
 fixtures = [
     "fixtures/bytes/ethernet_ipv4_tcp.bin",
+    "fixtures/bytes/ethernet_ipv4_tcp_dns.bin",
+    "fixtures/bytes/ethernet_ipv4_tcp_dns_response.bin",
     "fixtures/bytes/ethernet_ipv4_udp_dns.bin",
     "fixtures/bytes/ethernet_truncated.bin",
 ]
@@ -23,6 +25,7 @@ fixtures = [
     "fixtures/smoke/minimal.pcap",
     "fixtures/smoke/minimal.pcapng",
     "fixtures/smoke/reused-tcp.pcap",
+    "fixtures/smoke/dns-tcp.pcap",
 ]
 
 [package.metadata.robustness.fuzz_quic_hello]

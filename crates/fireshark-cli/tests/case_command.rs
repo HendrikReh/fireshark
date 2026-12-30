@@ -659,3 +659,44 @@ fn maps_failed_decodes_and_truncation_before_filtering() {
         .assert()
         .success();
 }
+
+#[test]
+fn dns_tcp_replays_with_the_recorded_decoder_and_preserves_every_other_fact() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = support::repo_root().join("fixtures/smoke/dns-tcp.pcap");
+    let file = dir.path().join("case.json");
+    let old: Value = serde_json::from_slice(include_bytes!(
+        "../../../fixtures/smoke/dns-tcp-audit-4.json"
+    ))
+    .unwrap();
+    let verify = |m: &Value| {
+        fs::write(&file, serde_json::to_vec(m).unwrap()).unwrap();
+        case().arg("verify").arg(&source).arg(&file).assert()
+    };
+
+    let current = dir.path().join("new.json");
+    case()
+        .arg("export")
+        .arg(&source)
+        .arg(&current)
+        .args(["--filter", "dns"])
+        .assert()
+        .success();
+    let current: Value = serde_json::from_slice(&fs::read(current).unwrap()).unwrap();
+    let mut expected = old.clone();
+    expected["decoder_version"] = 1.into();
+    expected["tool_version"] = env!("CARGO_PKG_VERSION").into();
+    for number in [1, 2, 10] {
+        expected["frames"][number - 1]["matches_filter"] = true.into();
+    }
+    assert_eq!(current, expected);
+    verify(&old).success();
+    verify(&current).success();
+    let mut mixed = current;
+    mixed.as_object_mut().unwrap().remove("decoder_version");
+    verify(&mixed).failure().stderr(contains("replay"));
+    mixed["decoder_version"] = 99.into();
+    verify(&mixed)
+        .failure()
+        .stderr(contains("unsupported case"));
+}

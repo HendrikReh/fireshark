@@ -1072,3 +1072,51 @@ async fn case_attestations_use_only_the_server_operators_trust_anchor() {
         client.cancel().await.unwrap();
     }
 }
+
+#[tokio::test]
+async fn dns_tcp_facts_are_packet_local_and_legacy_replay_leaves_the_session_intact() {
+    use serde_json::{Value, json};
+    let client =
+        ().serve(TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap())
+            .await
+            .unwrap();
+    let path = support::repo_root().join("fixtures/smoke/dns-tcp.pcap");
+    let call = |tool, args| client.call_tool(request(tool, args));
+    let opened = call("open_capture", json!({"path":path}))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    let session = &opened["session_id"];
+    let old: Value = serde_json::from_slice(include_bytes!(
+        "../../../fixtures/smoke/dns-tcp-audit-4.json"
+    ))
+    .unwrap();
+    let check = call("verify_case", json!({"session_id":session,"manifest":old}))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(check["verified"], true);
+    for index in [1, 3, 5, 6, 7] {
+        let packet = call(
+            "get_packet",
+            json!({"session_id":session,"packet_index":index}),
+        )
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+        let layers = packet["layers"].as_array().unwrap();
+        let last = layers.last().unwrap();
+        if index == 1 {
+            assert_eq!(last["type"], "DNS");
+            assert_eq!(last["transaction_id"], 0x1234);
+            assert_eq!(last["query_name"], "example.test");
+            assert_eq!(last["answers"][0]["data"], "192.0.2.42");
+        } else {
+            assert_eq!(last["type"], "TCP");
+        }
+    }
+    client.cancel().await.unwrap();
+}

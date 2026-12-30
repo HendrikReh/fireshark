@@ -77,6 +77,8 @@ enum DecodeProfile {
     OldLengths,
     /// No hello in QUIC, as up to v1.0.3. See [`CaptureDecoder::with_v1_0_3_quic`].
     ClosedQuic,
+    /// Before packet-local DNS observations on TCP.
+    UdpDnsOnly,
     #[default]
     Current,
 }
@@ -477,12 +479,16 @@ fn append_network_layer(
                 }
             }
 
-            let app =
-                application::Payload::from_transport(layers.last()?, *spans.last()?, payload)?;
-            if let Some(result) = app.decode(profile, issues) {
-                append_layer_with_span(result, app.span.offset, app.span, layers, spans, issues);
+            let app = application::Payload::from_transport(
+                layers.last()?,
+                *spans.last()?,
+                payload,
+                !is_fragmented && !cut,
+            )?;
+            if let Some((result, span)) = app.decode(profile, issues) {
+                append_layer_with_span(result, span.offset, span, layers, spans, issues);
             }
-            if let application::Parent::Tcp { destination } = app.parent
+            if let application::Parent::Tcp { destination, .. } = app.parent
                 && !is_fragmented
             {
                 *tcp_payload = Some(app.span);

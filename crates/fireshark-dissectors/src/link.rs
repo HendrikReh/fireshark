@@ -52,6 +52,14 @@ impl CaptureDecoder {
         }
     }
 
+    /// Replay cases from before DNS over TCP, retaining joined TLS and QUIC.
+    pub fn with_udp_dns_only() -> Self {
+        Self {
+            profile: DecodeProfile::UdpDnsOnly,
+            ..Self::default()
+        }
+    }
+
     /// Decode one frame like [`decode_frame`], with the rules of this decoder.
     pub fn decode_alone(&self, frame: &Frame) -> Result<Packet, CaptureDecodeError> {
         decode_with_buffers(frame, Vec::new(), Vec::new(), self.profile)

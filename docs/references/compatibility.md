@@ -9,7 +9,7 @@ protocol.
 | Interface | Released v1.0.3 | Current checkout | How to read it |
 |---|---|---|---|
 | CLI `summary --json` | Unversioned JSON Lines | Same format | Read one object per line. Use the original frame number even after filtering. |
-| CLI `detail --json` | Unversioned object | Can add a TLS layer inside QUIC | Read layers by name. Labels and formatted strings are for display. |
+| CLI `detail --json` | Unversioned object | Can add TLS inside QUIC and DNS over TCP | Read layers by name. Labels and formatted strings are for display. |
 | CLI `stats --json` | No version key | `schema_version: 2` | Accept missing version as 1 for stats only. Reject unknown versions. |
 | Native filter discovery | Unavailable | CLI `fields --json` and MCP `list_fields` | Check `schema_version` for shape and `field_version` for meaning. Use the numeric field ID across releases. |
 | MCP | 34 tools | 37 tools | Inspect `tools/list` and each tool's `outputSchema`. Read `structuredContent`. |
@@ -71,6 +71,16 @@ accepts these producer combinations.
 | 2 | `native-audit-2` | 1.0.2 |
 | 2 | `native-audit-3` | 1.0.3 |
 | 2 | `native-audit-4` | Current workspace version |
+
+A schema 2 case with `native-audit-4` records `decoder_version: 1` only when
+the decoder observed [DNS over TCP](../guides/dns-tcp.md). This marker
+covers the entire capture, independent of the selected filter. It is included
+in the signed manifest. Earlier readers reject this extra property. An
+unmarked case replays with the older UDP-only DNS behavior, including the
+original filter matches and audit findings. Other decoder versions are
+rejected. Rust callers constructing `CaseManifest` directly can set
+`decoder_version: None` for the historical shape. Keep the original case
+for rollback. Rebuild indexes to include new DNS tags and audit inputs.
 
 New cases that use either TCP urgent pointer field also record `field_version: 1`.
 This marker identifies the [filter interpretation](../reference/display-filters.md#supported-fields)

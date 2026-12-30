@@ -950,6 +950,10 @@ fireshark summary capture.pcap -f "tcp.flags.syn == true and tcp.flags.ack == fa
 fireshark summary capture.pcap -f "dns"
 ```
 
+See [DNS over TCP in one segment](dns-tcp.md) for a filter that identifies
+single-message observations and a separate check for TCP segments without
+decoded DNS facts.
+
 ### DNS Queries Only (Not Responses)
 
 ```bash
