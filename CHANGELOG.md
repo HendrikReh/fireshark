@@ -22,6 +22,7 @@ Versions that are missing here, such as 0.6 or 0.10, were never published. Their
 
 ### Changed
 
+- The Mac viewer searches every change and shows the matching range on each page. The same search is available through `changes --text` and the optional `text` argument to MCP `list_changes`. Rust callers that construct `ChangesQuery` directly can set `text: None` to retain the previous behavior.
 - `stats --json` now writes `schema_version: 2`. TShark reports `null` for `stream_count` and `skipped_frames`. Native counts still include measured zeroes. Use `--json --json-version 1` for the previous format while [migrating readers](docs/guides/analysis.md#reading-stats-json).
 - Changes now shows how many attempts failed and how many remain unresolved. The CLI, MCP and viewer show failures first in the three examples. The JSON result adds `unresolved` to each side of a change.
 - MCP `get_certificates` now returns the original `frame` alongside the decoded `packet_index`. It rejects changed files and reports an error if a certificate cannot be linked to a decoded packet.

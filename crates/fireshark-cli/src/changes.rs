@@ -1,12 +1,13 @@
 //! What each app does differently in the second of two recordings.
 
-use std::io::{self, Write};
+use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 
 use clap::Args;
 use colored::Colorize;
 use fireshark_backend::changes::{
-    AppFacts, Change, ChangeKind, ChangeSide, ChangesQuery, Recording, RecordingFacts, changes,
+    AppFacts, Change, ChangeKind, ChangeSearch, ChangeSide, ChangesQuery, Recording,
+    RecordingFacts, changes,
 };
 use fireshark_backend::describe;
 use fireshark_backend::services::ServiceEntry;
@@ -23,6 +24,12 @@ pub struct ChangesArgs {
     /// Show only the changes of this app
     #[arg(long)]
     app: Option<String>,
+    /// Match every word in the change description, kind, app, server, names or processes
+    #[arg(long)]
+    text: Option<String>,
+    /// Keep a comparison open for the viewer. One JSON request per line.
+    #[arg(long, hide = true, requires = "json", conflicts_with_all = ["app", "text", "ignore_new_servers", "offset"])]
+    interactive: bool,
     /// Do not report new servers of this app. Browsers never report them. Can be repeated
     #[arg(long, value_name = "APP")]
     ignore_new_servers: Vec<String>,
@@ -38,14 +45,19 @@ pub struct ChangesArgs {
 }
 
 pub fn run(args: ChangesArgs) -> Result<(), Box<dyn std::error::Error>> {
+    let before = read(&args.before)?;
+    let after = read(&args.after)?;
+    if args.interactive {
+        return serve(before, after, args.limit);
+    }
     let query = ChangesQuery {
         app: args.app,
+        text: args.text,
         ignore_new_servers: Some(args.ignore_new_servers),
         offset: Some(args.offset),
         limit: Some(args.limit),
     };
-    let [before, after] = [&args.before, &args.after].map(|path| read(path));
-    let list = changes(&before?, &after?, &query);
+    let list = changes(&before, &after, &query);
 
     let mut out = crate::output::stdout();
     if args.json {
@@ -59,6 +71,7 @@ pub fn run(args: ChangesArgs) -> Result<(), Box<dyn std::error::Error>> {
         out,
         "\n{}",
         match list.total_changes {
+            0 if query.text.is_some() => "No matching changes".into(),
             0 => "No changes found".into(),
             count => counted(count, "change"),
         }
@@ -98,6 +111,34 @@ pub fn run(args: ChangesArgs) -> Result<(), Box<dyn std::error::Error>> {
     }
     for note in &notes {
         writeln!(out, "  {}", terminal_text(note))?;
+    }
+    Ok(())
+}
+
+fn serve(
+    before: Recording,
+    after: Recording,
+    limit: usize,
+) -> Result<(), Box<dyn std::error::Error>> {
+    #[derive(serde::Deserialize)]
+    struct Request {
+        text: String,
+        offset: usize,
+    }
+
+    let (first, search) = ChangeSearch::open(&before, &after, limit);
+    drop((before, after));
+    let mut out = crate::output::stdout();
+    serde_json::to_writer(&mut out, &first)?;
+    writeln!(out)?;
+    out.flush()?;
+    drop(first);
+    for line in io::stdin().lock().lines() {
+        let request: Request = serde_json::from_str(&line?)?;
+        let page = search.page(&request.text, request.offset, limit);
+        serde_json::to_writer(&mut out, &page)?;
+        writeln!(out)?;
+        out.flush()?;
     }
     Ok(())
 }

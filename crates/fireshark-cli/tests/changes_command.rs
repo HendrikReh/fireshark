@@ -100,6 +100,76 @@ fn names_the_file_that_cannot_be_read() {
 }
 
 #[test]
+fn searches_the_complete_comparison_before_paging() {
+    let all = json(&DAYS);
+    for (words, expected) in [
+        ("  CHATTER  metrics  ", vec![1]),
+        ("in50005", vec![1]),
+        ("longer works", vec![3, 5, 7, 9]),
+        ("nsurlsessiond", vec![8]),
+        ("unencrypted ping", vec![4]),
+        ("missing", vec![]),
+    ] {
+        let args = [&DAYS[..], &["--text", words, "--limit", "1"]].concat();
+        let first = json(&args);
+        assert_eq!(first["total_changes"], expected.len(), "{words}");
+        for (offset, index) in expected.iter().enumerate() {
+            let page = json(&[&args[..], &["--offset", &offset.to_string()]].concat());
+            assert_eq!(page["changes"], serde_json::json!([all["changes"][*index]]));
+        }
+    }
+    let mixed = [DAYS[0], "changes-mixed.pcapng", "--text"];
+    assert_eq!(
+        json(&[&mixed[..], &["Failed unresolved"]].concat())["total_changes"],
+        1
+    );
+    assert_eq!(
+        json(&[&mixed[..], &["no longer works"]].concat())["total_changes"],
+        0
+    );
+}
+
+#[test]
+fn viewer_pages_keep_the_original_positions_and_the_full_match_count() {
+    let output = Command::cargo_bin("fireshark")
+        .unwrap()
+        .current_dir(support::repo_root().join("fixtures/smoke"))
+        .args(["changes", "--interactive", "--json", "--limit", "2"])
+        .args(DAYS)
+        .write_stdin(concat!(
+            "{\"text\":\"longer WORKS\",\"offset\":0}\n",
+            "{\"text\":\"longer WORKS\",\"offset\":2}\n",
+            "{\"text\":\"longer WORKS\",\"offset\":4}\n",
+            "{\"text\":\" \",\"offset\":8}\n",
+        ))
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let pages: Vec<Value> = serde_json::Deserializer::from_slice(&output)
+        .into_iter()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(pages.len(), 5);
+    let all = json(&DAYS);
+    assert_eq!(pages[0]["total_changes"], 10);
+    assert_eq!(pages[0]["changes"].as_array().unwrap().len(), 2);
+    for (page, positions) in pages[1..]
+        .iter()
+        .zip([vec![3, 5], vec![7, 9], vec![], vec![8, 9]])
+    {
+        assert_eq!(page["positions"], serde_json::json!(positions));
+        let expected: Vec<_> = positions.iter().map(|&i| &all["changes"][i]).collect();
+        assert_eq!(page["changes"], serde_json::json!(expected));
+    }
+    for page in &pages[1..4] {
+        assert_eq!(page["total_matches"], 4);
+    }
+    assert_eq!(pages[4]["total_matches"], 10);
+}
+
+#[test]
 fn a_page_says_how_to_go_on() {
     let page = text(&[&DAYS[..], &["--limit", "3"]].concat());
     assert!(page.contains("7 more changes not shown. Continue with --offset 3."));

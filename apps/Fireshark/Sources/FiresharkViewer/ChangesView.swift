@@ -33,10 +33,32 @@ struct ChangesView: View {
         if let name = model.comparing {
             ComparisonProgress(name: name) { model.cancelComparison() }
         } else if let comparison = model.comparison {
-            ChangeRows(
-                list: comparison.list, search: model.query.text, selected: $model.selectedChange,
-                earlier: comparison.name(.before), clear: { model.clearFilters() },
-                show: { model.showPackets(of: $0, $1) })
+            if let page = model.changePage {
+                VStack(spacing: 0) {
+                    ChangeRows(
+                        list: comparison.list, page: page, selected: $model.selectedChange,
+                        earlier: comparison.name(.before), clear: { model.clearFilters() },
+                        show: { model.showPackets(of: $0, $1) })
+                    if page.isPartial {
+                        Divider()
+                        HStack {
+                            Text("Showing \(page.offset + 1)–\(page.end) of \(page.totalMatches) matching changes")
+                                .monospacedDigit()
+                            Spacer()
+                            Button("Previous") {
+                                model.showChangePage(at: max(0, page.offset - Comparison.pageSize))
+                            }.disabled(page.offset == 0)
+                            Button("Next") { model.showChangePage(at: page.end) }.disabled(!page.hasNext)
+                        }
+                        .controlSize(.small).padding(8)
+                    }
+                }
+            } else {
+                VStack {
+                    ProgressView("Searching changes…")
+                    Button("Cancel") { model.cancelComparison() }.keyboardShortcut(.cancelAction)
+                }
+            }
         } else {
             chooser
         }
@@ -110,9 +132,8 @@ struct ChangesBar: View {
 
     private func count(_ list: ChangeList) -> String {
         let all = counted(list.totalChanges, "change")
-        if model.query.text.isEmpty { return all }
-        let shown = list.sections(matching: model.query.text).reduce(0) { $0 + $1.changes.count }
-        return "\(shown.formatted()) of \(all)"
+        guard let page = model.changePage, !page.text.isEmpty else { return all }
+        return "\(page.totalMatches.formatted()) of \(all)"
     }
 }
 
@@ -122,18 +143,19 @@ struct ChangeRows: View {
     private static let overview = -1
 
     let list: ChangeList
-    let search: String
+    let page: ChangePage
     @Binding var selected: Int?
     /// The name of the earlier recording.
     let earlier: String
     let clear: () -> Void
     let show: (Change, ChangeList.Period) -> Void
+    @Environment(\.isSearching) private var isSearching
     @FocusState private var focused: Bool
 
     var body: some View {
-        let sections = list.sections(matching: search)
+        let sections = page.sections
         // A line that the search hides is not selected.
-        let visible = selected.flatMap { at in sections.contains { $0.changes.contains(at) } ? at : nil }
+        let visible = selected.flatMap { page.positions.contains($0) ? $0 : nil }
         List(selection: Binding(
             get: { visible ?? Self.overview }, set: { selected = $0.flatMap { $0 == Self.overview ? nil : $0 } }
         )) {
@@ -145,14 +167,15 @@ struct ChangeRows: View {
             ForEach(sections, id: \.changes.first) { section in
                 Section {
                     ForEach(section.changes, id: \.self) { at in
-                        let change = list.changes[at]
+                        let change = page.changes[at]
+                        let position = page.positions[at]
                         ChangeLine(
                             symbol: change.kind.symbol, color: change.kind.color, title: change.summary,
-                            note: change.title, selected: at == visible
+                            note: change.title, selected: position == visible
                         )
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(change.label).accessibilityValue(change.summary)
-                        .tag(at)
+                        .tag(position)
                     }
                 } header: {
                     Text((section.app ?? "All traffic") + (section.updated ? " (updated)" : ""))
@@ -161,18 +184,19 @@ struct ChangeRows: View {
         }
         .listStyle(.inset)
         .focused($focused)
-        .onAppear { focused = true }
+        // A search replaces the page while the user is still typing.
+        .onAppear { if !isSearching { focused = true } }
         .accessibilityLabel("Changes")
         .contextMenu(forSelectionType: Int.self) { chosen in
             if let change = change(chosen) { menu(change) }
         } primaryAction: { chosen in
             if let change = change(chosen) { show(change, .after) }
         }
-        .overlay { if sections.isEmpty { empty } }
+        .overlay { if page.totalMatches == 0 { empty } }
     }
 
     private func change(_ chosen: Set<Int>) -> Change? {
-        chosen.first.flatMap { list.changes.indices.contains($0) ? list.changes[$0] : nil }
+        chosen.first.flatMap { page.change(at: $0) }
     }
 
     @ViewBuilder private func menu(_ change: Change) -> some View {
@@ -186,7 +210,7 @@ struct ChangeRows: View {
     }
 
     @ViewBuilder private var empty: some View {
-        if list.changes.isEmpty {
+        if list.totalChanges == 0 {
             ContentUnavailableView(
                 "No changes found", systemImage: "checkmark.circle",
                 description: Text("No new servers, no servers that stopped working, no app that sends much more, "

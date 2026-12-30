@@ -83,9 +83,19 @@ Each line describes one change, grouped by app. The labels include **New server*
 | The packets that show it | Double-click it, press **Return** or **⌘J**, or click **Show Packets** |
 | How it worked before | Right-click it and choose **Show Packets in** with the name of the earlier recording |
 | The packets of one connection | Click **Show Packets** beside it in the lower pane |
-| One app or server | Type in the search field (**⌘F**) |
+| One app, process, server or kind of change | Type in the search field (**⌘F**) |
 | The comparison in the other direction | Click **Swap** |
 | Another earlier recording | Click **Compare with Another…** |
+
+Search covers the whole comparison, including changes beyond the first 1,000.
+Try `Chatter metrics` with the [example recordings](../../docs/guides/analysis.md#see-what-changed-between-two-recordings).
+Every word must match somewhere in the same change, ignoring case. The viewer
+shows up to 100 matches at a time. Use **Previous** and **Next** beside the
+displayed range to move through them. A new search starts on the first page.
+
+The viewer keeps a Rust helper for the comparison so searches can reuse the
+results. If a recording changes, reopen it and compare again before following
+packet numbers.
 
 The lower pane lists up to three connections or DNS lookups for each recording and says how many more there are. **Show Packets** opens the recording that has the packets. Click **Changes** to return to the same list. The comparison stays until you open a file that is not part of it.
 
