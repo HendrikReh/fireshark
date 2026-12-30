@@ -8,6 +8,7 @@ Versions that are missing here, such as 0.6 or 0.10, were never published. Their
 
 ### Added
 
+- [Case handoff](docs/guides/case-handoff.md#check-a-publisher-signature) supports optional detached Ed25519 signatures. `case verify --report` and MCP `verify_case` can show the observed source, replay and publisher status separately. Existing unsigned manifests and default replay responses stay unchanged.
 - Discover native filter fields, protocol keywords and operators without opening a capture. Use `fireshark fields [NAME] --json` or MCP `list_fields`. The [reference tables](docs/reference/display-filters.md) come from this same catalog.
 
 - The [typed field catalog](crates/fireshark-filter/src/catalog.rs) assigns permanent IDs and records field types, applicability and compatibility. Use `tcp.urgent_pointer.raw` to read the recorded bits. New filters see `tcp.urgent_pointer` only when URG is set. [Saved cases](docs/references/compatibility.md#verify-cases-and-rebuild-indexes) retain their original meaning.

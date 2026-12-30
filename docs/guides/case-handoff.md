@@ -37,10 +37,68 @@ points to frames 3, 5 and 6 from [the investigation](../tutorials/first-investig
 The capture lacks a SYN+ACK on that stream. That alone cannot tell you
 whether a reply was lost during collection.
 
-Verification checks consistency, with no signature or proof of authorship.
+This command checks consistency. A successful replay alone says nothing
+about who published the manifest.
 If it fails, preserve both originals. Check the digest, request the correct
 pair and consult [supported producer versions](../references/compatibility.md#verify-cases-and-rebuild-indexes).
 Keep any fresh analysis in a separate manifest.
+
+## Read an evidence report
+
+Add `--report` to see the observations separately. You can replay a case
+without any signing key or signature file.
+
+```bash
+cargo run --locked -p fireshark-cli -- case verify fixtures/smoke/apple-history.pcapng "$work/case.json" --report
+```
+
+| Question | What to read |
+|---|---|
+| What did the reader observe? | `source_sha256`, `frame_count` and `report.observed_bytes` describe the supplied capture. `report.source_matches` compares its digest and size with the manifest. |
+| Did the investigation reproduce? | `verified: true` means `report.replay` is `reproduced`. Only successful replay returns findings. |
+| Who signed the manifest? | `report.signature` is `absent` when you supply no attestation. A valid signature yields a `publisher_key`. Check for `trusted` before relying on its identity. |
+
+A signed manifest can refer to a different file. In that case the signature
+can be `trusted` while `verified` is false. Conversely, changing one signature
+byte leaves a reproducible case with `verified: true` and an `invalid` signature.
+Read both results. See the [versioned contract](../references/compatibility.md#case-reports-and-attestations)
+for all outcomes.
+
+## Check a publisher signature
+
+**Publisher.** Review the manifest and verify it against the recording first.
+Signing attests to the contents of the manifest. It does not replay the case
+or establish how the original recording was collected.
+
+Use an Ed25519 private key in unencrypted PKCS#8 DER format on a protected
+signing machine. The following example makes a disposable key with OpenSSL 3
+in a separate private folder for the synthetic case only. Never send that
+folder, put it in a repository or pass a private key to MCP.
+
+```bash
+keys=$(mktemp -d)
+(umask 077 && openssl genpkey -algorithm ED25519 -outform DER -out "$keys/test.der")
+cargo run --locked -p fireshark-cli -- case sign "$work/case.json" "$work/case.sig.json" --key "$keys/test.der"
+```
+
+The command creates a new attestation without overwriting an existing file.
+It prints the 64 hexadecimal digits of the public key. Send the capture,
+manifest and attestation to the recipient. Distribute the public key through
+an independently authenticated channel.
+
+**Recipient.** Set `publisher` to the public key you obtained independently.
+Never take the trust key from the delivered attestation. Both the attestation
+and key options imply `--report`.
+
+```bash
+cargo run --locked -p fireshark-cli -- case verify fixtures/smoke/apple-history.pcapng "$work/case.json" --attestation "$work/case.sig.json" --trusted-key "$publisher"
+```
+
+When either option is present the CLI exits successfully only if replay
+succeeds **and** the signature matches the pinned key. Without a pin a valid
+signature is `untrusted`. With a pin but no attestation it is `absent`.
+This lets a recipient require a signature even if someone removes the file.
+The verifier never searches for a signature automatically.
 
 ## Replay a released case
 
@@ -56,7 +114,7 @@ cargo run --locked -p fireshark-cli -- case verify fixtures/smoke/quic.pcapng fi
 Export refuses to overwrite an existing path. The default profile runs all
 native rules. Choose `security`, `quality` or `dns` to narrow the audit.
 The independent display filter marks `matches_filter` in the frame map.
-Both commands accept `--max-packets`.
+Export and verification accept `--max-packets`.
 
 The JSON manifest records the SHA-256 digest of the original file, its size,
 schema, tool and rule versions, executed rules, queries, source coordinates,

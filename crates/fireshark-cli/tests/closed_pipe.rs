@@ -78,3 +78,15 @@ fn failures_before_any_output_are_still_reported() {
     assert_eq!(code, Some(1));
     assert!(errors.starts_with("error: failed to read capture file"));
 }
+
+#[test]
+fn a_closed_report_pipe_cannot_turn_a_replay_failure_into_success() {
+    let args = [
+        "case",
+        "verify",
+        "minimal.pcap",
+        "quic-v1.0.3.json",
+        "--report",
+    ];
+    assert_eq!(run_unread(&args, true).0, Some(1));
+}

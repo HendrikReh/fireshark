@@ -8,6 +8,8 @@ license-file.workspace = true
 rusqlite = { version = "0.39", features = ["bundled", "fallible_uint"] }
 serde_json = "1"
 sha2 = "0.10"
+ring = "0.17.14"
+hex = "0.4.3"
 fireshark-filter = { path = "../fireshark-filter" }
 serde = { version = "1", features = ["derive"] }
 schemars = "1"

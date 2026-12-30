@@ -113,6 +113,44 @@ example and a test that identifies each permitted difference. The examples
 cover selected interfaces. They do not stabilize terminal wording, internal
 Rust layouts or the private viewer helper protocol.
 
+## Case reports and attestations
+
+Plain `case verify` and MCP `verify_case` keep the legacy result and error
+behavior. Opt in with `--report` or `report: true`. Providing a detached
+attestation also requests the report. The [example report](../../fixtures/contracts/case-report-v1.json)
+has `report_version: 1` inside `report`. The top-level `verified` flag always
+refers to replay. Rust callers constructing `CaseVerification` directly can
+use `report: None` for the legacy shape.
+
+| Report field | Version 1 outcomes |
+|---|---|
+| `source_matches` | Compare the observed size and SHA-256 with the saved source even when the producer version is unknown. |
+| `replay` | `reproduced`, `source_changed`, `unsupported_version`, `invalid_query` or `mismatch` |
+| `signature` | `absent`, `invalid`, `unsupported_version`, `untrusted` for a valid signature without a matching pin, or `trusted` for a valid signature with a matching pin |
+| `publisher_key` | Verified Ed25519 public key in hexadecimal, otherwise null |
+
+A mismatch returns a structured report with an empty findings list and a
+nonzero CLI exit status. Malformed manifests, unreadable files and incomplete
+source evidence remain input errors. A malformed signature file yields
+`invalid`. The CLI bounds both the key and signature files at 4,096 bytes.
+
+[Attestation version 1](../../fixtures/contracts/case-attestation-v1.json)
+is a separate JSON object. Its key and signature are hexadecimal encodings
+of 32 and 64 bytes. The [signer](../../crates/fireshark-backend/src/case/attestation.rs)
+uses Ed25519 over the ASCII string `fireshark-case-attestation-v1`, one
+zero byte and the 32-byte SHA-256 digest of the typed manifest. The input
+to SHA-256 is compact UTF-8 JSON written by `serde_json` from the
+[case types](../../crates/fireshark-backend/src/case.rs) in declaration order,
+after applying their defaults and omission rules, with no trailing newline.
+Whitespace and input object key order can change. Array order, producer
+versions, filter text, source identity and all evidence are covered.
+Preserve this encoding for version 1. Version incompatible encodings separately.
+
+For rollback, keep the original manifest and source together. Older readers
+can still replay supported producers but cannot check a signature. If you
+require publisher verification, use a reader that understands the attestation.
+See the [publisher and recipient steps](../guides/case-handoff.md#check-a-publisher-signature).
+
 ## Keep the viewer and decoder together
 
 Install or roll back the entire Mac app, including its bundled Rust executable.

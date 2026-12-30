@@ -143,6 +143,10 @@ fireshark case export capture.pcap case.json --profile security --filter tcp
 fireshark case verify capture.pcap case.json
 ```
 
+Use `case verify --report` to separate replay from signature status.
+[Signing and verification](../../docs/guides/case-handoff.md#check-a-publisher-signature)
+use a detached attestation and an independently obtained public key.
+
 ### `diff`
 
 Compare two capture files to identify new/missing hosts, protocols, and ports. Use [`changes`](#changes) to compare by app and server.

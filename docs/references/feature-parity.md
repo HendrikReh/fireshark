@@ -19,7 +19,8 @@ The CLI and MCP server share the same monitoring worker. Only the optional macOS
 | Changes by app and server between two recordings | `changes` | `list_changes` | Parity |
 | Disk-backed captures | `index` | `build_index`, `verify_index`, `query_index`, `index_packet`, `audit_index` | Parity |
 | Monitoring and retention | `monitor` | [Monitoring](mcp-server.md#monitoring) | CLI generates keys locally. MCP uses a fixed operator grant. |
-| Offline case handoff | `case export`, `case verify` | `export_case`, `verify_case` | Parity |
+| Offline case handoff | `case export`, `case verify` | `export_case`, `verify_case` | Both support [replay and signature reports](compatibility.md#case-reports-and-attestations) |
+| Sign a reviewed case | `case sign` | — | Publisher keys stay with the local operator |
 | Security audit | `audit --profile` | `audit_capture` with profile | Parity |
 | Stream follow | `follow <id>` | `get_stream` | Parity |
 | Stream reassembly | `follow --payload`, `follow --http` | `get_stream_payload` | Parity |
@@ -63,7 +64,7 @@ Verify the command list with `fireshark --help`. Exclude generated help and the 
 | `history` | Query offline process and application observations |
 | `services` | Group connections and DNS lookups by service or app, with failures |
 | `changes` | Show what each app does differently in the second of two recordings |
-| `case` | Export a JSON manifest or verify it against the original source |
+| `case` | Export or sign a JSON manifest, verify it against the original source and check an optional signature |
 | `follow` | Follow a TCP/UDP stream (with optional reassembly) |
 | `diff` | Compare the hosts, protocols and ports of two capture files |
 | `search` | Multi-criteria packet search |
