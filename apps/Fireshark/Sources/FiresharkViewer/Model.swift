@@ -32,11 +32,25 @@ final class ViewerModel: ObservableObject {
     @Published var view = ViewKind.packets {
         didSet {
             guard view != oldValue else { return }
+            if view == .changes {
+                resumeChanges()
+            } else if oldValue == .changes {
+                cancelPage()
+            }
             refresh()
             loadDetail()
         }
     }
-    @Published var query = Query() { didSet { if query != oldValue { refresh() } } }
+    @Published var query = Query() {
+        didSet {
+            guard query != oldValue else { return }
+            if view == .changes {
+                if query.text != oldValue.text { showChangePage(at: 0) }
+            } else {
+                refresh()
+            }
+        }
+    }
     /// The packet list. Every new list is a new object.
     @Published private(set) var packets = Pages<Packet>(total: 0) { _ in nil }
     @Published private(set) var selectedRow: Int?
@@ -68,7 +82,19 @@ final class ViewerModel: ObservableObject {
     var openServices: Set<Int> = []
 
     /// Stays while one of its recordings is open.
-    @Published private(set) var comparison: Comparison?
+    @Published private(set) var comparison: Comparison? {
+        didSet {
+            oldValue?.stop()
+            observations = []
+            guard let comparison else { return }
+            observations = [comparison.before, comparison.after].compactMap { recording in
+                Comparison.Observation(recording.url) { [weak self] in
+                    Task { @MainActor in _ = self?.validComparison() }
+                }
+            }
+        }
+    }
+    @Published private(set) var changePage: ChangePage?
     /// The name of the recording that is being compared.
     @Published private(set) var comparing: String?
     /// The place of the chosen change in the comparison.
@@ -85,6 +111,8 @@ final class ViewerModel: ObservableObject {
     private var detailTask: Task<Void, Never>?
     private var listTask: Task<Void, Never>?
     private var compareTask: Task<Void, Never>?
+    private var observations: [Comparison.Observation] = []
+    private var pageTask: Task<Void, Never>?
     private var listIsOld = false
     /// The packet to select in the next list, if it is not the current one.
     private var wanted: Int?
@@ -104,7 +132,7 @@ final class ViewerModel: ObservableObject {
 
     var sample: URL? { Bundle.main.url(forResource: "apple-history", withExtension: "pcapng") }
     var capture: Capture? { session?.capture }
-    var isSearching: Bool { listTask != nil }
+    var isSearching: Bool { listTask != nil || pageTask != nil }
     var total: Int { packets.total }
     /// The number of the packet in the details.
     var shownPacket: Int? {
@@ -116,8 +144,8 @@ final class ViewerModel: ObservableObject {
     }
     /// The chosen change, unless a filter hides it.
     var shownChange: Change? {
-        guard let selectedChange, let change = comparison?.list.changes[selectedChange] else { return nil }
-        return change.matches(query.text) ? change : nil
+        guard comparing == nil, let selectedChange else { return nil }
+        return changePage?.change(at: selectedChange)
     }
 
     // MARK: Opening
@@ -191,7 +219,7 @@ final class ViewerModel: ObservableObject {
         selection = nil
         cancelComparison()
         if let comparison, session.file != comparison.before.file, session.file != comparison.after.file {
-            self.comparison = nil
+            discardComparison()
         }
         self.session = session
         self.url = url
@@ -273,19 +301,28 @@ final class ViewerModel: ObservableObject {
 
     /// The last comparison stays until the new one is ready.
     private func compare(_ before: URL, _ after: URL) {
-        view = .changes
         compareTask?.cancel()
+        cancelPage()
         comparing = before.lastPathComponent
+        view = .changes
         compareTask = Task {
             do {
                 let comparison = try await Comparison.read(before, after, using: cli)
                 try Task.checkCancellation()
+                for recording in [comparison.before, comparison.after] where recording.url == url {
+                    guard recording.file == session?.file else {
+                        throw Comparison.Failure.changed(recording.url.lastPathComponent)
+                    }
+                }
                 selectedChange = nil
                 self.comparison = comparison
+                changePage = comparison.list.firstPage
                 comparing = nil
+                resumeChanges()
             } catch {
                 guard !Task.isCancelled else { return }
                 comparing = nil
+                resumeChanges()
                 self.error = Problem(title: "Unable to compare the recordings", text: error.localizedDescription)
             }
         }
@@ -294,12 +331,71 @@ final class ViewerModel: ObservableObject {
     func cancelComparison() {
         compareTask?.cancel()
         comparing = nil
+        if pageTask != nil {
+            cancelPage()
+            query.text = ""
+        }
+        resumeChanges()
+    }
+
+    private func cancelPage() {
+        pageTask?.cancel()
+        pageTask = nil
+    }
+
+    private func discardComparison() {
+        cancelPage()
+        selectedChange = nil
+        changePage = nil
+        comparison = nil
+    }
+
+    private func resumeChanges() {
+        guard view == .changes, comparing == nil, validComparison() else { return }
+        if changePage?.text != query.text { showChangePage(at: 0) }
+    }
+
+    private func validComparison() -> Bool {
+        guard let comparison else { return false }
+        do {
+            try comparison.validateSources()
+            return true
+        } catch {
+            discardComparison()
+            self.error = Problem(title: "Comparison unavailable", text: error.localizedDescription)
+            return false
+        }
+    }
+
+    func showChangePage(at offset: Int) {
+        guard view == .changes, comparing == nil, let comparison else { return }
+        cancelPage()
+        let text = query.text
+        if text.isEmpty && offset == 0 {
+            if validComparison() { changePage = comparison.list.firstPage }
+            return
+        }
+        // Hide old rows and their packet actions before the next reply.
+        changePage = nil
+        pageTask = Task {
+            do {
+                if offset == 0 && !text.isEmpty { try await Task.sleep(for: .milliseconds(120)) }
+                let page = try await comparison.page(text: text, offset: offset)
+                try Task.checkCancellation()
+                changePage = page
+                pageTask = nil
+            } catch {
+                guard !Task.isCancelled else { return }
+                discardComparison()
+                self.error = Problem(title: "Comparison unavailable", text: error.localizedDescription)
+            }
+        }
     }
 
     /// Open the packet list with the packets that show a change. They can be in
     /// the recording that is not open.
     func showPackets(of entries: [ServiceEntry], _ period: ChangeList.Period, label: String) {
-        guard let recording = comparison?[period], !entries.isEmpty else { return }
+        guard let recording = comparison?[period], !entries.isEmpty, validComparison() else { return }
         let scope = Scope(packets: entries.map(\.firstFrame), by: nil, label: label)
         guard session?.file != recording.file else {
             wanted = scope.packets.min()
@@ -308,6 +404,7 @@ final class ViewerModel: ObservableObject {
         }
         read(recording.url) { session in
             guard session.file == recording.file else {
+                self.discardComparison()
                 throw Comparison.Failure.changed(recording.url.lastPathComponent)
             }
             try await self.show(session, from: recording.url, query: Query(scope: scope))
@@ -354,7 +451,7 @@ final class ViewerModel: ObservableObject {
 
     /// One request at a time. While it runs, only the latest filters wait.
     private func refresh() {
-        guard session != nil else { return }
+        guard session != nil, view != .changes else { return }
         listIsOld = true
         guard listTask == nil else { return }
         listTask = Task {

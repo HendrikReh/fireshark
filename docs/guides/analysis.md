@@ -514,8 +514,18 @@ started before the recording or hides it with Encrypted Client Hello. A
 well-known server can then look new because its address is. Short recordings miss
 servers that an app contacts rarely.
 
-`--app` shows the changes of one app, `--offset` and `--limit` select a page, and
-`--json` prints one JSON object. The same recordings always give the same result.
+`--app` selects an exact app name. Use `--text` to search the entire comparison
+before choosing a page. Each word must occur in the same change, ignoring case.
+Words can match different parts of its description, kind label, app, server,
+names or processes. For example, this finds Chatter's new server `metrics.co.uk`.
+
+```sh docs-check
+fireshark changes fixtures/smoke/changes-before.pcapng fixtures/smoke/changes-after.pcapng --text "Chatter metrics" --limit 1 --json
+```
+
+`--json` reports `total_changes` across all matching pages. The default page
+has 100 changes and the maximum is 1,000. Use `--offset` to skip matches.
+An empty page beyond the last match can still have a positive total.
 
 ### Investigate a process on macOS
 

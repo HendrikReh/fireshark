@@ -384,6 +384,13 @@ async fn changes_between_two_sessions_have_packets_in_both() {
     };
     let changes = list(1, serde_json::json!({})).await;
     assert_eq!(changes["total_changes"], 10);
+    let page = list(
+        1,
+        serde_json::json!({"text":"longer WORKS", "offset":3, "limit":1}),
+    )
+    .await;
+    assert_eq!(page["total_changes"], 4);
+    assert_eq!(page["changes"], serde_json::json!([changes["changes"][9]]));
     assert_eq!(changes["updated_apps"], serde_json::json!(["Chatter"]));
     let refused = &changes["changes"][3];
     assert_eq!(refused["kind"], "server_fails");

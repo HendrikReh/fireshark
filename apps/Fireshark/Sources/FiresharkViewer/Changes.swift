@@ -17,12 +17,6 @@ struct ChangeList: Decodable, Sendable {
         let app: String
         let connections: Int
     }
-    /// The changes of one app. `app` is nil if the recordings do not name apps.
-    struct Section: Equatable, Sendable {
-        let app: String?
-        let updated: Bool
-        var changes: [Int]
-    }
 
     let before: Facts
     let after: Facts
@@ -31,8 +25,13 @@ struct ChangeList: Decodable, Sendable {
     let appsOnlyBefore: [App]
     let appsOnlyAfter: [App]
     let totalChanges: Int
-    /// By app. Only the first ones if there are very many.
+    /// The first unfiltered page, sent with the recording facts.
     let changes: [Change]
+
+    var firstPage: ChangePage {
+        ChangePage(text: "", offset: 0, totalMatches: totalChanges,
+                   positions: Array(changes.indices), changes: changes)
+    }
 
     /// Everything to know before trusting the changes.
     var notes: [String] {
@@ -41,16 +40,35 @@ struct ChangeList: Decodable, Sendable {
             let names = apps.map { "\($0.app) (\(counted($0.connections, "connection")))" }
             notes.append("Only in the \(which) recording: \(names.joined(separator: ", ")).")
         }
-        if changes.count < totalChanges {
-            notes.append("Only the first \(changes.count.formatted()) of \(totalChanges.formatted()) changes are listed.")
-        }
         return notes
     }
+}
 
-    /// The changes that match every word, by their place in `changes`.
-    func sections(matching text: String) -> [Section] {
+struct ChangePage: Sendable {
+    struct Section: Equatable, Sendable {
+        let app: String?
+        let updated: Bool
+        var changes: [Int]
+    }
+
+    let text: String
+    let offset: Int
+    let totalMatches: Int
+    /// Stable positions in the full comparison, independent of the current search.
+    let positions: [Int]
+    let changes: [Change]
+
+    var end: Int { offset + changes.count }
+    var hasNext: Bool { end < totalMatches }
+    var isPartial: Bool { offset > 0 || hasNext }
+
+    func change(at position: Int) -> Change? {
+        positions.firstIndex(of: position).map { changes[$0] }
+    }
+
+    var sections: [Section] {
         var sections: [Section] = []
-        for (at, change) in changes.enumerated() where change.matches(text) {
+        for (at, change) in changes.enumerated() {
             if let last = sections.last, last.app == change.app {
                 sections[sections.count - 1].changes.append(at)
             } else {
@@ -147,14 +165,6 @@ struct Change: Decodable, Sendable {
         if appUpdated { notes.append("The app was updated between the recordings.") }
         return notes
     }
-
-    /// Every word must be part of what is known about the change.
-    func matches(_ text: String) -> Bool {
-        let known = [summary, title, app, server].compactMap { $0 } + (names ?? []) + (processes ?? [])
-        return text.split(whereSeparator: \.isWhitespace).allSatisfy { word in
-            known.contains { $0.localizedCaseInsensitiveContains(word) }
-        }
-    }
 }
 
 /// Two recordings, and what changed between them.
@@ -180,6 +190,62 @@ struct Comparison: Sendable {
     let before: Recording
     let after: Recording
     let list: ChangeList
+    private let helper: Helper
+    static let pageSize = 100
+
+    /// Keep a displayed page from going stale while the user is reading it.
+    /// The stamp checks around requests also cover a missed notification.
+    final class Observation {
+        private let source: any DispatchSourceFileSystemObject
+
+        init?(_ url: URL, changed: @escaping @Sendable () -> Void) {
+            let descriptor = open(url.path, O_EVTONLY)
+            guard descriptor >= 0 else { return nil }
+            source = DispatchSource.makeFileSystemObjectSource(
+                fileDescriptor: descriptor, eventMask: [.write, .delete, .rename, .revoke], queue: .main)
+            source.setEventHandler(handler: changed)
+            source.setCancelHandler { close(descriptor) }
+            source.activate()
+        }
+
+        deinit { source.cancel() }
+    }
+
+    func stop() { helper.stop() }
+
+    func validateSources() throws {
+        for recording in [before, after] {
+            guard (try? CaptureSession.FileStamp(recording.url)) == recording.file else {
+                throw Failure.changed(recording.url.lastPathComponent)
+            }
+        }
+    }
+
+    func page(text: String, offset: Int) async throws -> ChangePage {
+        struct Request: Encodable { let text: String; let offset: Int }
+        struct Reply: Decodable {
+            let totalMatches: Int
+            let positions: [Int]
+            let changes: [Change]
+        }
+        try Task.checkCancellation()
+        try validateSources()
+        let request = try JSONEncoder().encode(Request(text: text, offset: offset))
+        let line = try await helper.line(sending: request + [10])
+        try Task.checkCancellation()
+        let reply: Reply = try CaptureSession.decode(line)
+        try validateSources()
+        // Never show an empty result for a short or inconsistent reply.
+        guard (0...list.totalChanges).contains(reply.totalMatches),
+            offset >= 0, offset == 0 || offset < reply.totalMatches,
+            reply.changes.count == min(Self.pageSize, reply.totalMatches - offset),
+            reply.positions.count == reply.changes.count,
+            reply.positions.allSatisfy({ (0..<list.totalChanges).contains($0) }),
+            zip(reply.positions, reply.positions.dropFirst()).allSatisfy({ $0 < $1 })
+        else { throw CaptureSession.Failure.invalidOutput }
+        return ChangePage(text: text, offset: offset, totalMatches: reply.totalMatches,
+                          positions: reply.positions, changes: reply.changes)
+    }
 
     subscript(period: ChangeList.Period) -> Recording { period == .before ? before : after }
 
@@ -196,7 +262,9 @@ struct Comparison: Sendable {
         let files = try [before, after].map(CaptureSession.FileStamp.init)
         guard files[0] != files[1] else { throw Failure.sameFile(before.lastPathComponent) }
         try Task.checkCancellation()
-        let helper = try Helper(cli, ["changes", "--json", "--limit", "1000", "--", before.path, after.path])
+        let helper = try Helper(cli, [
+            "changes", "--json", "--interactive", "--limit", String(pageSize), "--", before.path, after.path
+        ])
         let line = try await withTaskCancellationHandler {
             do {
                 return try await helper.line()
@@ -207,13 +275,14 @@ struct Comparison: Sendable {
         } onCancel: {
             helper.stop()
         }
-        // Packet numbers would point to other packets.
-        for (url, file) in zip([before, after], files) where try CaptureSession.FileStamp(url) != file {
-            throw Failure.changed(url.lastPathComponent)
-        }
-        return Comparison(
+        try Task.checkCancellation()
+        let list: ChangeList = try CaptureSession.decode(line)
+        guard list.changes.count == min(pageSize, list.totalChanges) else { throw CaptureSession.Failure.invalidOutput }
+        let comparison = Comparison(
             before: Recording(url: before, file: files[0]), after: Recording(url: after, file: files[1]),
-            list: try CaptureSession.decode(line))
+            list: list, helper: helper)
+        try comparison.validateSources()
+        return comparison
     }
 
     /// The command puts the path of the file before the reason.

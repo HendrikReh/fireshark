@@ -7,6 +7,7 @@
 mod app;
 mod recording;
 mod rules;
+mod search;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -19,6 +20,7 @@ use super::entry::{Entry, Kind};
 use super::list::{Failure, ServiceEntry, elapsed_ms};
 use app::AppId;
 pub use recording::Recording;
+pub use search::{ChangePage, ChangeSearch};
 
 const DEFAULT_CHANGES: usize = 100;
 const MAX_CHANGES: usize = 1_000;
@@ -34,6 +36,8 @@ pub struct ChangesQuery {
     /// Apps whose new servers are not changes, ignoring case. Browsers always
     /// belong to them.
     pub ignore_new_servers: Option<Vec<String>>,
+    /// Every whitespace-separated word must occur in the change, ignoring case.
+    pub text: Option<String>,
     /// Changes to skip.
     pub offset: Option<usize>,
     /// Maximum changes, default 100 and maximum 1000.
@@ -55,7 +59,7 @@ pub struct ChangeList {
     /// nothing to compare. Servers that fail now are still listed as changes.
     pub apps_only_before: Vec<AppFacts>,
     pub apps_only_after: Vec<AppFacts>,
-    /// Changes on all pages.
+    /// Matching changes on all pages, before offset and limit.
     pub total_changes: usize,
     pub changes: Vec<Change>,
 }
@@ -224,6 +228,19 @@ fn apps(recording: &Recording, by_app: bool) -> Apps<'_> {
 
 /// Compare two recordings.
 pub fn changes(before: &Recording, after: &Recording, query: &ChangesQuery) -> ChangeList {
+    let mut list = compare(before, after, query);
+    let words = search::words(query.text.as_deref().unwrap_or_default());
+    if !words.is_empty() {
+        list.changes.retain(|change| change.matches(&words));
+        list.total_changes = list.changes.len();
+    }
+    let offset = query.offset.unwrap_or_default();
+    let limit = query.limit.unwrap_or(DEFAULT_CHANGES).clamp(1, MAX_CHANGES);
+    list.changes = list.changes.into_iter().skip(offset).take(limit).collect();
+    list
+}
+
+fn compare(before: &Recording, after: &Recording, query: &ChangesQuery) -> ChangeList {
     let by_app = before.services.has_apps() && after.services.has_apps();
     let [old, new] = [before, after].map(|recording| apps(recording, by_app));
     let only = |these: &Apps, others: &Apps| {
@@ -264,11 +281,7 @@ pub fn changes(before: &Recording, after: &Recording, query: &ChangesQuery) -> C
         apps_only_before: only(&old, &new),
         apps_only_after: only(&new, &old),
         total_changes: changes.len(),
-        changes: changes
-            .into_iter()
-            .skip(query.offset.unwrap_or_default())
-            .take(query.limit.unwrap_or(DEFAULT_CHANGES).clamp(1, MAX_CHANGES))
-            .collect(),
+        changes,
     }
 }
 
