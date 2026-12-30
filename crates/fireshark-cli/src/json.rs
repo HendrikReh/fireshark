@@ -52,9 +52,12 @@ pub struct IssueLocationJson {
 
 #[derive(Serialize)]
 pub struct StatsJson {
-    pub skipped_frames: usize,
+    /// Omitted for the unversioned v1.0.3 representation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schema_version: Option<u8>,
+    pub skipped_frames: Option<usize>,
     pub packet_count: usize,
-    pub stream_count: usize,
+    pub stream_count: Option<usize>,
     pub duration_seconds: Option<f64>,
     pub first_timestamp: Option<String>,
     pub last_timestamp: Option<String>,

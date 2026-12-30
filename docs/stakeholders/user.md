@@ -215,6 +215,36 @@ For precise timing, read `timestamp_ticks` as a decimal integer. Divide by
 when the high bit is set. Add `timestamp_offset_seconds` to get Unix seconds.
 Simple packet blocks have no timestamp. Classic pcap uses section and interface 0.
 
+#### Reading stats JSON
+
+`fireshark stats --json` writes one object with `"schema_version": 2` by
+default. The version applies only to the `stats` command. The keys
+`stream_count` and `skipped_frames` are always present. A number is a
+measurement, including zero. A JSON `null` means the backend did not supply
+the measurement. The TShark adapter does not track native streams or count
+records skipped by the native decoder.
+
+| Input and backend | `packet_count` | `stream_count` | `skipped_frames` |
+|---|---:|---:|---:|
+| `mixed-streams.pcapng`, native | 11 | 3 | 0 |
+| `mixed-streams.pcapng`, TShark | 11 | `null` | `null` |
+| One decoded ARP request, native | 1 | 0 | 0 |
+
+To migrate a script that expects integers, temporarily request the v1.0.3
+format on the new CLI. Then update the reader to accept nullable counts
+and switch to version 2.
+
+```sh
+fireshark stats --json --json-version 1 --backend tshark fixtures/smoke/mixed-streams.pcapng
+fireshark stats --json --json-version 2 --backend tshark fixtures/smoke/mixed-streams.pcapng
+```
+
+Treat a missing `schema_version` as version 1. In that format, both TShark
+counts were zero placeholders. Older results omit the backend name, so
+consult the original command before interpreting a zero. If the backend is
+unknown, rerun the capture with the native backend to measure the counts.
+Reject unfamiliar versions. Keep unavailable counts out of sums and averages.
+
 ### Mixed captures
 
 Native commands read Ethernet, Wi-Fi (802.11 with or without Radiotap), PPP,

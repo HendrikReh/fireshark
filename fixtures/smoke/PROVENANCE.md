@@ -26,6 +26,18 @@ to a different connection. This is a regression fixture for CLI and MCP.
 cat ppa-dns-query-response.pcapng ppa-tcp-handshake.pcapng ppa-tcp-retransmissions.pcapng > mixed-streams.pcapng
 ```
 
+The two `mixed-streams-stats-*-v1.0.3.json` files preserve the single-line
+output of Fireshark tag `v1.0.3` (commit `d1d70e0`) with its locked dependencies.
+The TShark run used 5.0.1. From this directory, the release commands were
+
+```sh
+fireshark stats --json --backend native mixed-streams.pcapng > mixed-streams-stats-native-v1.0.3.json
+fireshark stats --json --backend tshark mixed-streams.pcapng > mixed-streams-stats-tshark-v1.0.3.json
+```
+
+Preserve these examples when the current schema changes. The legacy TShark
+output used zero placeholders for unavailable stream and skipped-frame counts.
+
 ## wireshark-dns.pcap
 
 - **Source:** https://gitlab.com/wireshark/wireshark/-/wikis/SampleCaptures (dns.cap)
