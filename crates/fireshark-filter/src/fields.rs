@@ -1,5 +1,6 @@
 use std::net::IpAddr;
 
+use crate::catalog::FieldId;
 use fireshark_core::{DecodedFrame, Layer};
 
 /// A resolved field value from a decoded frame.
@@ -14,8 +15,8 @@ pub(crate) enum FieldValue<'a> {
 }
 
 /// The exhaustive match makes every new catalog entry supply a resolver.
-pub(crate) fn resolve_field<'a>(field: &str, decoded: &'a DecodedFrame) -> Option<FieldValue<'a>> {
-    use crate::catalog::FieldId::{self, *};
+pub(crate) fn resolve_field(field: FieldId, decoded: &DecodedFrame) -> Option<FieldValue<'_>> {
+    use FieldId::*;
 
     // Keep the first applicable layer's value, including absence. Searching
     // further after a missing optional value would change filter semantics.
@@ -30,7 +31,7 @@ pub(crate) fn resolve_field<'a>(field: &str, decoded: &'a DecodedFrame) -> Optio
         }};
     }
 
-    match FieldId::from_name(field)? {
+    match field {
         FrameLen => Some(FieldValue::Integer(decoded.frame().original_len() as u64)),
         FrameCapLen => Some(FieldValue::Integer(decoded.frame().captured_len() as u64)),
         TcpStream => {
@@ -181,7 +182,7 @@ mod tests {
             })
             .expect("http host should be present");
 
-        let resolved = match resolve_field("http.host", &decoded) {
+        let resolved = match resolve_field(FieldId::HttpHost, &decoded) {
             Some(FieldValue::Str(value)) => value,
             other => panic!("unexpected resolved field: {other:?}"),
         };

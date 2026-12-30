@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use fireshark_core::{DecodeIssueKind, DecodedFrame, Frame, FrameDecoder, Packet, StreamTracker};
 use fireshark_dissectors::{CaptureDecodeError, CaptureDecoder};
-use fireshark_filter::catalog::FIELD_VERSION;
+use fireshark_filter::{CompiledFilter, FilterError, catalog::FIELD_VERSION};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -295,38 +295,56 @@ fn before_added_links<'a>(
     Ok(Cow::Owned(result))
 }
 
-impl CaseManifest {
-    pub fn export(capture: &AnalyzedCapture, query: CaseQuery) -> Result<Self, CaseError> {
-        Self::build(capture, query, RULES_VERSION, Some(FIELD_VERSION))
+/// Keep the compiled predicate paired with the exact query saved in the case.
+pub struct PreparedCaseQuery {
+    query: CaseQuery,
+    filter: Option<CompiledFilter>,
+}
+
+impl CaseQuery {
+    /// Validate a new query before reading any packets.
+    pub fn prepare(self) -> Result<PreparedCaseQuery, CaseError> {
+        self.prepare_with(fireshark_filter::compile_known)
     }
 
-    /// Verification also accepts the unknown filter fields that older versions saved.
-    fn build(
-        capture: &AnalyzedCapture,
-        query: CaseQuery,
-        rules_version: &str,
-        field_version: Option<u32>,
-    ) -> Result<Self, CaseError> {
-        let source = capture.source.as_ref().ok_or(CaseError::MissingSource)?;
-        if let Some(profile) = &query.profile
+    fn prepare_with(
+        self,
+        compile: fn(&str) -> Result<CompiledFilter, FilterError>,
+    ) -> Result<PreparedCaseQuery, CaseError> {
+        if let Some(profile) = &self.profile
             && !VALID_PROFILES.contains(&profile.as_str())
         {
             return Err(CaseError::Profile(profile.clone()));
         }
+        let filter = self.filter.as_deref().map(compile).transpose()?;
+        Ok(PreparedCaseQuery {
+            query: self,
+            filter,
+        })
+    }
+}
+
+impl PreparedCaseQuery {
+    pub fn export(self, capture: &AnalyzedCapture) -> Result<CaseManifest, CaseError> {
+        CaseManifest::build(capture, self, RULES_VERSION)
+    }
+}
+
+impl CaseManifest {
+    pub fn export(capture: &AnalyzedCapture, query: CaseQuery) -> Result<Self, CaseError> {
+        query.prepare()?.export(capture)
+    }
+
+    fn build(
+        capture: &AnalyzedCapture,
+        PreparedCaseQuery { query, filter }: PreparedCaseQuery,
+        rules_version: &str,
+    ) -> Result<Self, CaseError> {
+        let source = capture.source.as_ref().ok_or(CaseError::MissingSource)?;
         let rule_set = match rules_version {
             RULES_V1 => RuleSet::V1,
             RULES_V2 => RuleSet::V2,
             _ => RuleSet::Current,
-        };
-        let filter = match &query.filter {
-            Some(filter) if rule_set < RuleSet::Current => {
-                Some(fireshark_filter::compile_v1_0_2(filter)?)
-            }
-            Some(filter) if field_version.is_none() => {
-                Some(fireshark_filter::compile_v1_0_3(filter)?)
-            }
-            Some(filter) => Some(fireshark_filter::compile_known(filter)?),
-            None => None,
         };
         let mut frames = Vec::with_capacity(capture.packet_count() + capture.decode_failures.len());
         for (index, packet) in capture.packets().iter().enumerate() {
@@ -415,11 +433,9 @@ impl CaseManifest {
             rules_version: rules_version.into(),
             // Recompute the marker during replay, rather than copying an
             // unexpected version into the manifest we compare against.
-            field_version: field_version.and_then(|_| {
-                filter
-                    .as_ref()
-                    .and_then(fireshark_filter::required_field_version)
-            }),
+            field_version: filter
+                .as_ref()
+                .and_then(fireshark_filter::required_field_version),
             rules: rules.into_iter().map(String::from).collect(),
             source_sha256: source.sha256.clone(),
             source_bytes: source.bytes,
@@ -454,6 +470,16 @@ impl CaseManifest {
         if source.sha256 != self.source_sha256 || source.bytes != self.source_bytes {
             return Err(CaseError::SourceChanged);
         }
+        // Old cases may contain predicates that new exports reject. Keep
+        // their original type and field handling, including under negation.
+        let query = self
+            .query
+            .clone()
+            .prepare_with(match self.rules_version.as_str() {
+                RULES_V1 | RULES_V2 => fireshark_filter::compile_v1_0_2,
+                _ if self.field_version.is_none() => fireshark_filter::compile_v1_0_3,
+                _ => fireshark_filter::compile_field_v1,
+            })?;
         let (lengths, checksums, separate);
         let input = if self.schema_version == ETHERNET_SCHEMA {
             Cow::Owned(legacy_input(capture)?)
@@ -477,12 +503,7 @@ impl CaseManifest {
             separate = before_joined_hellos(&checksums, &self.frames, &decoder)?;
             before_added_links(&separate, &self.frames)?
         };
-        let mut replay = Self::build(
-            &input,
-            self.query.clone(),
-            &self.rules_version,
-            self.field_version,
-        )?;
+        let mut replay = Self::build(&input, query, &self.rules_version)?;
         // Compare with the validated producer label while recomputing
         // all evidence, including the original rule set and source digest.
         replay.tool_version.clone_from(&self.tool_version);

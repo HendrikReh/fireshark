@@ -9,10 +9,10 @@ Parses and evaluates filter expressions against decoded packets. Hand-written le
 ## Usage
 
 ```rust
-use fireshark_filter::{parse, evaluate};
+use fireshark_filter::{compile_known, matches};
 
-let expr = parse("tcp and port 443")?;
-let matches = evaluate(&expr, &decoded_frame);
+let filter = compile_known("tcp.port == 443")?;
+let selected = matches(&filter, &decoded_frame);
 ```
 
 ## Expression Language
@@ -110,17 +110,32 @@ or run `fireshark fields --json` for the full definitions. The
 ## Architecture
 
 ```
-input string -> lexer -> tokens -> parser -> AST -> evaluator(packet) -> bool
+input -> lexer -> parser and catalog binding -> CompiledFilter -> matches(packet) -> bool
 ```
 
 - `ast.rs` — expression tree types
 - `lexer.rs` — tokenizer with IPv4/IPv6/CIDR disambiguation
 - `parser.rs` — recursive descent with correct operator precedence
 - [catalog.rs](src/catalog.rs) — field IDs, names, metadata and historical interpretation
+- [compile.rs](src/compile.rs) — identifier binding, source-aware diagnostics and versioned replay
 - [fields.rs](src/fields.rs) — value resolution by field ID
 - [evaluate.rs](src/evaluate.rs) — protocol presence, comparisons and bare-field evaluation
 
-Use `compile_known` for user input. The [field walkthrough](../../docs/development/contributing.md#6-how-to-add-a-new-filter-field) covers registration, replay compatibility and a working DNS example.
+Use `compile_known` for user input. For example, `tcp.port == "443"` reports
+an expected integer at byte 12. `FilterError::position` is a zero-based UTF-8
+byte offset. Use `compile` to retain unknown names for `unknown_field_names`.
+It checks types for all known fields. Both forms bind field IDs once.
+
+`parse` keeps spellings in the syntax tree for inspection. Use `evaluate`
+on that tree only when syntax-level behavior is intended. Saved cases select
+their original field and comparison semantics during verification.
+
+When constructing a standalone expression without a field, Rust may need a
+type annotation to infer the field type. With `Expr` and `Protocol` imported
+from `fireshark_filter::ast`, use `let expr: Expr = Expr::HasProtocol(Protocol::Tcp);`
+to select the default `FieldPath` type.
+
+The [field walkthrough](../../docs/development/contributing.md#6-how-to-add-a-new-filter-field) covers registration, replay compatibility and a working DNS example.
 
 ---
 

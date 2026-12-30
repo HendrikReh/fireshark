@@ -267,7 +267,7 @@ Fireshark has two analysis backends: a native Rust pipeline and an optional tsha
 
 Trace `dns.answer` from the decoded layer to a command a user can run.
 
-1. Declare the spelling and a new permanent numeric ID in [`catalog.rs`](../../crates/fireshark-filter/src/catalog.rs). Never reuse an ID. Include the protocols, type, multiplicity, presence conditions, privacy class, first tagged release (`Unreleased` for new fields), index coverage, label and help. [`compile_known`](../../crates/fireshark-filter/src/lib.rs) checks names against the catalog. Plain `compile` parses without that check.
+1. Declare the spelling and a new permanent numeric ID in [`catalog.rs`](../../crates/fireshark-filter/src/catalog.rs). Never reuse an ID. Include the protocols, type, multiplicity, presence conditions, privacy class, first tagged release (`Unreleased` for new fields), index coverage, label and help. Use `Integer(16)` for a 16-bit unsigned field. [`compile_known`](../../crates/fireshark-filter/src/compile.rs) validates names, operators, constants and masks against the catalog. Plain `compile` allows unknown names and checks known fields.
 2. Add the ID to the exhaustive match in [`resolve_field`](../../crates/fireshark-filter/src/fields.rs). Return `None` if the data is unavailable. A missing DNS layer has no `dns.answer` value. A decoded DNS query with no answers has the value `false`.
 3. Check historical replay. The introduction version keeps new fields absent in old cases. When a spelling changes meaning, preserve the old interpretation in `FieldId::historical` and review `required_field_version`. Test both current and saved filters in the [public API tests](../../crates/fireshark-filter/tests/public_api.rs) and [case tests](../../crates/fireshark-cli/tests/case_command.rs).
 4. Test a match, a nonmatch, a missing layer and a misspelled name. Run `just docs-fields` to regenerate the [protocol, operator and field tables](../reference/display-filters.md) from `fireshark fields --json`. Run `just docs-check` to verify them. Use `list_fields` in MCP to inspect the same catalog without opening a session.
@@ -288,7 +288,7 @@ cargo run --locked -p fireshark-cli -- summary fixtures/smoke/dns-records.pcap -
 cargo test --locked -p fireshark-filter dns_answer_bare_field
 ```
 
-Changing `dns.answer` to `dns.answr` must produce an unknown-field error. Name checking does not guarantee type checking. For example, `dns.qtype == "A"` parses but returns no rows on this fixture. Use the numeric type code `1`. For operator behavior see [`evaluate.rs`](../../crates/fireshark-filter/src/evaluate.rs), which also implements bare fields and protocol presence.
+Changing `dns.answer` to `dns.answr` must produce an unknown-field error. The following negative example must exit with status 1 and report `expected integer for 'dns.qtype' at position 13`. Position 13 is the opening quote, counted in UTF-8 bytes from zero. Use the numeric type code `1` to select A records. For operator behavior see [`evaluate.rs`](../../crates/fireshark-filter/src/evaluate.rs), which also implements bare fields and protocol presence.
 
 ```sh docs-check
 cargo run --locked -p fireshark-cli -- summary fixtures/smoke/dns-records.pcap -f 'dns.qtype == "A"' --json

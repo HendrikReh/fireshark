@@ -59,9 +59,9 @@ impl CaseCommand {
                 filter,
                 max_packets,
             } => {
+                let query = CaseQuery { profile, filter }.prepare()?;
                 let capture = AnalyzedCapture::open_with_limit(capture, max_packets)?;
-                let case = CaseManifest::export(&capture, CaseQuery { profile, filter })
-                    .map_err(|e| e.to_string())?;
+                let case = query.export(&capture)?;
                 publish(&manifest, &case)?;
             }
             Self::Sign {

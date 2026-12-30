@@ -26,6 +26,7 @@ Versions that are missing here, such as 0.6 or 0.10, were never published. Their
 ### Changed
 
 - Application detection now declares its order separately for UDP and TCP. The [protocol contribution template](docs/development/protocol-contribution.md) documents how to preserve precedence and check decoder costs.
+- Native [display filters](docs/reference/display-filters.md#comparison-operators) validate types and integer bounds before scanning. For `tcp.port == "443"` the CLI and MCP report the expected integer at byte 12. Use `tcp.port == 443`. Saved cases keep their original interpretation.
 - The Mac viewer checks that its bundled decoder supports the requested operation and result format before opening a recording. Collapsed packet summaries now use stable field identities so translated labels keep the same meaning.
 - The Mac viewer searches every change and shows the matching range on each page. The same search is available through `changes --text` and the optional `text` argument to MCP `list_changes`. Rust callers that construct `ChangesQuery` directly can set `text: None` to retain the previous behavior.
 - `stats --json` now writes `schema_version: 2`. TShark reports `null` for `stream_count` and `skipped_frames`. Native counts still include measured zeroes. Use `--json --json-version 1` for the previous format while [migrating readers](docs/guides/analysis.md#reading-stats-json).
