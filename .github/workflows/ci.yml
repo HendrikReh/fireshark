@@ -1,0 +1,48 @@
+name: CI
+
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: Native Rust and mocked packaging
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up stable Rust
+        run: |
+          rustup default stable
+          rustup component add rustfmt clippy
+          rustc --version
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Deny Clippy warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Verify native test environment
+        run: |
+          # Discovery also probes fixed paths in fireshark-tshark/src/version.rs.
+          if command -v tshark || [[ -x /Applications/Wireshark.app/Contents/MacOS/tshark ||
+                                    -x /usr/local/bin/tshark || -x /usr/bin/tshark ]]; then
+            echo "::error::The native job requires a runner without TShark"
+            exit 1
+          fi
+
+      - name: Test the workspace without TShark
+        run: cargo test --locked --workspace -- --show-output
+
+      - name: Test macOS app signing and notarization with mocks
+        run: python3 -B scripts/test_macos_release.py
+
+      - name: Test archive distribution with mocks
+        run: python3 -B scripts/test_distribute_macos.py
