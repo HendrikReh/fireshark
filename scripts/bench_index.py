@@ -115,7 +115,7 @@ def verify(cli, index, segments):
         raise RuntimeError("source verification failed")
 
 
-def queries(cli, index, repeats):
+def queries(cli, index, repeats, observe=None):
 
     def query(args):
         before = perf_counter()
@@ -138,7 +138,9 @@ def queries(cli, index, repeats):
     samples = {key: [] for key in workloads}
     for iteration in range(repeats + 1):
         for key, args in workloads.items():
-            ms, _ = query(args)
+            ms, result = query(args)
+            if observe:
+                observe(key, result["hits"])
             if iteration:
                 samples[key].append(ms)
     return first_ms, samples
