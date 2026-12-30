@@ -152,7 +152,7 @@ tshark --version   # must be >= 3.0.0
 - **JSON export** — `--json` flag on `summary`, `detail`, `stats`, `issues`, `audit`, `search`, `certificates` for JSONL output (one JSON object per line, no color codes)
 - **Capture comparison** — `fireshark diff <file1> <file2>` shows new/missing hosts, protocols, and ports between two captures
 - **MCP server** — offline capture analysis for LLM-driven workflows and security audits with 36 tools across sessions, packets, streams, audit, comparison, and TLS
-- **Fuzz testing** — cargo-fuzz infrastructure with two fuzz targets
+- **Robustness checks** — scheduled synthetic regression replay for the three [fuzz targets](fuzz/README.md)
 
 ## Quick Start
 
@@ -355,7 +355,7 @@ Other directories:
 
 - `apps/Fireshark/` — native SwiftUI viewer for macOS
 - `fixtures/` — handcrafted binary fixtures and smoke captures for testing
-- `fuzz/` — cargo-fuzz targets for dissector and capture reader fuzzing
+- `fuzz/` — cargo-fuzz targets for Ethernet decoding, capture reading and QUIC client hellos
 - `docs/` — design specs and implementation plans
 
 ## MCP Server
@@ -489,10 +489,11 @@ just mcp-swift-test  # Swift SDK 1.0 against the local Rust MCP server
 
 ### Fuzz Testing
 
+Run the [weekly synthetic replay](fuzz/README.md#scheduled-regression-replay)
+locally with stable Rust and Python 3.11 or later.
+
 ```bash
-cd fuzz
-cargo fuzz run fuzz_decode_packet -- -max_total_time=60
-cargo fuzz run fuzz_capture_reader -- -max_total_time=60
+python3 -B scripts/robustness.py
 ```
 
 ## Phases

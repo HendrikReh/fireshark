@@ -3,8 +3,9 @@ use libfuzzer_sys::fuzz_target;
 use std::io::Write;
 
 fuzz_target!(|data: &[u8]| {
-    let Ok(mut tmp) = tempfile::NamedTempFile::new() else { return };
-    if tmp.write_all(data).is_err() { return };
+    // A runner that cannot stage the input never exercised the reader.
+    let mut tmp = tempfile::NamedTempFile::new().expect("create synthetic input");
+    tmp.write_all(data).expect("stage synthetic input");
     let path = tmp.path().to_path_buf();
     if let Ok(reader) = fireshark_file::CaptureReader::open(&path) {
         for frame in reader {

@@ -73,47 +73,25 @@ For local Rust development, [`just`](https://github.com/casey/just) provides the
 
 ## Fuzz Testing
 
-Fireshark includes a `cargo-fuzz` setup with two fuzz targets. Fuzzing requires the nightly Rust toolchain.
+The [scheduled robustness workflow](../../.github/workflows/robustness.yml)
+runs every Monday at 04:27 UTC or on manual dispatch. The workflow is separate
+from the four pull request checks. It builds the standalone locked workspace
+and replays the reviewed synthetic inputs of each target in
+[the manifest](../../fuzz/Cargo.toml). The three targets cover Ethernet packets,
+capture files and QUIC client hellos.
 
-### Fuzz Targets
-
-| Target | What it fuzzes | Input |
-|--------|---------------|-------|
-| `fuzz_decode_packet` | Full dissector chain (`decode_packet`) | Raw bytes treated as an Ethernet frame |
-| `fuzz_capture_reader` | Capture file reader (`CaptureReader::open`) | Raw bytes treated as a pcap/pcapng file |
-
-### Running Fuzz Tests Locally
+Use Python 3.11 or later and stable Rust to reproduce the report locally.
 
 ```bash
-cd fuzz
-cargo +nightly fuzz run fuzz_decode_packet -- -max_total_time=60
-cargo +nightly fuzz run fuzz_capture_reader -- -max_total_time=60
+python3 -B scripts/test_robustness.py
+python3 -B scripts/robustness.py
 ```
 
-### CI Integration
-
-For CI, run each fuzz target with a bounded time limit:
-
-```bash
-cd fuzz
-cargo +nightly fuzz run fuzz_decode_packet -- -max_total_time=120
-cargo +nightly fuzz run fuzz_capture_reader -- -max_total_time=120
-```
-
-Fuzz findings are written to `fuzz/artifacts/<target>/`. If a crash is found:
-
-1. The artifact file in `fuzz/artifacts/` reproduces the crash
-2. Copy the artifact to `fixtures/smoke/` or `fixtures/bytes/` as a regression test
-3. Fix the bug and add a test that uses the artifact via `include_bytes!`
-
-### Fuzz Dependencies
-
-The fuzz crate (`fuzz/Cargo.toml`) depends on:
-
-- `libfuzzer-sys` 0.4
-- `fireshark-dissectors` (path dependency)
-- `fireshark-file` (path dependency)
-- `tempfile` 3 (for writing fuzz input to disk for the capture reader target)
+The job summary shows the compiler, seed, owning component, corpus digest
+and outcome for each binary. Check the owner of any failed or skipped target.
+Both outcomes fail the job. See the [replay guide](../../fuzz/README.md#scheduled-regression-replay)
+for limits and regression input review. Longer interactive runs use nightly Rust
+and cargo-fuzz.
 
 ## Release Checklist
 
@@ -278,7 +256,7 @@ rustup install nightly
 # Install just
 cargo install just
 
-# Install cargo-fuzz (optional, for fuzz CI)
+# Install cargo-fuzz (optional, for interactive runs)
 cargo +nightly install cargo-fuzz
 ```
 
@@ -301,7 +279,7 @@ fireshark/
     bytes/                 # 18 handcrafted protocol binary fixtures
     smoke/                 # 3 small capture files for integration tests
   fuzz/
-    fuzz_targets/          # 2 fuzz target binaries
+    fuzz_targets/          # Packet, capture reader and QUIC hello targets
     Cargo.toml             # Separate workspace for fuzz crate
 ```
 
