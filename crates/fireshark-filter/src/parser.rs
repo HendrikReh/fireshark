@@ -16,17 +16,20 @@ const MAX_TERMS: usize = 1 << 16;
 
 /// Parse a display filter expression string into an AST.
 pub fn parse(input: &str) -> Result<Expr, FilterError> {
-    parse_with(input, &mut |name, _| {
+    let (expr, _) = parse_with(input, &mut |name, _| {
         Ok(Binding::unchecked(name.to_owned()))
-    })
+    })?;
+    Ok(expr)
 }
 
 /// Bind at the original tokens, before "in" expands into equalities.
 /// The public syntax parser retains spellings without consulting the catalog.
+/// Return the first IPv6 prefix offset for versioned case replay, including
+/// shorthand and set members, without interpreting quoted text as syntax.
 pub(crate) fn parse_with<F: Clone>(
     input: &str,
     bind: &mut Bind<'_, F>,
-) -> Result<Expr<F>, FilterError> {
+) -> Result<(Expr<F>, Option<usize>), FilterError> {
     if input.trim().is_empty() {
         return Err(FilterError::new("empty filter expression", 0));
     }
@@ -39,7 +42,7 @@ pub(crate) fn parse_with<F: Clone>(
             tokens[cursor.pos].position,
         ));
     }
-    Ok(expr)
+    Ok((expr, cursor.ipv6_prefix))
 }
 
 struct Cursor<'a> {
@@ -48,6 +51,7 @@ struct Cursor<'a> {
     input_len: usize,
     depth: usize,
     terms: usize,
+    ipv6_prefix: Option<usize>,
 }
 
 impl<'a> Cursor<'a> {
@@ -58,6 +62,7 @@ impl<'a> Cursor<'a> {
             input_len,
             depth: 0,
             terms: 0,
+            ipv6_prefix: None,
         }
     }
 
@@ -98,6 +103,9 @@ impl<'a> Cursor<'a> {
             ));
         }
         let token = &self.tokens[self.pos];
+        if matches!(token.token, Token::Cidr6(..)) {
+            self.ipv6_prefix.get_or_insert(token.position);
+        }
         self.pos += 1;
         Ok(token)
     }
@@ -432,6 +440,7 @@ fn parse_addr_value(cursor: &mut Cursor<'_>) -> Result<AddrValue, FilterError> {
     match &token.token {
         Token::IpV4Addr(addr) => Ok(AddrValue::V4(*addr)),
         Token::Cidr4(addr, prefix) => Ok(AddrValue::V4Cidr(*addr, *prefix)),
+        Token::Cidr6(addr, prefix) => Ok(AddrValue::V6Cidr(*addr, *prefix)),
         Token::IpV6Addr(addr) => Ok(AddrValue::V6(*addr)),
         _ => Err(FilterError::new(
             format!("expected address, got {:?}", token.token),
@@ -448,6 +457,7 @@ fn parse_value(cursor: &mut Cursor<'_>) -> Result<Value, FilterError> {
         Token::IpV4Addr(addr) => Ok(Value::IpV4(*addr)),
         Token::IpV6Addr(addr) => Ok(Value::IpV6(*addr)),
         Token::Cidr4(addr, prefix) => Ok(Value::Cidr4(*addr, *prefix)),
+        Token::Cidr6(addr, prefix) => Ok(Value::Cidr6(*addr, *prefix)),
         Token::Bool(b) => Ok(Value::Bool(*b)),
         Token::Str(s) => Ok(Value::Str(s.clone())),
         _ => Err(FilterError::new(

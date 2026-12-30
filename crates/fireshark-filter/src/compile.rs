@@ -8,7 +8,11 @@ pub struct CompiledFilter {
     expr: Expr<Option<FieldId>>,
     unknown: Vec<String>,
     field_version: Option<u32>,
+    filter_version: Option<u32>,
 }
+
+/// First filter grammar that accepts IPv6 prefixes.
+pub const IPV6_PREFIX_VERSION: u32 = 1;
 
 #[derive(Clone, Copy)]
 enum Mode {
@@ -49,7 +53,7 @@ pub fn compile_field_v1(input: &str) -> Result<CompiledFilter, FilterError> {
 fn compile_with(input: &str, mode: Mode) -> Result<CompiledFilter, FilterError> {
     let mut unknown = Vec::new();
     let mut field_version = None;
-    let expr = parser::parse_with(input, &mut |name, position| {
+    let (expr, ipv6_prefix) = parser::parse_with(input, &mut |name, position| {
         let id = FieldId::from_name(name);
         let id = match mode {
             Mode::Historical(release) => id.and_then(|id| id.historical(release)),
@@ -72,10 +76,19 @@ fn compile_with(input: &str, mode: Mode) -> Result<CompiledFilter, FilterError> 
         };
         Ok(Binding { key: id, check })
     })?;
+    if let Some(position) = ipv6_prefix
+        && matches!(mode, Mode::Historical(_) | Mode::FieldV1)
+    {
+        return Err(FilterError::new(
+            "IPv6 prefix requires a versioned filter",
+            position,
+        ));
+    }
     Ok(CompiledFilter {
         expr,
         unknown,
         field_version,
+        filter_version: ipv6_prefix.map(|_| IPV6_PREFIX_VERSION),
     })
 }
 
@@ -90,6 +103,11 @@ pub fn unknown_field_names(filter: &CompiledFilter) -> Vec<String> {
 /// Omit the case marker for queries with unchanged field semantics.
 pub fn required_field_version(filter: &CompiledFilter) -> Option<u32> {
     filter.field_version
+}
+
+/// Record grammar extensions separately from changes in field meaning.
+pub fn required_filter_version(filter: &CompiledFilter) -> Option<u32> {
+    filter.filter_version
 }
 
 /// The parser stores only the key. Validation metadata lives for one predicate.
@@ -137,14 +155,17 @@ impl<F> Binding<F> {
             }
             (ValueType::Boolean, Value::Bool(_))
             | (ValueType::Text, Value::Str(_))
-            | (ValueType::Address, Value::IpV4(_) | Value::IpV6(_) | Value::Cidr4(..)) => {
+            | (
+                ValueType::Address,
+                Value::IpV4(_) | Value::IpV6(_) | Value::Cidr4(..) | Value::Cidr6(..),
+            ) => {
                 return Ok(());
             }
             (ValueType::Mac, Value::Str(text)) if lexer::is_mac(text) => return Ok(()),
             (ValueType::Mac, _) => "MAC address",
             (ValueType::Integer, _) => "integer",
             (ValueType::Boolean, _) => "boolean",
-            (ValueType::Address, _) => "address or IPv4 prefix",
+            (ValueType::Address, _) => "address or IP prefix",
             (ValueType::Text, _) => "string",
         };
         Err(FilterError::new(

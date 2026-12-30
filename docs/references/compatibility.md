@@ -88,6 +88,15 @@ independently of the schema and audit rules. The verifier rejects unsupported
 field versions. Older readers reject the extra property, so use a current reader
 for these cases. Other queries still omit the marker.
 
+Cases that use an [IPv6 prefix](../reference/display-filters.md#cidr-notation)
+record `filter_version: 1` independently of `field_version` and
+`decoder_version`. This includes prefixes in sets or address shorthands.
+The marker is covered by the publisher signature. Earlier readers reject
+it. Verification rejects a missing, unsupported or unnecessary marker.
+Exact IPv6 addresses and IPv4 prefixes keep their original representation.
+Rust callers constructing a historical `CaseManifest` can set
+`filter_version: None`.
+
 In unmarked cases with `native-audit-3` or `native-audit-4`, `tcp.urgent_pointer`
 reads the recorded bits even when URG is clear. Earlier rule sets treated that
 field as unknown. All unmarked cases treat `tcp.urgent_pointer.raw` as unknown.

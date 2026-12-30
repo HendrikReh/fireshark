@@ -76,7 +76,14 @@ src 192.168.1.2   # source address
 dst 10.0.0.0/8    # destination with CIDR
 host 192.168.1.1  # source or destination
 host ::1          # IPv6 works in the same places
+host 2001:db8::/32  # either endpoint in the IPv6 prefix
+ip.dst in {192.0.2.0/24, fe80::/10}
 ```
+
+[Prefix comparisons](../../docs/reference/display-filters.md#cidr-notation)
+accept lengths 0–32 for IPv4 and 0–128 for IPv6. Both `==` and `!=` require
+a matching family. Rust callers matching the syntax tree exhaustively should
+handle `Value::Cidr6` and `AddrValue::V6Cidr`.
 
 ### Boolean operators
 

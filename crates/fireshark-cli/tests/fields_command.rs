@@ -21,6 +21,12 @@ fn fields_without_a_capture_describe_native_filter_semantics() {
     let fields = catalog["fields"].as_array().unwrap();
     assert_eq!(fields.len(), fireshark_filter::catalog::FIELDS.len());
     let field = |name| fields.iter().find(|f| f["name"] == name).unwrap();
+    assert!(
+        field("ip.src")["help"]
+            .as_str()
+            .unwrap()
+            .contains("2001:db8::/32")
+    );
     assert_eq!(field("dns.answer")["value_type"], "boolean");
     assert_eq!(field("dns.answer")["multiplicity"], "single");
     assert_eq!(

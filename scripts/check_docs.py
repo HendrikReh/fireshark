@@ -275,6 +275,7 @@ TCP_FILTERS = {
     "tcp.port != 23": [],
     "not (tcp.port == 23)": list(range(1, 23)),
 }
+PREFIX_FILTERS = {"host 2001:db8::/32": list(range(10, 23))}
 
 
 def check_examples(docs):
@@ -285,6 +286,7 @@ def check_examples(docs):
         (DEVELOPER, "typed comparison"): "## 6. How to Add a New Filter Field",
         (USER, "dns.answer"): "### DNS A Record Queries",
         **{(FILTERS, query): "### Supported Fields" for query in TCP_FILTERS},
+        **{(FILTERS, query): "### CIDR Notation" for query in PREFIX_FILTERS},
         (HANDOFF, "case verify"): "# Export and verify an offline case",
         (TUTORIAL, "Trace history"): "## Identify the process",
     }
@@ -315,10 +317,11 @@ def check_examples(docs):
                         raise ValueError("case did not verify")
                     expected.pop((path, "case verify"), None)
                 if args[:2] == ["summary", "fixtures/smoke/icmp-details.pcap"]:
-                    query = next((arg for arg in args if arg in TCP_FILTERS), None)
+                    comparisons = {**TCP_FILTERS, **PREFIX_FILTERS}
+                    query = next((arg for arg in args if arg in comparisons), None)
                     if query is None or "--json" not in args:
-                        raise ValueError("expected a documented TCP comparison and --json")
-                    frames = TCP_FILTERS[query]
+                        raise ValueError("expected a documented comparison and --json")
+                    frames = comparisons[query]
                     if [json.loads(row)["index"] for row in output.splitlines()] != frames:
                         raise ValueError(f"expected {query} on frames {frames}")
                     expected.pop((path, query), None)

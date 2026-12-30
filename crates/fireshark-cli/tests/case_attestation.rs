@@ -140,6 +140,54 @@ fn changed_signature_never_conceals_successful_replay() {
 }
 
 #[test]
+fn signed_ipv6_prefix_cases_require_their_filter_grammar() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = dir.path().join("key.der");
+    let source = support::repo_root().join("fixtures/smoke/ipv6-hop-tcp.pcap");
+    let manifest = dir.path().join("case.json");
+    let proof = dir.path().join("case.sig");
+    case("export")
+        .arg(&source)
+        .arg(&manifest)
+        .args(["--filter", "src 2001:db8::/32"])
+        .assert()
+        .success();
+    let mut typed: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    assert_eq!(typed["filter_version"], 1);
+    assert!(typed.get("field_version").is_none());
+    assert_eq!(typed["frames"][0]["matches_filter"], true);
+    let bytes = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap();
+    fs::write(&key, bytes.as_ref()).unwrap();
+    let signed = case("sign")
+        .arg(&manifest)
+        .arg(&proof)
+        .arg("--key")
+        .arg(&key)
+        .assert()
+        .success();
+    let pin = std::str::from_utf8(&signed.get_output().stdout)
+        .unwrap()
+        .trim();
+    let check = |value: &Value, success| {
+        fs::write(&manifest, serde_json::to_vec(value).unwrap()).unwrap();
+        verify(&source, &manifest, Some(&proof), Some(pin), success)
+    };
+    assert_eq!(check(&typed, true)["report"]["signature"], "trusted");
+    typed.as_object_mut().unwrap().remove("filter_version");
+    let missing = check(&typed, false);
+    assert_eq!(missing["report"]["signature"], "invalid");
+    assert_eq!(missing["report"]["replay"], "invalid_query");
+    typed["filter_version"] = json!(2);
+    assert_eq!(
+        check(&typed, false)["report"]["replay"],
+        "unsupported_version"
+    );
+    typed["filter_version"] = json!(1);
+    typed["query"]["filter"] = json!("src 2001:db8::1");
+    assert_eq!(check(&typed, false)["report"]["replay"], "mismatch");
+}
+
+#[test]
 fn local_signing_covers_the_typed_manifest_and_never_overwrites() {
     let dir = tempfile::tempdir().unwrap();
     let key = dir.path().join("key.der");

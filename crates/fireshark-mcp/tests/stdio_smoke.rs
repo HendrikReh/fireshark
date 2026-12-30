@@ -920,6 +920,62 @@ async fn stdio_server_handles_open_capture_tool() {
 }
 
 #[tokio::test]
+async fn ipv6_prefixes_select_packets_and_round_trip_in_cases() {
+    use serde_json::json;
+    let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
+    let client = ().serve(transport).await.unwrap();
+    let path = support::repo_root().join("fixtures/smoke/ipv6-hop-tcp.pcap");
+    let opened = client
+        .call_tool(request("open_capture", json!({"path": path})))
+        .await
+        .unwrap();
+    let id = opened.structured_content.unwrap()["session_id"].clone();
+    let query = |tool, filter: &str| request(tool, json!({"session_id": id, "filter": filter}));
+    let bad = client
+        .call_tool(query("list_packets", "src fe80::/129"))
+        .await
+        .unwrap_err();
+    assert!(
+        bad.to_string()
+            .contains("exceeds maximum 128 at position 4"),
+        "{bad}"
+    );
+    let page = client
+        .call_tool(query(
+            "list_packets",
+            "ip.dst in {fe80::/10, 2001:db8::/32}",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        page.structured_content.unwrap()["packets"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let exported = client
+        .call_tool(query(
+            "export_case",
+            "host 2001:db8::/32 or tcp.urgent_pointer.raw",
+        ))
+        .await
+        .unwrap();
+    let case = exported.structured_content.unwrap();
+    assert_eq!(case["filter_version"], 1);
+    assert_eq!(case["field_version"], 1);
+    let verified = client
+        .call_tool(request(
+            "verify_case",
+            json!({"session_id": id, "manifest": case}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(verified.structured_content.unwrap()["verified"], true);
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
 async fn typed_filter_failures_identify_the_bad_literal_and_leave_the_session_open() {
     use serde_json::json;
     let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();

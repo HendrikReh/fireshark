@@ -77,6 +77,14 @@ class ExampleTests(unittest.TestCase):
         self.assertIn(f"{docs.FILTERS}:2: expected tcp.urgent_pointer.raw == 5 on frames [23, 24]",
                       errors)
 
+    def test_ipv6_prefix_excludes_the_ipv4_frames(self):
+        lines = ["```sh docs-check",
+                 "fireshark summary fixtures/smoke/icmp-details.pcap -f 'host 2001:db8::/32' --json",
+                 "```"]
+        with patch("check_docs.run", return_value='{"index":1}\n{"index":10}'):
+            _, errors = docs.check_examples({docs.FILTERS: lines})
+        self.assertIn("expected host 2001:db8::/32 on frames", "\n".join(errors))
+
     def test_port_inequality_excludes_the_other_endpoint_and_missing_layer(self):
         lines = ["```sh docs-check",
                  "fireshark summary fixtures/smoke/icmp-details.pcap -f 'tcp.port != 23' --json",
