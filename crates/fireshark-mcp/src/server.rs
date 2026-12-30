@@ -1,4 +1,6 @@
-use fireshark_backend::case::{CaseManifest, CaseQuery, CaseVerification};
+use fireshark_backend::case::{
+    AttestationInput, CaseAttestation, CaseManifest, CaseQuery, CaseVerification, PublisherKey,
+};
 use fireshark_backend::changes::{ChangeList, ChangesQuery, Recording, changes};
 use fireshark_backend::filter_catalog::{FilterCatalog, list_fields};
 use fireshark_backend::history::{History, HistoryQuery, history};
@@ -71,6 +73,7 @@ impl ServerHandler for FiresharkMcpServer {
 
 #[derive(Clone)]
 pub struct FiresharkMcpServer {
+    trusted_case_key: Option<PublisherKey>,
     grant: Option<std::sync::Arc<fireshark_monitor::Launch>>,
     used: std::sync::Arc<std::sync::atomic::AtomicBool>,
     tools: ToolService,
@@ -89,6 +92,7 @@ impl FiresharkMcpServer {
     pub fn new() -> Self {
         Self {
             grant: None,
+            trusted_case_key: None,
             used: Default::default(),
             tools: ToolService::new_default(),
             tool_router: Self::tool_router(),
@@ -346,7 +350,7 @@ impl FiresharkMcpServer {
     }
 
     #[tool(
-        description = "Verify the source hash and replay a case against a session. Open the source in a fresh session to check the file currently on disk.",
+        description = "Replay a case against a session. Open a fresh session to check the file on disk. Set report for separate replay and signature status. Only a server-pinned publisher key can be trusted.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn verify_case(
@@ -358,11 +362,23 @@ impl FiresharkMcpServer {
             .acquire_capture(&request.session_id)
             .await
             .map_err(tool_error)?;
-        tokio::task::spawn_blocking(move || request.manifest.verify(&capture))
-            .await
-            .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
-            .map(Json)
-            .map_err(|e| ErrorData::invalid_params(e.to_string(), None))
+        let trusted = self.trusted_case_key;
+        tokio::task::spawn_blocking(move || {
+            if request.report || request.attestation.is_some() {
+                let proof = request
+                    .attestation
+                    .map_or(AttestationInput::Absent, AttestationInput::Supplied);
+                request
+                    .manifest
+                    .verify_with_report(&capture, proof, trusted)
+            } else {
+                request.manifest.verify(&capture)
+            }
+        })
+        .await
+        .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
+        .map(Json)
+        .map_err(|e| ErrorData::invalid_params(e.to_string(), None))
     }
 
     #[tool(
@@ -878,7 +894,15 @@ async fn monitor_call<T: Send + 'static>(
 pub async fn serve_with_grant(
     grant: Option<fireshark_monitor::Launch>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    serve_with_options(grant, None).await
+}
+
+pub async fn serve_with_options(
+    grant: Option<fireshark_monitor::Launch>,
+    trusted_case_key: Option<PublisherKey>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let mut service = FiresharkMcpServer::new();
+    service.trusted_case_key = trusted_case_key;
     service.grant = grant.map(std::sync::Arc::new);
     let server = service.serve(stdio()).await?;
     server.waiting().await?;
@@ -940,9 +964,15 @@ struct ExportCaseRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct VerifyCaseRequest {
     session_id: String,
     manifest: CaseManifest,
+    /// Include observed source, replay and signature status even on mismatch.
+    #[serde(default)]
+    report: bool,
+    /// Detached JSON attestation. Implies report. Never supply a private key.
+    attestation: Option<CaseAttestation>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

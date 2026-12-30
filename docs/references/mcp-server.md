@@ -432,6 +432,20 @@ Success returns `verified`, `source_sha256`, `frame_count` and reproduced
 `findings`. A changed digest, incompatible version or inconsistent replay
 returns a tool error.
 
+Set `report: true` to receive the [evidence report](compatibility.md#case-reports-and-attestations)
+even for a replay mismatch. Passing the detached JSON object as `attestation`
+also requests this report. Use the object itself, never a file path.
+Malformed tool arguments still fail validation. Check both `verified` and
+`report.signature` when a trusted signature is required.
+
+The operator can start `fireshark-mcp --trusted-case-key HEX` with an
+independently obtained 64-digit Ed25519 public key. The server reports
+`untrusted` for a valid signature from any other key or when no key is
+configured. The pin enables a trust comparison. Clients decide whether
+to require it. Tool requests cannot install a trust key or sign manifests.
+Use the [local signing workflow](../guides/case-handoff.md#check-a-publisher-signature)
+after reviewing a case.
+
 ### Capture Comparison
 
 #### `list_changes`

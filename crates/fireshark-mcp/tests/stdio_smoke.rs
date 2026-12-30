@@ -979,3 +979,96 @@ async fn field_catalog_without_a_session_matches_the_native_catalog() {
     assert!(invalid.structured_content.is_none());
     client.cancel().await.unwrap();
 }
+
+#[tokio::test]
+async fn case_attestations_use_only_the_server_operators_trust_anchor() {
+    use serde_json::{Value, json};
+
+    let fixtures = support::repo_root().join("fixtures/smoke");
+    let manifest: Value =
+        serde_json::from_slice(include_bytes!("../../../fixtures/smoke/quic-v1.0.3.json")).unwrap();
+    let proof: Value = serde_json::from_slice(include_bytes!(
+        "../../../fixtures/contracts/case-attestation-v1.json"
+    ))
+    .unwrap();
+    let expected: Value = serde_json::from_slice(include_bytes!(
+        "../../../fixtures/contracts/case-report-v1.json"
+    ))
+    .unwrap();
+    let key = expected["report"]["publisher_key"].as_str().unwrap();
+    for trusted in [false, true] {
+        let mut server = Command::new(cargo_bin("fireshark-mcp"));
+        if trusted {
+            server.args(["--trusted-case-key", key]);
+        }
+        let client = ().serve(TokioChildProcess::new(server).unwrap()).await.unwrap();
+        let open = |path| request("open_capture", json!({"path":fixtures.join(path)}));
+        let opened = client
+            .call_tool(open("quic.pcapng"))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        let mut args = json!({"session_id":opened["session_id"],"manifest":manifest,"report":true});
+        let unsigned = client
+            .call_tool(request("verify_case", args.clone()))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(unsigned["report"]["signature"], "absent");
+        assert_eq!(unsigned["verified"], true);
+        args.as_object_mut().unwrap().remove("report");
+        args["attestation"] = proof.clone();
+        let result = client
+            .call_tool(request("verify_case", args.clone()))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        if trusted {
+            assert_eq!(result, expected);
+        } else {
+            assert_eq!(result["report"]["signature"], "untrusted");
+        }
+        let mut forged = args.clone();
+        forged["trusted_key"] = json!(key);
+        let rejected = client
+            .call_tool(request("verify_case", forged))
+            .await
+            .unwrap();
+        assert_eq!(rejected.is_error, Some(true));
+        assert!(rejected.structured_content.is_none());
+
+        let another = client
+            .call_tool(open("minimal.pcap"))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        args["session_id"] = another["session_id"].clone();
+        let mismatch = client
+            .call_tool(request("verify_case", args.clone()))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(mismatch["report"]["replay"], "source_changed");
+        assert_eq!(mismatch["verified"], false);
+        assert_eq!(
+            mismatch["report"]["signature"],
+            result["report"]["signature"]
+        );
+        args["session_id"] = opened["session_id"].clone();
+        args["attestation"]["signature"] = json!("00".repeat(64));
+        let edited = client
+            .call_tool(request("verify_case", args))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(edited["report"]["signature"], "invalid");
+        assert_eq!(edited["verified"], true);
+        client.cancel().await.unwrap();
+    }
+}
