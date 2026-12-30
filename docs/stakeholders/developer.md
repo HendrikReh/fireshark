@@ -61,7 +61,7 @@ cargo run -p fireshark-cli -- summary fixtures/smoke/fuzz-2006-06-26-2594.pcap -
 
 | Recipe | What it does |
 |---|---|
-| `just check` | `fmt-check` + `clippy` + `test` (the CI gate) |
+| `just check` | `fmt-check` + `clippy` + `test` (local Rust checks) |
 | `just test` | `cargo test --workspace` |
 | `just clippy` | `cargo clippy --workspace --all-targets -- -D warnings` |
 | `just fmt` | `cargo fmt --all` |
@@ -683,6 +683,8 @@ Always run `just check` before considering any work complete. It runs three stag
 1. **`fmt-check`** -- fails if any file is not formatted
 2. **`clippy`** -- fails on any warning (since `-D warnings` is set)
 3. **`test`** -- runs all workspace tests
+
+For locked Rust checks and the mocked release suites, see the [pull request workflow](devops.md#verification-commands).
 
 If clippy fails, fix the issue rather than suppressing the lint. If tests fail, investigate before proceeding.
 
