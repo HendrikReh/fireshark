@@ -82,12 +82,8 @@ def p95(values):
     return round(sorted(values)[math.ceil(len(values) * 0.95) - 1], 3)
 
 
-def measure(cli, root, size, repeats):
-    index = root / "trace.sqlite"
-    paths = [root / f"part-{i}.pcapng" for i in range(SEGMENTS)]
-    for i, path in enumerate(paths):
-        generate(path, i, size)
-    print(f"Generated {size * SEGMENTS} bytes. Starting fresh import.", file=sys.stderr)
+def fresh_import(cli, index, paths):
+    """Measure a new index without including source generation or verification."""
     start = perf_counter()
     command = ["/usr/bin/time", "-l", cli, "index", "build", "--progress", index, *paths]
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
@@ -104,9 +100,22 @@ def measure(cli, root, size, repeats):
     if not peak:
         raise RuntimeError(metrics)
     segments = json.loads(output)
-    if len(segments) != SEGMENTS or sum(s["bytes"] for s in segments) != size * SEGMENTS:
+    if [s["bytes"] for s in segments] != [p.stat().st_size for p in paths]:
         raise RuntimeError("unexpected import size")
-    print(f"Imported in {elapsed:.3f}s. Measuring queries.", file=sys.stderr)
+    return segments, {
+        "index_bytes": index.stat().st_size,
+        "import_seconds": round(elapsed, 3),
+        "peak_import_rss_bytes": int(peak.group(1)),
+        "first_provisional_ms": round(provisional * 1000, 3),
+    }
+
+
+def verify(cli, index, segments):
+    if json.loads(subprocess.check_output([cli, "index", "verify", index])) != segments:
+        raise RuntimeError("source verification failed")
+
+
+def queries(cli, index, repeats):
 
     def query(args):
         before = perf_counter()
@@ -132,11 +141,21 @@ def measure(cli, root, size, repeats):
             ms, _ = query(args)
             if iteration:
                 samples[key].append(ms)
+    return first_ms, samples
+
+
+def measure(cli, root, size, repeats):
+    index = root / "trace.sqlite"
+    paths = [root / f"part-{i}.pcapng" for i in range(SEGMENTS)]
+    for i, path in enumerate(paths):
+        generate(path, i, size)
+    print(f"Generated {size * SEGMENTS} bytes. Starting fresh import.", file=sys.stderr)
+    segments, metrics = fresh_import(cli, index, paths)
+    print(f"Imported in {metrics['import_seconds']:.3f}s. Measuring queries.", file=sys.stderr)
+    first_ms, samples = queries(cli, index, repeats)
     warm = [v for group in samples.values() for v in group]
     digest = hashlib.sha256("".join(s["sha256"] for s in segments).encode()).hexdigest()
-    verify = subprocess.check_output([cli, "index", "verify", index])
-    if json.loads(verify) != segments:
-        raise RuntimeError("source verification failed")
+    verify(cli, index, segments)
     return {
         "cpu": subprocess.check_output(["sysctl", "-n", "machdep.cpu.brand_string"], text=True).strip(),
         "memory_bytes": int(subprocess.check_output(["sysctl", "-n", "hw.memsize"])),
@@ -147,10 +166,7 @@ def measure(cli, root, size, repeats):
         "source_bytes": size * SEGMENTS,
         "frames": sum(s["frames"] for s in segments),
         "streams": sum(s["streams"] for s in segments),
-        "index_bytes": index.stat().st_size,
-        "import_seconds": round(elapsed, 3),
-        "peak_import_rss_bytes": int(peak.group(1)),
-        "first_provisional_ms": round(provisional * 1000, 3),
+        **metrics,
         "first_page_after_import_ms": round(first_ms, 3),
         "warm_samples_per_query": repeats,
         "warm_median_ms": round(statistics.median(warm), 3),
