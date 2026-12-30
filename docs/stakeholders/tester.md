@@ -67,6 +67,8 @@ cargo test -p fireshark-filter parses_protocol_filter
 
 ### Full CI Gate
 
+The [pull request workflow](devops.md#verification-commands) checks Rust with locked dependencies and runs the mocked release suites. To run just the local Rust checks, use the following command.
+
 ```bash
 just check
 # Runs: fmt-check, clippy (-D warnings), test

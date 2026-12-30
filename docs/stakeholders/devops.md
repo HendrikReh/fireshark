@@ -12,37 +12,37 @@
 
 ## Build Pipeline
 
-The project uses [`just`](https://github.com/casey/just) as its task runner. The single gate command that must pass before any merge is:
+The [pull request workflow](../../.github/workflows/ci.yml) runs **Native Rust and mocked packaging** on macOS with stable Rust. Each command has a separate step. A failure stops the job. To block merges on failure, select this job as a required status check in the branch rules.
 
-```bash
-just check
-```
+The runner must have no TShark on its search path or in the [fallback locations](../../crates/fireshark-tshark/src/version.rs). Tests that require an installed TShark skip their comparisons. The native job still runs tests with simulated TShark output.
 
-This runs three stages sequentially -- if any stage fails, the pipeline stops:
-
-1. **Format check** -- `cargo fmt --all -- --check`
-2. **Clippy lint** -- `cargo clippy --workspace --all-targets -- -D warnings`
-3. **Test suite** -- `cargo test --workspace`
+The job has read-only repository access. The Python suites mock signing, notarization and publication. They need no credentials. Tags, manual packaging and published archive checks use the separate [release workflow](../../.github/workflows/release.yml).
 
 ## Verification Commands
 
-| Command | What it does | When to use |
-|---------|-------------|-------------|
-| `just fmt` | `cargo fmt --all` | Auto-format before committing |
-| `just fmt-check` | `cargo fmt --all -- --check` | CI gate: fail if unformatted |
-| `just clippy` | `cargo clippy --workspace --all-targets -- -D warnings` | CI gate: all warnings are errors |
-| `just test` | `cargo test --workspace` | CI gate: run all Rust tests |
-| `just check` | All three above in sequence | Full CI gate |
-
 ### Raw Commands (Without `just`)
 
-If `just` is not available in the CI environment, use these directly:
+Run these commands from the repository root to reproduce the pull request checks. Clippy and the tests use the committed `Cargo.lock`. The test log includes messages from tests that report a skip.
 
 ```bash
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace -- --show-output
+python3 -B scripts/test_macos_release.py
+python3 -B scripts/test_distribute_macos.py
 ```
+
+### Local Rust Checks
+
+For local Rust development, [`just`](https://github.com/casey/just) provides these shortcuts. They allow Cargo to update the lockfile and run optional comparisons when TShark is available.
+
+| Command | What it does |
+|---------|-------------|
+| `just fmt` | `cargo fmt --all` |
+| `just fmt-check` | `cargo fmt --all -- --check` |
+| `just clippy` | `cargo clippy --workspace --all-targets -- -D warnings` |
+| `just test` | `cargo test --workspace` |
+| `just check` | Run `fmt-check`, `clippy` and `test` in sequence |
 
 ## Fuzz Testing
 
@@ -228,6 +228,7 @@ when building from source. Release users need no separate SQLite install.
 | Rust toolchain | 1.89+ | Workspace | Required by the locked MCP dependencies |
 | Swift | 6.2.3+ | macOS 26+ viewer and MCP integration test | SwiftPM and Swift Testing |
 | `cargo` | (ships with Rust) | Everything | Build, test, clippy, fmt |
+| Python | 3 | Mocked release tests | Uses the standard library and `shasum` |
 | `just` | Any recent | Task running | Optional -- raw cargo commands work too |
 | `cargo-fuzz` | Any recent | Fuzz testing only | Requires nightly Rust toolchain |
 | Nightly Rust | Latest | Fuzz testing only | `rustup toolchain install nightly` |
