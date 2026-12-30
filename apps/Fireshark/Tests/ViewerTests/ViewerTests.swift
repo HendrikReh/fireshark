@@ -157,7 +157,7 @@ private func longCapture(_ times: Int) throws -> URL {
     }
 }
 
-@Test func hexLinesAlignAndHighlight() {
+@Test @MainActor func hexLinesAlignAndHighlight() {
     let data = Array("ABCDEFGHIJKLMNOPQR".utf8)
     let full = String(HexView.line(0, data: data, highlight: nil).characters)
     let short = String(HexView.line(1, data: data, highlight: 16..<18).characters)
