@@ -67,7 +67,9 @@ cargo test -p fireshark-filter parses_protocol_filter
 
 ### Full CI Gate
 
-The [pull request workflow](devops.md#verification-commands) checks Rust with locked dependencies and runs the mocked release suites. To run just the local Rust checks, use the following command.
+The [pull request checks](devops.md#verification-commands) cover native Rust, mocked packaging, the Mac viewer, an offline Swift MCP investigation and required TShark comparisons. Use `just viewer-test` and `just mcp-swift-test` on Apple silicon. Follow the [TShark preflight](devops.md#required-tshark-comparisons) to make missing or unsupported TShark fail the comparison suite.
+
+For the local Rust checks alone, run the following command.
 
 ```bash
 just check

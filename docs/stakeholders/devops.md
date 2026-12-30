@@ -12,17 +12,24 @@
 
 ## Build Pipeline
 
-The [pull request workflow](../../.github/workflows/ci.yml) runs **Native Rust and mocked packaging** on macOS with stable Rust. Each command has a separate step. A failure stops the job. To block merges on failure, select this job as a required status check in the branch rules.
+The [pull request workflow](../../.github/workflows/ci.yml) runs four independent checks with stable Rust. To block merges on failure, select all four names as required status checks in the branch rules.
 
-The runner must have no TShark on its search path or in the [fallback locations](../../crates/fireshark-tshark/src/version.rs). Tests that require an installed TShark skip their comparisons. The native job still runs tests with simulated TShark output.
+| Check | Runner | What must pass |
+|-------|--------|----------------|
+| Native Rust and mocked packaging | macOS | Formatting, Clippy, workspace tests without TShark and both Python packaging suites |
+| Mac viewer | Apple silicon, macOS 26 | Build the app with its decoder and run the Swift viewer tests |
+| Swift MCP offline investigation | Apple silicon, macOS 26 | Run the official Swift client against the local Rust server using a synthetic capture and verify monitoring is denied |
+| TShark differential tests | Ubuntu 24.04 | Install TShark, log its path and version and compare native results with TShark |
 
-The job has read-only repository access. The Python suites mock signing, notarization and publication. They need no credentials. Tags, manual packaging and published archive checks use the separate [release workflow](../../.github/workflows/release.yml).
+The native runner must have no TShark on its search path or in the [fallback locations](../../crates/fireshark-tshark/src/version.rs). Tests that require an installed TShark skip their comparisons there. Tests with simulated TShark output still run. The two Swift jobs report separately even if one fails.
+
+The jobs have read-only repository access. The Python suites mock signing, notarization and publication. They need no credentials. Tags, manual packaging and published archive checks use the separate [release workflow](../../.github/workflows/release.yml).
 
 ## Verification Commands
 
-### Raw Commands (Without `just`)
+### Native Rust and Mocked Packaging
 
-Run these commands from the repository root to reproduce the pull request checks. Clippy and the tests use the committed `Cargo.lock`. The test log includes messages from tests that report a skip.
+Run these commands from the repository root on a machine without TShark. Clippy and the tests use the committed `Cargo.lock`. The test log includes messages from tests that report a skip.
 
 ```bash
 cargo fmt --all -- --check
@@ -30,6 +37,25 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace -- --show-output
 python3 -B scripts/test_macos_release.py
 python3 -B scripts/test_distribute_macos.py
+```
+
+### Swift Checks
+
+On Apple silicon with macOS 26 or later, use Swift 6.2.3 or later and the matching Xcode SDK. Both recipes build their Rust dependencies with the committed lockfile. The [Swift MCP test](../../tests/SwiftMCP/) uses the committed Swift package resolution.
+
+```bash
+just viewer-test
+just mcp-swift-test
+```
+
+### Required TShark Comparisons
+
+Run the following commands with TShark on `PATH`. Stop if either preflight command fails. The [differential suite](../../crates/fireshark-backend/tests/differential.rs) also checks discovery through Fireshark. Setting `FIRESHARK_REQUIRE_TSHARK` makes missing or unsupported TShark a test failure. Leave the variable unset for optional local comparisons.
+
+```bash
+command -v tshark
+tshark --version
+FIRESHARK_REQUIRE_TSHARK=1 cargo test --locked -p fireshark-backend --test differential -- --show-output
 ```
 
 ### Local Rust Checks
@@ -124,12 +150,15 @@ Update the `Last updated` date and version in the footer of:
 
 ### 4. Verify
 
-On Apple silicon, run the Rust and Swift checks and inspect the packaged archives.
+Confirm all four [pull request checks](#build-pipeline) passed for the release candidate. Keep the native run on a runner without TShark. On the Apple silicon packaging Mac, reproduce the Swift checks and required comparisons with TShark on `PATH`, then inspect the packaged archives.
 
 ```bash
 just check
 just viewer-test
 just mcp-swift-test
+command -v tshark
+tshark --version
+FIRESHARK_REQUIRE_TSHARK=1 cargo test --locked -p fireshark-backend --test differential -- --show-output
 bash scripts/package_macos.sh vX.Y.Z --local
 (cd target/dist && shasum -a 256 -c SHA256SUMS)
 ```
@@ -229,10 +258,10 @@ when building from source. Release users need no separate SQLite install.
 | Swift | 6.2.3+ | macOS 26+ viewer and MCP integration test | SwiftPM and Swift Testing |
 | `cargo` | (ships with Rust) | Everything | Build, test, clippy, fmt |
 | Python | 3 | Mocked release tests | Uses the standard library and `shasum` |
-| `just` | Any recent | Task running | Optional -- raw cargo commands work too |
+| `just` | Any recent | Task running | Used by both Swift checks |
 | `cargo-fuzz` | Any recent | Fuzz testing only | Requires nightly Rust toolchain |
 | Nightly Rust | Latest | Fuzz testing only | `rustup toolchain install nightly` |
-| `tshark` | 3.0.0+ | tshark backend only | Optional — from Wireshark, searched in PATH and known locations |
+| `tshark` | 3.0.0+ | TShark backend and differential checks | Required on PATH for the differential job and release comparisons |
 
 ### CI Environment Setup
 
