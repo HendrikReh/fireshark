@@ -1,6 +1,6 @@
 //! Ordered frame searches over immutable segments. An observed name belongs
 //! only to the frame that carried it. DNS correlations belong to history.
-use super::*;
+use super::{filtered::Predicate, *};
 use fireshark_core::{Layer, ProcessReference, StreamMetadata};
 use rusqlite::{params, params_from_iter, types::Value};
 use serde::Deserialize;
@@ -178,7 +178,12 @@ struct Search {
 }
 
 impl Search {
-    fn new(index: &Index, q: &IndexQuery, missing: &[Unavailable]) -> Result<Self> {
+    fn new(
+        index: &Index,
+        q: &IndexQuery,
+        missing: &[Unavailable],
+        predicate: Option<&Predicate<'_>>,
+    ) -> Result<Self> {
         let limit = q.limit.unwrap_or(100);
         if !(1..=1000).contains(&limit) {
             return Err(IndexError::Invalid("limit must be 1 to 1000"));
@@ -208,6 +213,9 @@ impl Search {
             hash.update(s.stamp.as_bytes());
         }
         hash.update(serde_json::to_vec(missing)?);
+        if let Some(predicate) = predicate {
+            predicate.bind_cursor(&mut hash)?;
+        }
         let token = format!("{:x}", hash.finalize());
         let tags = [
             ("name", q.name.as_deref().map(normalize)),
@@ -265,6 +273,14 @@ impl Search {
             filters.push("f.stream=?".into());
             params.push(v.into());
         }
+        if let Some(predicate) = predicate {
+            // The direct evaluator only receives successfully decoded frames.
+            filters.push("f.packet IS NOT NULL".into());
+            if let Some((sql, value)) = predicate.constraint() {
+                filters.push(sql);
+                params.push(value.into());
+            }
+        }
         if !missing.is_empty() {
             let ids = missing
                 .iter()
@@ -300,7 +316,13 @@ impl Search {
         };
         let sql=format!("SELECT f.seg,f.number,f.packet,f.stream,f.ts,f.record,f.cap,f.wire,f.ticks,f.error,c.origin
             FROM {from} CROSS JOIN contexts c ON c.id=f.context {conditions} ORDER BY {order} LIMIT ?");
-        params.push(((limit + 1) as i64).into());
+        // Stream candidates until the extra *matching* row proves another page.
+        let row_limit = if predicate.is_some() {
+            -1
+        } else {
+            (limit + 1) as i64
+        };
+        params.push(row_limit.into());
         Ok(Self {
             sql,
             params,
@@ -330,24 +352,42 @@ impl Index {
     }
 
     pub fn query(&self, q: &IndexQuery) -> Result<SearchPage> {
+        self.search(q, None)
+    }
+
+    pub(super) fn search(
+        &self,
+        q: &IndexQuery,
+        mut predicate: Option<Predicate<'_>>,
+    ) -> Result<SearchPage> {
         let unavailable = self.unavailable();
-        let search = Search::new(self, q, &unavailable)?;
+        if predicate.is_some()
+            && let Some(s) = unavailable.first()
+        {
+            return Err(IndexError::Stale(s.segment));
+        }
+        let search = Search::new(self, q, &unavailable, predicate.as_ref())?;
         let mut stmt = self.db.prepare_cached(&search.sql)?;
         let mut rows = stmt.query(params_from_iter(search.params))?;
         let mut hits = Vec::new();
         let mut cursor = None;
         let mut more = false;
         while let Some(row) = rows.next()? {
-            if hits.len() == search.limit {
-                more = true;
-                break;
-            }
             let segment: u32 = row.get(0)?;
             let s = self
                 .segments
                 .get(segment as usize)
                 .ok_or(IndexError::Invalid("invalid segment"))?;
             let number: u64 = row.get(1)?;
+            if let Some(predicate) = &mut predicate
+                && !predicate.matches(self, s, number)?
+            {
+                continue;
+            }
+            if hits.len() == search.limit {
+                more = true;
+                break;
+            }
             let ts: Option<i64> = row.get(4)?;
             let mut o: FrameOrigin = serde_json::from_str(&row.get::<_, String>(10)?)?;
             o.frame_number = number;

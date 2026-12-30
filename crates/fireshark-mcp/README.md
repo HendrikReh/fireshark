@@ -24,7 +24,7 @@ The [v1.0.3 release](../../docs/releases/v1.0.3.md) has 34 tools. This checkout 
 
 ### Disk-backed captures
 
-`build_index`, `verify_index`, `query_index`, `index_packet` and `audit_index` use local SQLite indexes independently of `open_capture`. See the [MCP reference](../../docs/references/mcp-server.md#disk-backed-captures).
+`build_index`, `verify_index`, `query_index`, `index_packet` and `audit_index` use local SQLite indexes independently of `open_capture`. To enable display filters on `query_index`, supply `--filter-index` and repeat `--filter-source` in build order at startup. See the [MCP reference](../../docs/references/mcp-server.md#disk-backed-captures).
 
 ### Session Management
 

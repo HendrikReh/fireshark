@@ -1214,3 +1214,69 @@ async fn dns_tcp_facts_are_packet_local_and_legacy_replay_leaves_the_session_int
     }
     client.cancel().await.unwrap();
 }
+
+#[tokio::test]
+async fn index_filter_requires_the_operator_grant_and_rechecks_each_page() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("db");
+    let path = dir.path().join("dns.pcap");
+    std::fs::copy(
+        support::repo_root().join("fixtures/smoke/dns-tcp.pcap"),
+        &path,
+    )
+    .unwrap();
+    let client =
+        ().serve(TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap())
+            .await
+            .unwrap();
+    client
+        .call_tool(request("build_index", json!({"index":db,"sources":[path]})))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    let error = client
+        .call_tool(request(
+            "query_index",
+            json!({
+                "index":db, "sources":[path], "filter":"frame.len == 0"
+            }),
+        ))
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("--filter-index"));
+    client.cancel().await.unwrap();
+
+    let mut cmd = Command::new(cargo_bin("fireshark-mcp"));
+    cmd.arg("--filter-index")
+        .arg(&db)
+        .arg("--filter-source")
+        .arg(&path);
+    let client = ().serve(TokioChildProcess::new(cmd).unwrap()).await.unwrap();
+    let query = |args| client.call_tool(request("query_index", args));
+    let denied = query(json!({"index":dir.path().join("other"),"filter":"tcp"}))
+        .await
+        .unwrap_err();
+    assert!(denied.to_string().contains("not authorized"));
+    let first = query(json!({"index":db,"filter":"dns","limit":2}))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    let cursor = first["next_cursor"].as_str().unwrap();
+    assert_eq!(first["hits"][0]["frame"]["frame_number"], 1);
+    assert_eq!(first["hits"][1]["frame"]["frame_number"], 2);
+    let next = json!({"index":db,"filter":"dns","after":cursor});
+    let last = query(next.clone())
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(last["hits"][0]["frame"]["frame_number"], 10);
+    assert!(last["next_cursor"].is_null());
+    std::fs::write(&path, b"changed").unwrap();
+    let stale = query(next).await.unwrap_err();
+    assert!(stale.to_string().contains("changed"));
+    client.cancel().await.unwrap();
+}

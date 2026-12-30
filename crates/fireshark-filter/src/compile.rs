@@ -11,6 +11,14 @@ pub struct CompiledFilter {
     filter_version: Option<u32>,
 }
 
+impl CompiledFilter {
+    /// Resolved expression for conservative candidate selection. Always apply
+    /// `matches` to decide whether a candidate satisfies the whole predicate.
+    pub fn expression(&self) -> &Expr<Option<FieldId>> {
+        &self.expr
+    }
+}
+
 /// First filter grammar that accepts IPv6 prefixes.
 pub const IPV6_PREFIX_VERSION: u32 = 1;
 

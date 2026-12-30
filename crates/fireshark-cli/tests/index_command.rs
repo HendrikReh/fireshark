@@ -106,3 +106,53 @@ fn build_verify_seek_and_audit_across_processes() {
             .any(|s| s == b"fixture-marker")
     );
 }
+
+#[test]
+fn display_filter_requires_each_selected_source_and_pages_only_matches() {
+    use predicates::str::contains;
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("db");
+    let fixtures = support::repo_root().join("fixtures/smoke");
+    let first = fixtures.join("apple-history.pcapng");
+    let second = fixtures.join("mixed-interfaces.pcapng");
+    index("build")
+        .arg(&db)
+        .arg(&first)
+        .arg(&second)
+        .assert()
+        .success();
+    index("query")
+        .arg(&db)
+        .args(["-f", "dns"])
+        .assert()
+        .failure()
+        .stdout("")
+        .stderr(contains("--source"));
+    index("query")
+        .arg(&db)
+        .args(["--segment", "0", "-f", "frame.len == 0", "--source"])
+        .arg(&first)
+        .assert()
+        .failure()
+        .stdout("")
+        .stderr(contains("every indexed source"));
+    let query = |text: &str| {
+        let mut cmd = index("query");
+        cmd.arg(&db)
+            .args(["--filter", text, "--source"])
+            .arg(&first)
+            .arg("--source")
+            .arg(&second)
+            .args(["--segment", "0", "--name", "example.com", "--limit", "1"]);
+        cmd
+    };
+    query("tcp.port == 65536")
+        .assert()
+        .failure()
+        .stdout("")
+        .stderr(contains("position 12"));
+    let first: Value =
+        serde_json::from_slice(&query("tls.sni").assert().success().get_output().stdout).unwrap();
+    assert_eq!(first["hits"][0]["frame"]["frame_number"], 5);
+    assert!(first["next_cursor"].is_null());
+}

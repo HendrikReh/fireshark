@@ -8,6 +8,7 @@ Versions that are missing here, such as 0.6 or 0.10, were never published. Their
 
 ### Added
 
+- [Indexed display filters](docs/guides/analysis.md#filter-indexed-packets) apply the native predicate to decoded packets after selecting index candidates. CLI `index query -f` requires explicit sources. MCP `query_index` requires operator authorization for its new `filter` option.
 - [IPv6 prefixes](docs/reference/display-filters.md#cidr-notation) work in native display filters, including `host 2001:db8::/32` and mixed address sets. Affected cases record their filter grammar version.
 - [DNS over TCP](docs/guides/dns-tcp.md) exposes the existing DNS fields for a single complete standard query or response on port 53. Split and coalesced messages stay TCP-only. Affected cases record the decoder version so older cases still replay.
 - [Case handoff](docs/guides/case-handoff.md#check-a-publisher-signature) supports optional detached Ed25519 signatures. `case verify --report` and MCP `verify_case` can show the observed source, replay and publisher status separately. Existing unsigned manifests and default replay responses stay unchanged.

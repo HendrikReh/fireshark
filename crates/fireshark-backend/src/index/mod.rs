@@ -1,7 +1,9 @@
 //! Derived SQLite indexes for immutable, user-selected capture segments.
 //! Only the builder writes. Completed indexes are published atomically.
 mod build;
+mod filtered;
 mod query;
+pub use filtered::FilterGrant;
 pub use query::{ConnectionSummary, Gap, Hit, IndexQuery, SearchPage, Unavailable};
 
 use crate::reread::{HELLO_LOOKBACK, Replay, RereadError, decode_again};
@@ -25,6 +27,8 @@ const MAX_FRAME: usize = 16 * 1024 * 1024;
 pub enum IndexError {
     #[error(transparent)]
     Io(#[from] io::Error),
+    #[error(transparent)]
+    Filter(#[from] fireshark_filter::FilterError),
     #[error(transparent)]
     Sql(#[from] rusqlite::Error),
     #[error(transparent)]
@@ -277,11 +281,23 @@ impl Index {
         if stamp(&file.metadata()?) != s.stamp {
             return Err(IndexError::Stale(segment));
         }
-        let (packet, stream, frame) = self.read_frame(s, number, &mut file)?;
+        let result = self.decode_file(s, number, &mut file)?;
+        s.check()?;
+        Ok(result)
+    }
+
+    fn decode_file(
+        &self,
+        s: &Segment,
+        number: u64,
+        file: &mut File,
+    ) -> Result<(usize, DecodedFrame)> {
+        let segment = s.segment;
+        let (packet, stream, frame) = self.read_frame(s, number, file)?;
         let expected = self.replay_marker(segment, number)?;
         let decoded = decode_again(&frame, expected, |decoder| -> Result<_> {
             for prior in self.replay_numbers(segment, stream, number)? {
-                let frame = self.read_frame(s, prior, &mut file)?.2;
+                let frame = self.read_frame(s, prior, file)?.2;
                 decoder
                     .decode(&frame)
                     .map_err(|_| IndexError::Invalid("prior frame no longer decodes"))?;
@@ -292,7 +308,6 @@ impl Index {
             RereadError::Decode => IndexError::Invalid("frame no longer decodes"),
             RereadError::Incomplete => IndexError::IncompleteContext,
         })?;
-        s.check()?;
         Ok((
             packet,
             DecodedFrame::new(frame, decoded).with_stream_id(stream),
@@ -348,23 +363,22 @@ impl Index {
         number: u64,
         file: &mut File,
     ) -> Result<(usize, Option<u32>, Frame)> {
-        let row = self.db.query_row(
+        let mut statement = self.db.prepare_cached(
             "SELECT f.packet,f.stream,f.record,f.head,f.cap,f.wire,f.ticks,c.origin
              FROM frames f JOIN contexts c ON f.context=c.id WHERE f.seg=?1 AND f.number=?2",
-            [u64::from(s.segment), number],
-            |r| {
-                Ok((
-                    r.get::<_, Option<usize>>(0)?,
-                    r.get::<_, Option<u32>>(1)?,
-                    r.get::<_, u64>(2)?,
-                    r.get::<_, u64>(3)?,
-                    r.get::<_, usize>(4)?,
-                    r.get::<_, usize>(5)?,
-                    r.get::<_, Option<i64>>(6)?,
-                    r.get::<_, String>(7)?,
-                ))
-            },
         )?;
+        let row = statement.query_row([u64::from(s.segment), number], |r| {
+            Ok((
+                r.get::<_, Option<usize>>(0)?,
+                r.get::<_, Option<u32>>(1)?,
+                r.get::<_, u64>(2)?,
+                r.get::<_, u64>(3)?,
+                r.get::<_, usize>(4)?,
+                r.get::<_, usize>(5)?,
+                r.get::<_, Option<i64>>(6)?,
+                r.get::<_, String>(7)?,
+            ))
+        })?;
         let (packet, stream, record, head, cap, wire, ticks, context) = row;
         let packet = packet.ok_or(IndexError::Invalid("frame was skipped during decoding"))?;
         let offset = record

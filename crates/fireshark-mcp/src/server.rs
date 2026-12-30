@@ -4,7 +4,7 @@ use fireshark_backend::case::{
 use fireshark_backend::changes::{ChangeList, ChangesQuery, Recording, changes};
 use fireshark_backend::filter_catalog::{FilterCatalog, list_fields};
 use fireshark_backend::history::{History, HistoryQuery, history};
-use fireshark_backend::index::{AuditPage, Index, Segment};
+use fireshark_backend::index::{AuditPage, FilterGrant, Index, Segment};
 use fireshark_backend::services::{ServiceList, ServiceQuery, services};
 use rmcp::{
     ErrorData, Json, ServerHandler, ServiceExt,
@@ -73,6 +73,7 @@ impl ServerHandler for FiresharkMcpServer {
 
 #[derive(Clone)]
 pub struct FiresharkMcpServer {
+    filter_grant: Option<std::sync::Arc<FilterGrant>>,
     trusted_case_key: Option<PublisherKey>,
     grant: Option<std::sync::Arc<fireshark_monitor::Launch>>,
     used: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -91,6 +92,7 @@ impl FiresharkMcpServer {
     }
     pub fn new() -> Self {
         Self {
+            filter_grant: None,
             grant: None,
             trusted_case_key: None,
             used: Default::default(),
@@ -285,13 +287,22 @@ impl FiresharkMcpServer {
         .await
     }
     #[tool(
-        description = "Search indexed segments for frames by time, application, process, DNS or TLS name and native stream. Use next_cursor as after with unchanged selectors. Inspect unavailable segments and time gaps.",
+        description = "Search indexed segments for frames by time, application, process, DNS or TLS name and native stream. A display filter requires operator authorization for the index and all source captures. Use next_cursor as after with unchanged selectors and filter. Inspect unavailable segments and time gaps.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn query_index(
         &self,
         Parameters(r): Parameters<SearchIndex>,
     ) -> Result<Json<fireshark_backend::index::SearchPage>, ErrorData> {
+        if let Some(text) = r.filter {
+            let grant = self.filter_grant.clone().ok_or_else(|| {
+                ErrorData::invalid_params(
+                    "index filters disabled; the server operator must provide --filter-index and --filter-source",
+                    None,
+                )
+            })?;
+            return indexed(move || grant.query(&r.index, &r.query, &text)).await;
+        }
         indexed(move || Index::open(&r.index)?.query(&r.query)).await
     }
 
@@ -834,6 +845,8 @@ impl FiresharkMcpServer {
 #[derive(Deserialize, JsonSchema)]
 struct SearchIndex {
     index: PathBuf,
+    /// Native display predicate on decoded frames. Requires a server-side filter grant.
+    filter: Option<String>,
     #[serde(flatten)]
     query: fireshark_backend::index::IndexQuery,
 }
@@ -901,7 +914,16 @@ pub async fn serve_with_options(
     grant: Option<fireshark_monitor::Launch>,
     trusted_case_key: Option<PublisherKey>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    serve_with_index_filter(grant, trusted_case_key, None).await
+}
+
+pub async fn serve_with_index_filter(
+    grant: Option<fireshark_monitor::Launch>,
+    trusted_case_key: Option<PublisherKey>,
+    filter_grant: Option<FilterGrant>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let mut service = FiresharkMcpServer::new();
+    service.filter_grant = filter_grant.map(std::sync::Arc::new);
     service.trusted_case_key = trusted_case_key;
     service.grant = grant.map(std::sync::Arc::new);
     let server = service.serve(stdio()).await?;

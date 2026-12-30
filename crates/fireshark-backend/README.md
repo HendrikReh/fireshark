@@ -9,6 +9,7 @@ Shared backend abstraction for fireshark capture analysis.
 ## Key Types
 
 - **`index::Index`** builds and verifies a local SQLite index, streams audits, pages frame references and decodes selected frames on demand.
+- **`index::FilterGrant`** authorizes an index and its ordered original sources for [display-filter searches](../../docs/guides/analysis.md#filter-indexed-packets).
 
 - **`FrameReference`** links results to original capture records across filters and decode failures.
 - **`case::CaseManifest`** exports a native analysis snapshot and verifies saved evidence through replay. Both interfaces use this format.

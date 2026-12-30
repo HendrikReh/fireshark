@@ -586,8 +586,37 @@ at zero. Use the CLI to replace an index. See the [storage and evidence
 guide](../guides/analysis.md#index-large-captures).
 
 `query_index` takes `index` and optional `start_ns`, `end_ns` (decimal strings),
-`app`, `process`, `pid`, `name`, `segment`, `stream`, `limit` and `after`. The time
+`app`, `process`, `pid`, `name`, `segment`, `stream`, `filter`, `limit` and `after`. The time
 range includes its lower bound and excludes its upper bound. Pass the
 response’s `next_cursor` as `after` with the same selectors. Inspect `gaps`
 and `unavailable` before drawing conclusions. A hit’s `segment` and
 `frame.frame_number` identify the record for `index_packet`.
+
+### Authorize display filters on an index
+
+A `query_index` request with `filter` can test any recorded packet byte.
+By default the server rejects these requests. To authorize this operation,
+start the server with one existing index and each original source in
+build order. For the [two-segment example](../guides/analysis.md#filter-indexed-packets)
+use the following invocation.
+
+```bash
+fireshark-mcp --filter-index trace.sqlite \
+  --filter-source fixtures/smoke/apple-history.pcapng \
+  --filter-source fixtures/smoke/mixed-interfaces.pcapng
+```
+
+Then call `query_index` with the same index path.
+
+```json
+{"index":"trace.sqlite","segment":0,"name":"example.com","filter":"tls.sni"}
+```
+
+The client cannot select additional filter sources. Repeat the exact
+predicate and selectors on each page. Missing permissions, changed files
+and incomplete decoder context return errors. After an index rebuild,
+restart the server with the new grant and begin a fresh query.
+
+This grant covers only the display-filter operation. Existing unfiltered
+index tools and other offline file operations retain their previous
+access. Run the server only with clients you trust with that access.
