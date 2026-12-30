@@ -1,7 +1,10 @@
 """Generate the synthetic split TLS hello fixture. No real traffic is used."""
+from pathlib import Path
 from struct import pack
 
-from build_apple import HERE, block, interface, padded, section
+from blocks import interface, packet, section
+
+HERE = Path(__file__).parent
 
 CLIENT, SERVER = bytes([192, 0, 2, 10]), bytes([198, 51, 100, 20])
 SYN, RST, ACK, PSH_ACK = 0x02, 0x04, 0x10, 0x18
@@ -104,12 +107,18 @@ frames.append((tcp(50006, 7401, RST), None))
 send(50006, 6000, cut(new, 1400), order=[1])
 
 
-def recorded(tick, data, limit):
-    kept = data[:limit]
-    header = pack("<IIIII", 0, 0, tick, len(kept), len(data))
-    return block(6, header + padded(kept) + bytes(4))
+def recording(records):
+    return section() + interface(1, "en0") + b"".join(
+        packet(0, data[:limit], tick, length=len(data))
+        for tick, (data, limit) in enumerate(records, 1))
 
 
-(HERE / "split-tls.pcapng").write_bytes(
-    section() + interface(1, "en0")
-    + b"".join(recorded(i, *frame) for i, frame in enumerate(frames, 1)))
+(HERE / "split-tls.pcapng").write_bytes(recording(frames))
+
+# Keep the historical case above unchanged. Empty ACKs on the same connection
+# must not displace a ClientHello fragment when reading its completion again.
+gap = [frames[0], frames[1]]
+gap.extend((tcp(50001, 2401, ACK), None) for _ in range(96))
+gap.append((tcp(50002, 2401, ACK), None))  # Different connection
+gap.append(frames[2])
+(HERE / "split-tls-acks.pcapng").write_bytes(recording(gap))

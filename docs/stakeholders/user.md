@@ -307,8 +307,22 @@ Add `--progress` to `index build` for one provisional JSON record per
 segment on stderr. It shows the first decoded observation. Only a
 successful exit and the segment directory on stdout confirm completion.
 
-Detail seeks to one frame and supports `--json`. Supply the original capture
-path for that segment. An audit page includes a `next_offset` when more
+Detail supports `--json`. Supply the original capture path for that segment.
+The viewer and index can read up to 64 earlier frames of the same stream to
+reconstruct a TLS hello over TCP or QUIC. Empty TCP acknowledgements do not
+consume that allowance. For example, frame 100 of
+[`split-tls-acks.pcapng`](../../fixtures/smoke/split-tls-acks.pcapng)
+completes the hello from frame 2 with the server name `in-order.example`.
+If detail reports incomplete context, the hello may still be present. Read
+the capture sequentially with `fireshark detail <capture> <frame-number>`.
+
+New indexes use SQLite schema 2 to record each frame's role in replay.
+Schema 1 indexes remain readable. When earlier frames might affect the
+result and the old index has more than 64 preceding frames in that stream,
+detail asks for `index build --rebuild`. Use the original capture list.
+Older Fireshark versions need their own index built with that version.
+
+An audit page includes a `next_offset` when more
 results exist. Pass it to `--offset`. An index keeps the decoded facts of the version
 that built it. One from v1.0.2 or earlier can still count DNS answers as tunneling
 queries, and one from v1.0.1 or earlier can still rate a shortened capture as HIGH,
