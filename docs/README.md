@@ -4,7 +4,7 @@ The [v1.0.3 release notes](releases/v1.0.3.md) include Apple silicon downloads, 
 
 ## Stakeholder Guides
 
-Audience-specific guides covering the same product from different perspectives.
+These guides describe the checkout. See the [unreleased changes](../CHANGELOG.md#unreleased) for differences from v1.0.3. To add a filter field, start with the [DNS walkthrough](stakeholders/developer.md#6-how-to-add-a-new-filter-field).
 
 | Document | Audience | Focus |
 |----------|----------|-------|
@@ -34,4 +34,4 @@ Audience-specific guides covering the same product from different perspectives.
 
 ---
 
-**Version:** 1.0.3 | **Last updated:** 2026-12-26 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Release baseline:** 1.0.3 | **Checkout guide updated:** 2026-12-30 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>

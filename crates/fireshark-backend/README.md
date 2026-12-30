@@ -4,7 +4,7 @@ Shared backend abstraction for fireshark capture analysis.
 
 ## Overview
 
-Provides a backend-neutral capture model that both CLI and MCP can consume. Two backend implementations: native (Rust pipeline) and tshark (subprocess). Supports capture comparison to identify new and missing hosts, protocols, and ports between two captures. The tshark backend supports stream reassembly via `follow_stream` and TLS certificate extraction.
+[`BackendCapture`](src/capture.rs) is a struct supporting native Rust and TShark adapters. CLI unfiltered summaries, statistics and `diff` can use either. MCP file sessions use native `AnalyzedCapture`. The [reassembly](src/reassembly.rs) and [certificate](src/certificates.rs) modules invoke TShark on demand.
 
 ## Key Types
 
@@ -40,7 +40,7 @@ let capture = BackendCapture::open("capture.pcap", BackendKind::Tshark)?;
 Wraps the existing Rust pipeline (`fireshark-file` + `fireshark-dissectors` + `fireshark-core`). Full feature support: streams, filters, audit, layer spans.
 
 ### Tshark (optional)
-Runs `tshark -T fields` as a subprocess and normalizes the output. Provides instant coverage of all Wireshark-supported protocols. Supports stream reassembly (`follow_stream` for payload and HTTP) and TLS certificate extraction. Limited capabilities: no streams (native tracking), no native filter, no audit, no layer spans.
+Runs `tshark -T fields` as a subprocess and normalizes the output. Provides broad protocol labels. TShark also supports TCP stream reassembly and TLS certificate extraction. Limited capabilities: no streams (native tracking), no native filter, no audit, no layer spans.
 
 ## Capability Model
 
@@ -57,4 +57,4 @@ Each backend declares its capabilities. Consumers check before using features:
 
 ---
 
-**Version:** 1.0.3 | **Last updated:** 2026-12-26 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Release baseline:** 1.0.3 | **Checkout guide updated:** 2026-12-30 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>

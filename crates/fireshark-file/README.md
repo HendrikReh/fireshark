@@ -26,7 +26,7 @@ for frame in reader {
 ## Constraints
 
 - Each interface is resolved within its own section as records arrive. Unknown link types retain their bytes and original record numbers.
-- The native decoder accepts Ethernet, NULL, LOOP, RAW, IPv4 and IPv6. Malformed record boundaries terminate iteration.
+- The native decoder accepts Ethernet, 802.11, PPP, Linux cooked, NULL, LOOP, RAW, IPv4 and IPv6. Malformed record boundaries terminate iteration.
 - `Frame::origin()` preserves the filename, original record coordinates and exact clock. `Frame::timestamp()` gives a nonnegative Unix duration when representable.
 - `CaptureReader::open_for_analysis` collects SHA-256, capture filters and drop reports. Consume the reader to EOF before calling `into_evidence`. Ordinary `open` skips this work.
 
@@ -39,4 +39,4 @@ for frame in reader {
 
 ---
 
-**Version:** 1.0.3 | **Last updated:** 2026-12-26 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Release baseline:** 1.0.3 | **Checkout guide updated:** 2026-12-30 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>

@@ -12,7 +12,7 @@
 
 ## Test Architecture
 
-Fireshark uses three kinds of tests:
+The Rust workspace combines unit and integration tests with reusable fixtures. The [PR checks](devops.md#verification-commands) add mocked packaging, platform and TShark coverage.
 
 ### Unit Tests (Inline)
 
@@ -28,12 +28,12 @@ Examples: dissector decode of full packets, capture file reading, CLI output ver
 
 ### Fixture-Based Testing
 
-All dissector and file reader tests use binary fixture files rather than constructing bytes inline. This keeps tests readable and makes it easy to inspect fixtures with external tools (Wireshark, hex editors).
+Many dissector and file reader tests load binary fixtures. Others generate synthetic records with controlled boundaries or timestamps. This keeps tests readable and makes it easy to inspect fixtures with external tools (Wireshark, hex editors).
 
 - `fixtures/bytes/` -- handcrafted binary blobs representing single protocol headers or full packets
 - `fixtures/smoke/` -- small pcap/pcapng capture files for integration and CLI tests
 
-Fixtures are loaded with `include_bytes!("../../fixtures/bytes/<name>.bin")` in dissector tests, or by path in file reader and CLI tests.
+Fixtures are loaded with `include_bytes!("../../../fixtures/bytes/<name>.bin")` in dissector tests, or by path in file reader and CLI tests.
 
 ## Running Tests
 
@@ -56,13 +56,15 @@ cargo test -p fireshark-cli
 cargo test -p fireshark-mcp
 cargo test -p fireshark-backend
 cargo test -p fireshark-tshark
+cargo test -p fireshark-monitor
+cargo test -p fireshark-collector
 ```
 
 ### Single Test by Name
 
 ```bash
 cargo test -p fireshark-dissectors tcp_syn_ack
-cargo test -p fireshark-filter parses_protocol_filter
+cargo test -p fireshark-filter dns_answer_bare_field
 ```
 
 ### Full CI Gate
@@ -80,7 +82,7 @@ just check
 
 ### `fixtures/bytes/` -- Protocol Binary Fixtures
 
-Handcrafted binary blobs used by dissector unit/integration tests. Each file contains raw bytes representing one or more protocol headers as they would appear on the wire (no pcap framing).
+Selected handcrafted binary blobs used by dissector unit/integration tests. Each file contains raw bytes representing one or more protocol headers as they would appear on the wire (no pcap framing).
 
 | Fixture | Contents |
 |---------|----------|
@@ -106,7 +108,7 @@ Handcrafted binary blobs used by dissector unit/integration tests. Each file con
 
 ### `fixtures/smoke/` -- Capture Files
 
-Small pcap/pcapng files used by file reader, CLI, and MCP integration tests.
+Selected pcap/pcapng files used by file reader, CLI, and MCP integration tests. See [fixture provenance](../../fixtures/smoke/PROVENANCE.md) for recording sources.
 
 | Fixture | Format | Contents |
 |---------|--------|----------|
@@ -120,33 +122,19 @@ Small pcap/pcapng files used by file reader, CLI, and MCP integration tests.
 
 ### Dissector Test Pattern
 
-1. Create a binary fixture file in `fixtures/bytes/` with the raw protocol bytes
-2. Write a test that loads the fixture, decodes, and asserts on layer fields
+Use the [existing SYN-ACK example](../../crates/fireshark-dissectors/tests/edge_cases.rs) to check a layer without depending on its position.
 
 ```rust
-// In crates/fireshark-dissectors/tests/<protocol>.rs
-
-use fireshark_core::{Layer, Packet};
+use fireshark_core::Layer;
 use fireshark_dissectors::decode_packet;
 
 #[test]
-fn decodes_my_protocol() {
-    let data = include_bytes!("../../../fixtures/bytes/my_protocol.bin");
-    let packet = decode_packet(data);
-
-    // Assert the expected layers are present
-    let layers = packet.layers();
-    assert_eq!(layers.len(), 3); // e.g., Ethernet + IPv4 + TCP
-
-    // Assert specific field values
-    match &layers[2] {
-        Layer::Tcp(tcp) => {
-            assert_eq!(tcp.source_port, 51514);
-            assert_eq!(tcp.destination_port, 443);
-            assert!(tcp.flags.syn);
-        }
-        other => panic!("expected TCP layer, got {other:?}"),
-    }
+fn decodes_syn_ack() {
+    let bytes = include_bytes!("../../../fixtures/bytes/tcp_syn_ack.bin");
+    let packet = decode_packet(bytes).unwrap();
+    assert!(packet.layers().iter().any(|layer| {
+        matches!(layer, Layer::Tcp(tcp) if tcp.flags.syn && tcp.flags.ack)
+    }));
 }
 ```
 
@@ -159,10 +147,10 @@ use fireshark_file::CaptureReader;
 
 #[test]
 fn reads_my_capture() {
-    let reader = CaptureReader::open("fixtures/smoke/my_capture.pcap").unwrap();
+    let reader = CaptureReader::open("../../fixtures/smoke/minimal.pcap").unwrap();
     let frames: Vec<_> = reader.collect::<Result<_, _>>().unwrap();
 
-    assert_eq!(frames.len(), 5);
+    assert_eq!(frames.len(), 1);
     assert_eq!(frames[0].captured_len(), 54);
 }
 ```
@@ -172,14 +160,13 @@ fn reads_my_capture() {
 ```rust
 // In crates/fireshark-cli/tests/<command>.rs
 
-use assert_cmd::Command;
+use assert_cmd::cargo::cargo_bin_cmd;
 use predicates::prelude::*;
 
 #[test]
-fn summary_shows_packet_count() {
-    Command::cargo_bin("fireshark")
-        .unwrap()
-        .args(["summary", "fixtures/smoke/minimal.pcap"])
+fn summary_shows_tcp() {
+    cargo_bin_cmd!("fireshark")
+        .args(["summary", "../../fixtures/smoke/minimal.pcap"])
         .assert()
         .success()
         .stdout(predicate::str::contains("TCP"));
@@ -191,11 +178,8 @@ fn summary_shows_packet_count() {
 ```rust
 #[test]
 fn rejects_truncated_header() {
-    let data = &[0u8; 4]; // too short for any protocol
-    let packet = decode_packet(data);
-
-    // Should have a decode issue
-    assert!(!packet.issues().is_empty());
+    let data = include_bytes!("../../../fixtures/bytes/ethernet_truncated.bin");
+    assert!(fireshark_dissectors::decode_packet(data).is_err());
 }
 ```
 
@@ -218,7 +202,7 @@ commands, the inventory and how to preserve regression inputs.
 
 ## Test Coverage by Crate
 
-### fireshark-core (50 tests)
+### fireshark-core
 
 - Packet model construction and layer access
 - Graceful degradation when layer spans are mismatched
@@ -229,7 +213,7 @@ commands, the inventory and how to preserve regression inputs.
 - StreamKey: canonical 5-tuple ordering, protocol name
 - Summary rendering: TCP, ARP, IPv6, HTTP, DNS, TLS protocol selection
 
-### fireshark-dissectors (70 tests)
+### fireshark-dissectors
 
 - Full decode of Ethernet + ARP, IPv4, IPv6 packets
 - Transport protocol decoding: TCP (SYN, SYN-ACK, RST, options), UDP (including malformed length rejection), ICMP (echo, errors with quoted packets, neighbor and router discovery)
@@ -237,24 +221,24 @@ commands, the inventory and how to preserve regression inputs.
 - Edge cases: truncated headers, malformed fields, zero-length payloads, TTL=0, fragments
 - IPv4 options handling, data offset validation
 
-### fireshark-file (10 tests)
+### fireshark-file
 
 - pcap file reading with correct frame data and metadata
 - pcapng file reading
 - Mixed Ethernet, loopback and raw IP records, partial coverage and section-local interface IDs
 - Rejection of short/invalid capture files
 
-### fireshark-filter (110 tests)
+### fireshark-filter
 
 - Lexer tokenization for all token types
 - Parser: protocol presence, field comparisons, boolean operators, shorthands, CIDR, parentheses, precedence
 - Evaluator: field resolution against decoded packets, all comparison operators, boolean logic
-- DNS filter fields: dns.id, dns.qr, dns.opcode, dns.qcount, dns.acount, dns.qtype
+- DNS names, counts, query types and `dns.answer` for queries and responses
 - TLS filter fields: tls.handshake.type, tls.record_version, tls.client_version, tls.selected_version, tls.cipher_suite
 - Stream filter fields: tcp.stream, udp.stream (presence check and integer comparison)
 - Error cases: invalid syntax, unknown fields
 
-### fireshark-cli (55 tests)
+### fireshark-cli
 
 - Summary command output format and content
 - Detail command: layer tree rendering, hex dump, packet-not-found errors
@@ -270,7 +254,7 @@ commands, the inventory and how to preserve regression inputs.
 - Fuzz regression tests
 - Runtime path and Justfile documentation consistency checks
 
-### fireshark-mcp (33 tests)
+### fireshark-mcp
 
 - Session lifecycle: open, describe, close
 - Packet queries: list, get, search
@@ -280,44 +264,41 @@ commands, the inventory and how to preserve regression inputs.
 - Server help output and stdio smoke test
 - Session manager: creation, limits
 
-### fireshark-backend (30 tests)
+### fireshark-backend
 
 - BackendCapture: open with native and tshark backends
-- BackendKind: parsing from strings, default selection
-- BackendCapabilities: feature queries per backend (all 6 flags asserted for both backends)
+- `BackendKind` parsing from strings and rejection of unknown names
+- `BackendCapabilities` queries for both backends
 - BackendPacket: summary, layers, issues normalization
 - Differential tests: native vs tshark output comparison for stable packet facts
 - Capture comparison: identical captures, different captures, asymmetry (new/missing swap when A and B are reversed)
 - Hosts `AnalyzedCapture` and `AuditEngine` (audit tests in fireshark-mcp test suite)
 
-### fireshark-tshark (10 tests)
+### fireshark-tshark
 
 - TsharkVersion: parsing, comparison, validation
 - Discovery: PATH search, known locations, version check
 - Execution: TSV output parsing, field extraction
 - Error handling: missing tshark, version too old, invalid output
 
+### fireshark-monitor and fireshark-collector
+
+See the [monitor tests](../../crates/fireshark-monitor/) for replay, policy and storage behavior. The [collector](../../crates/fireshark-collector/) links libpcap on macOS. A successful build alone cannot verify live capture. See the [monitoring guide](../monitoring.md) for platform limitations.
+
 ## Current Metrics
 
-| Metric | Value |
-|--------|-------|
-| Total tests | 508 |
-| Byte fixtures | 18 |
-| Smoke captures | 3 |
-| Total fixtures | 21 |
-| Crates tested | 8 |
-| Fuzz targets | 2 |
-| Test failures | 0 |
+Use the [CI run](https://github.com/HendrikReh/fireshark/actions/workflows/ci.yml) for the exact commit. Report the runner, toolchain, test results, ignored tests and optional dependency skips separately. The following commands list the current inventories from the repository root.
 
-### Known Gaps
+```sh
+cargo test --locked --workspace -- --list
+git ls-files 'fixtures/bytes/*.bin' 'fixtures/smoke/*.pcap' 'fixtures/smoke/*.pcapng'
+cargo metadata --locked --no-deps --format-version 1 --manifest-path fuzz/Cargo.toml
+```
 
-- HTTP first-packet parser tested via fixture-based unit and integration tests
-- No IP fragment reassembly tests -- reassembly is not yet implemented
-- TCP stream reassembly tested via tshark backend (`follow --payload`, `follow --http`)
-- No performance/benchmark tests
-- No property-based tests (outside of fuzzing)
-- MCP tests do not cover the 15-minute idle timeout or the 100k packet limit at scale
+Listing tests does not execute them. Some optional TShark tests return early and can appear as passes. Check the [required job](devops.md#required-tshark-comparisons) for the TShark version and actual comparisons. Scheduled replay reports each declared [fuzz binary](../../fuzz/Cargo.toml) separately.
+
+The [index study](../benchmarks/index.md) and [monitor benchmarks](../benchmarks/monitor.md) record measured runs. The offline recording-cost benchmark is ignored by ordinary workspace runs. The [invariant tests](../../crates/fireshark-backend/tests/invariants.rs) run routinely with deterministic seeds.
 
 ---
 
-**Version:** 1.0.3 | **Last updated:** 2026-12-26 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Release baseline:** 1.0.3 | **Checkout guide updated:** 2026-12-30 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>

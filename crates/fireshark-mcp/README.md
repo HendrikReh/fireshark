@@ -16,6 +16,12 @@ Run `fireshark-mcp --version` to check the release. The server speaks MCP over s
 
 ## Tools
 
+The [v1.0.3 release](../../docs/releases/v1.0.3.md) has 34 tools. This checkout also exposes `list_services` and `list_changes`. See the [tool families](../../docs/references/feature-parity.md#command-reference) and verify them with `tools/list`.
+
+### Monitoring
+
+[Monitoring](../../docs/references/mcp-server.md#monitoring) requires a grant for recording. Its tools are `start_monitor`, `monitor_status`, `stop_monitor`, `monitor_flows`, `packet_window`, `pin_incident` and `export_incident`.
+
 ### Disk-backed captures
 
 `build_index`, `verify_index`, `query_index`, `index_packet` and `audit_index` use local SQLite indexes independently of `open_capture`. See the [MCP reference](../../docs/references/mcp-server.md#disk-backed-captures).
@@ -24,7 +30,7 @@ Run `fireshark-mcp --version` to check the release. The server speaks MCP over s
 
 | Tool | Description |
 |------|-------------|
-| `open_capture` | Open a pcap/pcapng file, decode all packets, return session metadata |
+| `open_capture` | Open a native pcap/pcapng session within the packet limit. Omit `backend` or use `"native"`. |
 | `describe_capture` | Get capture summary: packet count, protocol breakdown, top endpoints |
 | `close_capture` | Close a session and free resources |
 
@@ -45,7 +51,7 @@ Run `fireshark-mcp --version` to check the release. The server speaks MCP over s
 |------|-------------|
 | `list_streams` | Paginated TCP/UDP conversation stream metadata |
 | `get_stream` | All packets in a single conversation with stream metadata |
-| `get_stream_payload` | Reassembled TCP payload for a stream (requires tshark backend) |
+| `get_stream_payload` | Reassembled TCP payload for a stream (requires TShark in a native session) |
 
 ### Capture Overview
 
@@ -90,8 +96,8 @@ For complete tool documentation including parameters and examples, see [MCP Serv
 ## Constraints
 
 - Stdio transport only (no HTTP/WebSocket)
-- Offline captures only (no live capture)
-- 100,000 packet limit per capture
+- File sessions are offline. Live recording requires a separate operator grant and macOS helper.
+- 100,000 packets per capture by default, configurable via `max_packets` up to 1,000,000
 - 8 concurrent sessions maximum
 - 15-minute idle session timeout
 - Paginated query tools clamp `limit` to 1,000 results per call
@@ -103,12 +109,12 @@ For complete tool documentation including parameters and examples, see [MCP Serv
 | `server.rs` | MCP server with tool routing |
 | `tools.rs` | Tool handler implementations |
 | `session.rs` | Session lifecycle management |
-| `analysis.rs` | Capture loading and analysis |
+| [Backend analysis](../fireshark-backend/src/analysis.rs) | Shared capture loading and analysis |
 | `query.rs` | Packet query and filtering logic |
-| `audit.rs` | Security heuristic engine (8 heuristics: decode issues, unknown traffic, scan activity, suspicious ports, cleartext credentials, DNS tunneling, NXDOMAIN storm, connection anomalies) with finding escalation support |
+| [Backend audit](../fireshark-backend/src/audit.rs) | Shared rules and findings. MCP manages escalation in the session. |
 | `model.rs` | Serializable view types for MCP responses |
 | `filter.rs` | Shared filter utilities |
 
 ---
 
-**Version:** 1.0.3 | **Last updated:** 2026-12-26 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Release baseline:** 1.0.3 | **Checkout guide updated:** 2026-12-30 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>

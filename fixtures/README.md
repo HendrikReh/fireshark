@@ -1,6 +1,6 @@
 # Fixture Inventory
 
-This directory contains the small binary fixtures used to drive the `crawl` phase.
+These examples cover the basic decode path. See the [test guide](../docs/stakeholders/tester.md#current-metrics) to list all tracked inputs and the [smoke provenance](smoke/PROVENANCE.md) for recording sources and generation commands.
 
 ## `smoke/`
 
@@ -22,4 +22,4 @@ This directory contains the small binary fixtures used to drive the `crawl` phas
 
 ## Origin
 
-All fixtures in this phase are handcrafted byte sequences chosen to keep tests deterministic and easy to reason about. They are not intended to cover malformed captures or advanced protocol behavior yet.
+Prefer synthetic fixtures with deterministic expected output. The [DNS example](smoke/build_dns.py) generates valid and damaged responses for field tests. Keep imported captures identifiable and document their licenses in the provenance file.

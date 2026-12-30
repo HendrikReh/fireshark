@@ -16,60 +16,27 @@
 
 Fireshark is a Wireshark-inspired packet analyzer written in Rust. It is **library-first**: the CLI and MCP server are thin consumers of a shared library stack. There is no monolithic binary; all parsing, dissection, filtering, and analysis logic lives in reusable library crates.
 
-Development follows a phased approach:
-
-| Phase | Focus | Status |
-|-------|-------|--------|
-| **Crawl** | Offline pcap/pcapng parsing, protocol dissection, CLI, display filters, MCP server, stream tracking | Complete |
-| **Walk** | Live capture backends, tshark backend, TCP reassembly, capture comparison, JSON export, checksum validation, tshark stream reassembly, TLS certificate extraction | Active |
-| **Run** | String filters (contains/matches), audit profiles, HTTP dissector, finding escalation, advanced statistics | Active |
-
-The crawl phase is complete. Walk phase is active — stream tracking, display filters, tshark backend, JSON export, checksum validation, capture comparison, tshark stream reassembly, and TLS certificate extraction are delivered. Live capture is the remaining walk milestone. Each phase delivers vertical slices of functionality, not speculative frameworks.
+The CLI and MCP share offline analysis and an optional recording worker. Only the macOS collector opens a live interface. The [checkout inventory](../references/feature-parity.md#command-reference) includes the [unreleased changes](../../CHANGELOG.md#unreleased).
 
 ## 2. Architecture Diagram
 
 ### Crate Dependency Graph
 
-```
-                       +-----------------+
-                       | fireshark-core  |  (domain types)
-                       +-----------------+
-                        /    |    |     \
-                       /     |    |      \
-                      v      v    v       v
-           +--------+  +----------+  +----------+  +----------+
-           | -file  |  | -dissect |  | -filter  |  | -tshark  |
-           +--------+  +----------+  +----------+  +----------+
-               \             |                          /
-                \            |                         /
-                 v           v                        v
-               +----------------------------------+
-               |        fireshark-backend         |  (analysis, audit, compare, native/tshark adapters)
-               +----------------------------------+
-                      /                     \
-                     v                       v
-               +----------+           +----------+
-               | -cli     |           | -mcp     |
-               +----------+           +----------+
+```text
+SwiftUI viewer ── CLI subprocess
+                    │
+CLI and MCP ────────┼── monitor ─── macOS collector subprocess
+                    │       │
+                    └── backend
+                           ├── file, dissectors, filter ── core
+                           └── tshark ── TShark subprocess
 ```
 
-Key change from earlier: `fireshark-backend` now hosts `AnalyzedCapture` (capture loading + aggregation) and `AuditEngine` (8 security heuristics), making them available to both CLI and MCP without the CLI depending on the MCP server crate.
+This diagram shows the main call paths. The [workspace table](../../crates/README.md#dependency-layers) lists all direct workspace dependencies.
 
 ### Selected dependencies
 
-```
-fireshark-core       -> serde, thiserror
-fireshark-file       -> fireshark-core, pcap-file, thiserror
-fireshark-dissectors -> fireshark-core, ring, thiserror
-fireshark-filter     -> fireshark-core, thiserror, regex
-fireshark-backend    -> fireshark-core, fireshark-file, fireshark-dissectors, fireshark-tshark, fireshark-filter, rusqlite, sha2, serde, serde_json, thiserror
-fireshark-cli        -> fireshark-core, fireshark-file, fireshark-dissectors, fireshark-filter, fireshark-backend, fireshark-tshark, clap, colored, serde, serde_json
-fireshark-mcp        -> fireshark-core, fireshark-filter, fireshark-backend, fireshark-tshark, rmcp, schemars, serde, serde_json, thiserror, tokio
-fireshark-tshark     -> thiserror
-```
-
-Key observation: `fireshark-cli` does **not** depend on `fireshark-mcp`. The audit engine and capture analysis logic live in `fireshark-backend`, shared by both CLI and MCP.
-
+See [runtime dependencies](devops.md#runtime-dependencies) and `cargo tree --locked --workspace --depth 1 -e normal`. Core uses Serde and thiserror. The backend and monitor share bundled SQLite. The Rust collector builds a C adapter on macOS and links libpcap.
 
 ## 3. Data Flow
 
@@ -82,12 +49,12 @@ capture.pcap
 CaptureReader::open()          [fireshark-file]
     |  yields Iterator<Item = Result<Frame, CaptureError>>
     v
-Pipeline::new(reader, decode_packet)   [fireshark-core + fireshark-dissectors]
+TrackingPipeline::new(reader, CaptureDecoder::default())   [native summary]
     |  yields Iterator<Item = Result<DecodedFrame, PipelineError>>
     v
 +-- summary command --------------------------------------------------------+
 |   DecodedFrame.summary() -> PacketSummary                                 |
-|   Optional: parse(filter_str) -> Expr, evaluate(&expr, &decoded) -> bool  |
+|   Optional: compile_known(filter_str), matches(&filter, &decoded)          |
 |   Print color-coded one-line-per-packet table                             |
 +-- detail command ---------------------------------------------------------+
 |   DecodedFrame.packet().layers() -> layer tree rendering                  |
@@ -101,23 +68,23 @@ Pipeline::new(reader, decode_packet)   [fireshark-core + fireshark-dissectors]
 MCP client (LLM)
     |  stdio JSON-RPC
     v
-FiresharkMcpServer              [fireshark-mcp/server.rs]
+FiresharkMcpServer              [fireshark-mcp/src/server.rs]
     |  routes to ToolService
     v
-ToolService                     [fireshark-mcp/tools.rs]
+ToolService                     [fireshark-mcp/src/tools.rs]
     |  acquires Mutex<SessionManager>
     v
-SessionManager                  [fireshark-mcp/session.rs]
+SessionManager                  [fireshark-mcp/src/session.rs]
     |  manages CaptureSession lifecycle (open, touch, expire, close)
     v
-AnalyzedCapture::open()         [fireshark-mcp/analysis.rs]
-    |  CaptureReader -> Pipeline -> Vec<DecodedFrame>
+AnalyzedCapture::open_with_limit()  [fireshark-backend/src/analysis.rs]
+    |  CaptureReader -> CaptureDecoder + StreamTracker -> Vec<DecodedFrame>
     |  pre-computes protocol_counts, endpoint_counts
     v
-query module / AuditEngine      [fireshark-mcp/query.rs, audit.rs]
+query module / AuditEngine      [fireshark-mcp/src/query.rs, fireshark-backend/src/audit.rs]
     |  packet listing, search, protocol summary, security findings
     v
-model module                    [fireshark-mcp/model.rs]
+model module                    [fireshark-mcp/src/model.rs]
     |  serializable view types (serde) for MCP JSON responses
     v
 MCP client
@@ -147,7 +114,7 @@ MCP client
 |------|---------|
 | `Frame`, `FrameBuilder` | Raw captured frame with timestamp, captured/original length, raw bytes |
 | `Packet` | Decoded protocol layers + decode issues + byte spans |
-| `Layer` | Enum wrapping typed layer structs (`Ethernet`, `Wifi`, `Arp`, `Ipv4`, `Ipv6`, `Tcp`, `Udp`, `Icmp`, `Dns`, `TlsClientHello`, `TlsServerHello`, `Http`) |
+| [`Layer`](../../crates/fireshark-core/src/layer.rs) | Typed link, network, transport and application layers, including Wi-Fi, Linux cooked, TLS and QUIC |
 | `LayerSpan` | Byte offset + length for hex dump coloring |
 | `Pipeline<I, D>`, `DecodedFrame` | Generic iterator pairing frame source with decoder function |
 | `TrackingPipeline<I, D>` | Wraps `Pipeline`, assigns stream IDs via `StreamTracker` during iteration |
@@ -170,26 +137,28 @@ MCP client
 | Type | Purpose |
 |------|---------|
 | `CaptureReader` | `Iterator<Item = Result<Frame, CaptureError>>` over a capture file |
-| `CaptureError` | Io, Parse, UnsupportedFormat, UnsupportedLinkType |
+| `CaptureError` | Io, Parse, UnsupportedFormat, FrameBuild, TooManyReports. The dissector reports unsupported link types separately. |
 
-**Depends on:** `fireshark-core`, `pcap-file`, `thiserror`
+**Depends on:** `fireshark-core`, `pcap-file`, `byteorder`, `sha2`, `thiserror`
 
 **Source:** `crates/fireshark-file/src/lib.rs`
 
 ### fireshark-dissectors
 
-**Responsibility:** Decode raw Ethernet frame bytes into typed `Packet` with protocol layers.
+**Responsibility:** Decode frames with their original link type into typed packets. Use one `CaptureDecoder` per capture to join split TLS hellos and recover QUIC client hellos.
 
 **Key Exports:**
 
 | Symbol | Purpose |
 |--------|---------|
-| `decode_packet(bytes: &[u8]) -> Result<Packet, DecodeError>` | Entry point for full-stack dissection |
+| `decode_packet(bytes: &[u8])` | Decode raw Ethernet bytes |
+| `decode_frame(frame: &Frame)` | Decode one frame using its declared link type |
+| `CaptureDecoder` | Maintain state across sequential frames |
 | `DecodeError` | Truncated (with layer name + offset) or Malformed |
 
-**Internal structure:** `link.rs` dispatches on the declared link type. One module per protocol (`ethernet`, `wifi`, `ppp`, `sll`, `arp`, `ipv4`, `ipv6`, `tcp`, `udp`, `icmp`, `dns`, `tls`, `http`), each with a `parse()` function. Network-layer dissectors return the crate-internal `NetworkPayload` struct carrying the parsed layer, the IP protocol number, and a payload slice for transport-layer dispatch. Application-layer dispatch uses three strategies: DNS is dispatched by port number (UDP port 53), TLS uses heuristic dispatch on any TCP port by inspecting the TLS record header bytes (`0x16 0x03`), and HTTP uses ASCII signature heuristic dispatch on TCP payloads (GET, POST, HTTP/).
+**Dispatch.** [link.rs](../../crates/fireshark-dissectors/src/link.rs) selects the link decoder. Network decoders provide a bounded payload to transport dispatch. Application detection includes DNS over UDP port 53 and signature checks for TLS and HTTP over TCP.
 
-**Depends on:** `fireshark-core`, `thiserror`
+**Depends on:** `fireshark-core`, `ring`, `thiserror`
 
 **Source:** `crates/fireshark-dissectors/src/lib.rs`
 
@@ -205,7 +174,7 @@ MCP client
 | `evaluate(expr: &Expr, decoded: &DecodedFrame) -> bool` | Field resolution and comparison logic |
 | `FilterError` | Parse-time error type |
 | `ast::Expr`, `ast::Protocol`, `ast::Value`, etc. | AST types (public for inspection) |
-| `lexer` module | Public for token-level access |
+| `compile_known`, `matches` | Validate user-supplied field names and apply the compiled filter |
 
 **Pipeline:** `input string -> lexer -> tokens -> parser -> Expr AST -> evaluator(DecodedFrame) -> bool`
 
@@ -215,12 +184,15 @@ MCP client
 
 ### fireshark-cli
 
-**Responsibility:** Thin CLI binary (`fireshark`) with 9 subcommands: `summary`, `detail`, `stats`, `issues`, `audit`, `follow`, `diff`, `search`, `certificates`. A hidden tenth, `browse`, serves the Mac app. Supports `--json` flag on `summary`, `detail`, `stats`, `issues`, `audit`, `search`, `certificates` for JSONL output. All presentation logic (color, formatting, hex dump) is confined here.
+**Responsibility.** The CLI provides [15 public commands](../references/feature-parity.md#command-reference). The hidden `browse` command serves the Mac app. Check `fireshark <command> --help` for flags and the [user guide](user.md) for output shapes.
 
 **Modules:**
 
 | Module | Purpose |
 |--------|---------|
+| `monitor.rs`, `index.rs` | Monitoring and disk-backed analysis |
+| `case.rs`, `history.rs` | Offline cases and process queries |
+| `services.rs`, `changes.rs` | Service grouping and comparison by app |
 | `summary.rs` | Packet listing with optional display filter, protocol coloring |
 | `detail.rs` | Single-packet layer tree + hex dump, or JSON |
 | `fields.rs` | Labeled layer fields for `detail --json` and `browse` |
@@ -235,7 +207,7 @@ MCP client
 | `hexdump.rs` | Color-coded hex dump using `LayerSpan` data |
 | `color.rs` | Protocol-to-ANSI-color mapping |
 
-**Depends on:** `fireshark-core`, `fireshark-file`, `fireshark-dissectors`, `fireshark-filter`, `fireshark-backend`, `fireshark-tshark`, `clap`, `colored`, `serde`, `serde_json`
+See [workspace dependencies](../../crates/README.md#dependency-layers).
 
 Note: the CLI does **not** depend on `fireshark-mcp`. The audit command uses `AuditEngine` from `fireshark-backend`, and `browse` uses its `Browser`. A `Browser` reads the capture once and keeps one small row per packet, so searching and sorting need no second read. It reads and decodes the selected packet from the file again. For the services view, it passes each packet to the same `services::Services` as `fireshark services` and remembers the entry of the packet. It then arranges the entries of the current packet list and sends groups and entries in pages. For the changes view, the app runs `fireshark changes --json` as a second process. Each change names the first frame of its connections, and `browse` finds their packets by these numbers.
 
@@ -243,7 +215,7 @@ Note: the CLI does **not** depend on `fireshark-mcp`. The audit command uses `Au
 
 ### fireshark-mcp
 
-**Responsibility:** Offline MCP server for LLM-driven capture analysis and security audits. Stateful session model with idle timeout.
+**Responsibility:** Local MCP server for offline analysis, security audits and optional grant-scoped monitoring. Stateful session model with idle timeout.
 
 **Modules:**
 
@@ -260,19 +232,7 @@ Note: `AnalyzedCapture` and `AuditEngine` live in `fireshark-backend`, not here.
 
 Tool API reference: [docs/references/mcp-server.md](../references/mcp-server.md)
 
-**MCP Tools (21 total):**
-
-| Family | Tools |
-|--------|-------|
-| Session | `open_capture`, `describe_capture`, `close_capture` |
-| Packet queries | `list_packets`, `get_packet`, `search_packets`, `list_decode_issues`, `summarize_protocols`, `top_endpoints` |
-| Streams | `list_streams`, `get_stream`, `get_stream_payload` |
-| Capture overview | `summarize_capture` |
-| Comparison | `compare_captures` |
-| Audit | `audit_capture`, `list_findings`, `explain_finding`, `escalate_finding` |
-| TLS | `get_certificates` |
-
-**Depends on:** `fireshark-core`, `fireshark-filter`, `fireshark-backend`, `fireshark-tshark`, `rmcp`, `schemars`, `serde`, `serde_json`, `thiserror`, `tokio`
+The [36 tools](../references/feature-parity.md#command-reference) include native session queries, independent index operations and grant-scoped monitoring. TCP payload and certificate queries call TShark on demand through the backend. The MCP manifest lists `fireshark-tshark` only as a development dependency.
 
 **Source:** `crates/fireshark-mcp/src/lib.rs`
 
@@ -340,7 +300,7 @@ disk-backed analysis.
 
 This design was chosen over baking stream tracking into `Pipeline` directly because:
 
-- Not all consumers need stream tracking (e.g., simple summary listing)
+- Native summaries use tracking for stream filters. Other consumers can use `Pipeline` directly.
 - The tracker state (`HashMap` + `Vec<StreamMetadata>`) adds overhead per packet
 - Keeping it as a wrapper follows the Rust iterator adapter pattern (like `Peekable`, `Enumerate`)
 - Consumers that need stream data use `TrackingPipeline`; consumers that do not use `Pipeline`
@@ -361,7 +321,7 @@ The native dissectors produce a typed layer model (`TcpLayer.flags.syn`, `DnsLay
 
 | Capability | Why it requires native dissectors |
 |-----------|-----------------------------------|
-| Security audit engine (8 heuristics) | Heuristics inspect typed fields (e.g., TCP flag combinations for scan detection, DNS payload lengths for tunneling detection, NXDOMAIN response counting for DGA detection). Flat string fields from tshark cannot feed this logic. |
+| Security audit engine | Rules use typed packet facts such as TCP flags, DNS query names, TXT question counts and NXDOMAIN responses. |
 | Stream tracking with `tcp.stream` filter and `follow` command | The `StreamTracker` assigns stream IDs during pipeline iteration by extracting 5-tuples from typed layers. tshark's conversation tracking is opaque and cannot participate in fireshark's filter or pipeline model. |
 | Display filter evaluation (`tcp.flags.syn and ip.ttl > 64`) | The filter evaluator resolves field names against typed `Layer` variants. tshark has its own separate filter engine whose results cannot feed back into fireshark's pipeline. |
 | Color-coded hex dump with per-layer byte spans | `LayerSpan` records are produced during native dissection. tshark does not expose byte offsets for individual protocol layers. |
@@ -370,13 +330,13 @@ The native dissectors produce a typed layer model (`TcpLayer.flags.syn`, `DnsLay
 
 | Capability | Detail |
 |-----------|--------|
-| Broad protocol identification | 3,000+ protocols vs fireshark's 10 |
+| Broad protocol identification | Protocol labels beyond the native typed layers |
 | Quick triage of unsupported protocols | Useful when a capture contains protocols fireshark does not yet dissect |
 | Correctness oracle for differential testing | tshark output serves as a reference to validate native dissector correctness |
 | Stream reassembly | TCP stream payload reassembly and HTTP request/response extraction via `follow --payload` and `follow --http` |
 | TLS certificate extraction | Subject CN, SAN DNS names, organization from TLS handshakes via `get_certificates` MCP tool |
 
-**Design principle:** Fireshark owns the product API surface (the `Layer` enum, `Pipeline`, `StreamTracker`, filter evaluator, audit engine). tshark is an optional backend behind the `BackendCapture` abstraction. CLI and MCP commands work identically with either backend, but features that require typed layer access (audit, streams, filters, detail hex dump) are only available with the native backend.
+[`BackendCapture`](../../crates/fireshark-backend/src/capture.rs) is a struct supporting native and TShark adapters. CLI `summary` without filters, `stats` and `diff` can select either. Both `follow --payload` and `follow --http` imply TShark and accept explicit `--backend tshark`. MCP `open_capture` only accepts `native`. See [backend selection](developer.md#the-backendcapture-abstraction).
 
 ### Native/tshark Ownership Model
 
@@ -391,7 +351,7 @@ Native dissectors own the packet facts fireshark reasons over. tshark owns bread
 | PPP | IP payload selection | Control protocols | Two-byte framing |
 | ARP | Full (operation, addresses) | No gain | Small parser, feeds endpoint identity |
 | IPv4 | Base header (addresses, TTL, flags, checksum) | Options, reassembly | Core fields drive filters/streams/audit; rare options delegate |
-| IPv6 | Base 40-byte header (addresses, hop limit, flow label) | Extension headers, fragmentation | Fixed header is simple; extension chains are complex and rare |
+| IPv6 | Base header and bounded traversal of Hop-by-Hop, Routing, Fragment and Destination Options headers | Deeper extension analysis and fragment reassembly | Reaching the transport header allows native stream tracking |
 | TCP | Base header (ports, flags, seq/ack, window, data_offset, urgent pointer) | Options, reassembly, conversation details | Base fields are critical for streams/audit; reassembly is hard |
 | UDP | Full (ports, length) | No need | Tiny, feeds DNS/app dispatch |
 | ICMP | Echo, errors with the addresses and ports they quote, neighbor and router discovery | Exotic type-specific payloads, other discovery options | Common cases serve diagnostics; long tail is niche |
@@ -416,7 +376,7 @@ Native dissectors own the packet facts fireshark reasons over. tshark owns bread
    ```rust
    pub struct DnsLayer {
        pub transaction_id: u16,
-       pub query_count: u16,
+       pub question_count: u16,
        // ...
    }
    ```
@@ -431,7 +391,7 @@ Native dissectors own the packet facts fireshark reasons over. tshark owns bread
 
 3. **Create the dissector module** in `crates/fireshark-dissectors/src/dns.rs` following the dissector pattern:
    - Define constants (`IP_PROTOCOL` or `UDP_PORT`)
-   - Implement `parse(bytes: &[u8], offset: usize) -> Result<Layer, DecodeError>`
+   - Define a bounded parser. [DNS](../../crates/fireshark-dissectors/src/dns.rs) returns `Result<(Layer, Vec<DecodeIssue>), DecodeError>`.
    - Explicit bounds checks before every slice access
    - Return `DecodeError::Truncated` or `DecodeError::Malformed`
 
@@ -439,35 +399,19 @@ Native dissectors own the packet facts fireshark reasons over. tshark owns bread
 
 5. **Add fixture files** to `fixtures/bytes/` with handcrafted binary data for unit tests.
 
-6. **Update the filter evaluator** in `crates/fireshark-filter/src/evaluate.rs` to resolve fields from the new layer (e.g., `dns.id`, `dns.qcount`).
+6. Resolve and register fields in [`fields.rs`](../../crates/fireshark-filter/src/fields.rs), including the exact public names.
 
 7. **Run `just check`** to verify formatting, clippy, and all tests pass.
 
 ### Adding a New CLI Command
 
-1. **Add a variant** to the `Command` enum in `crates/fireshark-cli/src/main.rs`:
-   ```rust
-   enum Command {
-       Summary { /* ... */ },
-       Detail { /* ... */ },
-       Stats { path: PathBuf },
-   }
-   ```
-
-2. **Create the module** (e.g., `crates/fireshark-cli/src/stats.rs`) with a `pub fn run(path: &Path) -> Result<(), Box<dyn Error>>` entry point.
-
-3. **Wire it** in `main()`:
-   ```rust
-   Command::Stats { path } => stats::run(&path)?,
-   ```
-
-4. **Add integration tests** in `crates/fireshark-cli/tests/` using `assert_cmd`.
+Follow the [command guide](developer.md#7-how-to-add-a-new-cli-command). Add the command to the [parity matrix](../references/feature-parity.md) and identify any discovery or backend restrictions.
 
 ### Adding a New MCP Tool
 
 1. **Define request/response types** in `crates/fireshark-mcp/src/server.rs` (request struct with `Serialize`, `Deserialize`, `JsonSchema`) and `crates/fireshark-mcp/src/model.rs` (response view struct).
 
-2. **Add the business logic** to the appropriate module (`query.rs`, `audit.rs`, or a new module).
+2. **Add the business logic** to the appropriate module (`query.rs` for session queries or `fireshark-backend` for shared analysis).
 
 3. **Add a method** to `ToolService` in `crates/fireshark-mcp/src/tools.rs`.
 
@@ -477,21 +421,14 @@ Native dissectors own the packet facts fireshark reasons over. tshark owns bread
    async fn new_tool(
        &self,
        Parameters(request): Parameters<NewToolRequest>,
-   ) -> McpResult<NewToolResponse> {
+   ) -> Result<Json<NewToolResponse>, ErrorData> {
        self.tools.new_tool(/* ... */).await.map(Json).map_err(tool_error)
    }
    ```
 
 ### Adding a New Filter Field
 
-1. **Add a match arm** in `resolve_layer_field()` in `crates/fireshark-filter/src/evaluate.rs`:
-   ```rust
-   ("dns.id", Layer::Dns(l)) => Some(FieldValue::Integer(u64::from(l.transaction_id))),
-   ```
-
-2. **If the field introduces a new value type**, add it to the `FieldValue` enum and update `compare_values()`.
-
-3. **Add tests** using fixture files that exercise the new field in filter expressions.
+Add a typed resolver and the name in `KNOWN_FIELDS` in [`fields.rs`](../../crates/fireshark-filter/src/fields.rs). The [`dns.answer` walkthrough](developer.md#6-how-to-add-a-new-filter-field) covers unknown names, missing values, fixture testing and replay compatibility. `evaluate.rs` owns operator semantics and protocol presence.
 
 ## 7. Cross-Cutting Concerns
 
@@ -533,17 +470,17 @@ All ANSI color output, protocol-to-color mapping, hex dump formatting, and times
 
 ## 8. Constraints and Limitations
 
-### Current Constraints (Crawl Phase)
+### Current Constraints
 
 | Constraint | Detail |
 |-----------|--------|
 | **Unsupported links** | The native decoder accepts Ethernet, 802.11, PPP, Linux cooked, loopback and raw IP. It reports skipped records individually. |
 | **Monitoring** | An optional macOS helper owns libpcap. Its bounded worker also accepts offline replay. See [monitoring](../monitoring.md). |
-| **No native TCP/IP reassembly** | Each packet is decoded independently by the native pipeline. Stream tracking identifies conversations by 5-tuple, but native TCP stream reassembly or IP fragment reassembly is not implemented (non-initial fragments skip transport decoding). The tshark backend provides TCP stream reassembly via `follow --payload` and `follow --http`. |
-| **String filter operators** | Filter language supports `contains` (case-insensitive substring) and `matches` (regex) operators on any field type via string conversion. String-typed fields: `dns.qname`, `tls.sni`. |
+| **Reassembly** | Native state joins selected TLS and QUIC hello fragments. General TCP payload reconstruction and HTTP stream extraction require TShark. Native IP fragment reassembly is unavailable. |
+| **String filter operators** | Filter language supports `contains` (case-insensitive substring) and `matches` (regex) operators on any field type via string conversion. String fields include `dns.qname`, `tls.sni` and HTTP text fields. |
 | **Filter sets, masks and slices** | `in {…}` accepts single values and subnets but no ranges. `&` works on integer fields. Byte slices exist for `frame` only, not for single protocols. |
 | **No IPv6 CIDR filtering** | IPv4 CIDR (`ip.dst == 10.0.0.0/8`, `src 10.0.0.0/8`) is supported. IPv6 CIDR is not implemented -- only exact IPv6 address matching works. |
-| **No MAC address filtering** | `eth.type` is filterable as an integer, but there is no `eth.src` or `eth.dst` field for MAC address comparison. |
+| **Ethernet address limits** | `eth.type` is filterable as an integer, but Ethernet source and destination fields are unavailable. Wi-Fi addresses and `sll.src.eth` support MAC comparisons. |
 | **Limited application-layer dissectors** | DNS over UDP port 53, TLS ClientHello/ServerHello over any TCP port, the ClientHello in QUIC v1 and v2, and HTTP first-packet parsing via ASCII signature heuristic are supported. No TCP-based DNS. |
 | **MCP capture sessions** | Use disk-backed tools for large segments. Ordinary capture sessions hold packets in memory. |
 | **MCP: 8 sessions, 15-min timeout** | Concurrency is capped at 8 sessions. Sessions expire after 15 minutes of inactivity. |
@@ -551,50 +488,8 @@ All ANSI color output, protocol-to-color mapping, hex dump formatting, and times
 
 ## 9. Phase Roadmap
 
-### Crawl (Complete -- v0.5.x)
-
-Delivered the foundational offline analysis stack:
-
-- **Complete:** pcap/pcapng reading with timestamp and original wire length extraction
-- **Complete:** Protocol dissection for Ethernet, ARP, IPv4, IPv6, TCP, UDP, ICMP, DNS, TLS ClientHello, TLS ServerHello, HTTP (11 protocols)
-- **Complete:** Application-layer dispatch by port number (DNS over UDP port 53) and heuristic dispatch (TLS on any TCP port)
-- **Complete:** DNS response parsing with the contents of common answer records
-- **Complete:** TLS handshake analysis: SNI extraction, cipher suites, ALPN, supported versions, signature algorithms, key share groups
-- **Complete:** Color-coded CLI with commands: `summary`, `detail`, `stats`, `issues`, `audit`, `follow`
-- **Complete:** Display filter language with lexer, parser, evaluator (including TLS filter fields, `tcp.stream`/`udp.stream`)
-- **Complete:** MCP server with tools across session management, packet queries, streams, capture overview, and security audit
-- **Complete:** TCP/UDP stream tracking: `StreamTracker` with canonical 5-tuple keys, `TrackingPipeline` iterator adapter, per-stream metadata
-- **Complete:** Security audit heuristics: decode issues, unknown traffic, scan detection, suspicious ports, cleartext credential exposure, DNS tunneling detection, connection anomalies
-- **Complete:** Fuzz testing infrastructure with two targets
-
-### Walk (Active -- v0.6.0 + v0.6 + v0.8)
-
-Adds backend abstraction, comparison, export, checksum validation, stream reassembly, and certificate extraction:
-
-- **Complete:** tshark subprocess backend with differential testing (v0.6.0)
-- **Complete:** JSON export -- `--json` flag on `summary`, `stats`, `issues`, `audit` for JSONL output (v0.6)
-- **Complete:** Checksum validation -- IPv4 header, TCP, UDP checksums; `DecodeIssueKind::ChecksumMismatch`; zero checksums (NIC offload) skipped (v0.6)
-- **Complete:** Capture comparison -- `diff` CLI command + `compare_captures` MCP tool (v0.6)
-- **Complete:** tshark-backed TCP stream reassembly -- `follow --payload` (hex dump) and `follow --http` (HTTP request/response) (v0.8)
-- **Complete:** TLS certificate extraction -- `get_certificates` MCP tool (subject CN, SAN DNS, org) (v0.8)
-- **Complete:** `get_stream_payload` MCP tool -- reassembled TCP payload (v0.8)
-- **Complete:** `supports_reassembly` capability in `BackendCapabilities` (v0.8)
-- Planned: Live capture backends (platform-specific: `libpcap`, `AF_PACKET`, etc.)
-- Planned: BPF compile-time capture filters (distinct from display filters)
-
-### Run (Active -- v0.7 + v0.9)
-
-Enables analyst workflows:
-
-- **Complete:** String filter operators (`contains` for case-insensitive substring, `matches` for regex) on any field type via string conversion
-- **Complete:** String-typed filter fields: `dns.qname`, `tls.sni`
-- **Complete:** Audit profiles (`--profile security|dns|quality` on CLI, `profile` parameter on MCP `audit_capture`)
-- **Complete:** Native HTTP first-packet parser with ASCII signature heuristic dispatch (GET, POST, HTTP/) — extracts method, URI, host, status_code, content_type (v0.9)
-- **Complete:** HTTP filter fields: `http.method`, `http.uri`, `http.host`, `http.status_code`, `http.content_type` (v0.9)
-- **Complete:** Finding escalation: `escalate_finding` MCP tool with notes, `[ESCALATED]` marker in CLI audit, `FindingView.escalated`/`notes` fields (v0.9)
-- Planned: Advanced statistics (IO graphs, flow analysis, RTT estimation)
-- Planned: Additional application-layer dissectors (TCP-based DNS, full TLS record parsing beyond handshake)
+Use the [roadmap](../ROADMAP.md) for planned work and the [changelog](../../CHANGELOG.md) for shipped milestones. Live collection remains experimental. The [monitoring guide](../monitoring.md) explains the scope of its macOS support.
 
 ---
 
-**Version:** 1.0.3 | **Last updated:** 2026-12-26 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
+**Release baseline:** 1.0.3 | **Checkout guide updated:** 2026-12-30 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
