@@ -8,6 +8,17 @@ import check_docs as docs
 
 
 class LinkTests(unittest.TestCase):
+    def test_published_guide_bookmarks(self):
+        # A shallow CI checkout has no previous tree to compare against.
+        files = docs.documents()
+        snapshot = "fixtures/contracts/guide-links.txt"
+        bookmarks = (docs.ROOT / snapshot).read_text(encoding="utf-8").splitlines()
+        # Resolve the original GitHub blob/master paths in this checkout.
+        fragments = {path: docs.anchors(lines) for path, lines in files.items()}
+        for line, target in enumerate(bookmarks, 1):
+            path, anchor = target.split("#", 1)
+            self.assertIn(anchor, fragments.get(path, set()), f"{snapshot}:{line}: {target}")
+
     def test_working_tree_honors_git_ignores_and_unstaged_changes(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work).resolve()
@@ -55,6 +66,13 @@ class LinkTests(unittest.TestCase):
 
 
 class ExampleTests(unittest.TestCase):
+    def test_tutorial_must_isolate_the_observed_reset(self):
+        lines = ["```sh docs-check",
+                 "fireshark history fixtures/smoke/apple-history.pcapng --json",
+                 "```"]
+        _, errors = docs.check_examples({docs.TUTORIAL: lines})
+        self.assertIn(f"{docs.TUTORIAL}:2: expected the Trace reset", "\n".join(errors))
+
     def errors(self, command):
         lines = ["```sh docs-check", command, "```"]
         _, errors = docs.check_examples({docs.DEVELOPER: lines})
@@ -95,7 +113,7 @@ class InventoryTests(unittest.TestCase):
         files = {
             docs.PARITY: ["### CLI (9 commands)", "| `wrong` | Text |",
                           "### MCP (1 tools)", "| Family | `open_capture` |"],
-            docs.USER: ["#### Supported Fields", "| `dns.id` | integer |"],
+            docs.FILTERS: ["### Supported Fields", "| `dns.id` | integer |"],
             "crates/README.md": ["| cli | None |"],
             "fuzz/README.md": ["- `fuzz_targets/missing.rs`"],
         }
@@ -104,7 +122,7 @@ class InventoryTests(unittest.TestCase):
                      "fuzz targets": ["fuzz_decode_packet"]}
         errors = "\n".join(docs.check_inventory(files, inventory))
         for expected in [f"{docs.PARITY}:1: expected", f"{docs.PARITY}:2: unknown",
-                         f"{docs.USER}:1: missing fields entry dns.answer",
+                         f"{docs.FILTERS}:1: missing fields entry dns.answer",
                          "crates/README.md:1: cli dependencies", "fuzz/README.md:1: missing"]:
             self.assertIn(expected, errors)
 

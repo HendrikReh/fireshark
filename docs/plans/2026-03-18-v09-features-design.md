@@ -1,5 +1,7 @@
 # v0.9 Features — Design Spec
 
+> **Superseded 2026-03-18 plan.** For current behavior see the [system architecture](../architecture/system.md) and [contribution guide](../development/contributing.md).
+
 ## Purpose
 
 Two features for v0.9: native HTTP first-packet parser and MCP finding escalation. Both follow the dual-surface rule (CLI + MCP).

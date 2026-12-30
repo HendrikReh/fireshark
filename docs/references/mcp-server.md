@@ -192,7 +192,7 @@ Multi-field packet search with optional display filter.
 | `source` | string | no | Source address filter |
 | `destination` | string | no | Destination address filter |
 | `port` | integer | no | Port number (matches src or dst) |
-| `text` | string | no | Part of a protocol, address, layer name or [process name](../stakeholders/user.md#investigate-a-process-on-macos), ignoring case. For DNS names use `filter` |
+| `text` | string | no | Part of a protocol, address, layer name or [process name](../guides/analysis.md#investigate-a-process-on-macos), ignoring case. For DNS names use `filter` |
 | `has_issues` | boolean | no | Filter by decode issue presence |
 | `filter` | string | no | Display filter expression |
 
@@ -215,7 +215,7 @@ A TLS hello that continues in a later packet is not an issue. `get_packet`
 returns `hello_part` for such packets: `"start"` has only the fields in that
 packet, `"end"` completes the hello and has all of them. A hello in QUIC has no
 fields before the packet that completes it. `encrypted_client_hello` says that the
-`sni` can be a [cover name](../stakeholders/user.md#names-in-quic).
+`sni` can be a [cover name](../reference/display-filters.md#names-in-quic).
 
 #### `summarize_protocols`
 
@@ -297,7 +297,7 @@ Returns: `packets`, `skipped_frames`, `has_apps`, `total_groups` and `groups`. E
 - `failures` holds `refused`, `no_reply`, `unreachable`, `dns_error` and `http_error`. `no_reply` means that the capture has no reply. `reset` marks a reset after a reply, which is not a failure.
 - Use `stream_id` with `get_stream` and `first_packet_index` with `get_packet`.
 
-The [user guide](../stakeholders/user.md#group-a-capture-by-service) explains how names are found.
+The [user guide](../guides/analysis.md#group-a-capture-by-service) explains how names are found.
 
 ### Security Audit
 
@@ -378,7 +378,7 @@ Returns: updated `FindingView` with `escalated: true`
 
 Pass `session_id` and optional `process`, `pid`, `app`, `role`, `section`,
 `process_index`, `offset` and `limit` at the top level. Selectors match
-one role. See the [history guide](../stakeholders/user.md#investigate-a-process-on-macos)
+one role. See the [history guide](../guides/analysis.md#investigate-a-process-on-macos)
 for evidence limits and an offline example.
 
 ```json
@@ -397,7 +397,7 @@ link type, direction, both process roles and optional Apple identifiers.
 #### `export_case`
 
 Pass `session_id` and optionally `profile` and `filter`. The result is a
-[case manifest](../stakeholders/user.md#export-and-verify-an-offline-case)
+[case manifest](../guides/case-handoff.md#export-and-verify-an-offline-case)
 for the open snapshot. Save the structured result as JSON on the client to
 use it with `fireshark case verify`. The server writes no files. Escalations
 and notes remain in the session. The response includes one row per source
@@ -416,7 +416,7 @@ returns a tool error.
 
 #### `list_changes`
 
-Show what each app does differently in the later of two recordings. Open both files first. The [user guide](../stakeholders/user.md#see-what-changed-between-two-recordings) explains the rules and how to record with app names.
+Show what each app does differently in the later of two recordings. Open both files first. The [user guide](../guides/analysis.md#see-what-changed-between-two-recordings) explains the rules and how to record with app names.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
@@ -447,7 +447,7 @@ Returns: packet/stream deltas, new/missing hosts, new protocols, new ports
 
 ### tshark-Backed Tools
 
-These tools call TShark on demand while the session stays native. Install [TShark](../stakeholders/ops.md#optional-tshark-runtime-dependency) before calling them. Passing `"tshark"` to `open_capture` returns an invalid-parameters error.
+These tools call TShark on demand while the session stays native. Install [TShark](../guides/operations.md#optional-tshark-runtime-dependency) before calling them. Passing `"tshark"` to `open_capture` returns an invalid-parameters error.
 
 #### `get_stream_payload`
 
@@ -545,7 +545,7 @@ opt into private local metadata storage. `verify_index` checks the same
 optional `profile`, `offset` and `limit` (1–1000). Each request opens the
 database independently and retains no packet session. Segment IDs start
 at zero. Use the CLI to replace an index. See the [storage and evidence
-guide](../stakeholders/user.md#index-large-captures).
+guide](../guides/analysis.md#index-large-captures).
 
 `query_index` takes `index` and optional `start_ns`, `end_ns` (decimal strings),
 `app`, `process`, `pid`, `name`, `segment`, `stream`, `limit` and `after`. The time

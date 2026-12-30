@@ -1,25 +1,35 @@
 # Fireshark Documentation
 
-The [v1.0.3 release notes](releases/v1.0.3.md) include Apple silicon downloads, the changes since v1.0.2 and known limits. The [v1.0.0 release notes](releases/v1.0.0.md) cover the changes since v0.9.0. See the [SwiftUI viewer guide](../apps/Fireshark/README.md) for installation, the sample capture and theme controls.
+These guides describe the checkout. For a downloaded build, see the
+[v1.0.3 release notes](releases/v1.0.3.md) and
+[what changed since then](../CHANGELOG.md#unreleased).
+
+## Start with a task
+
+| I want to… | Follow this path |
+|---|---|
+| Learn to read a capture | [Investigate a connection reset](tutorials/first-investigation.md) in the synthetic sample, then [compare two recordings](guides/analysis.md#see-what-changed-between-two-recordings). |
+| Give another analyst reproducible results | [Export a case and verify it](guides/case-handoff.md) with the original capture. |
+| Add protocol support | [Follow DNS through the decoder and views](development/contributing.md#4-how-to-add-a-new-protocol-dissector) or [start at field registration](development/contributing.md#6-how-to-add-a-new-filter-field) for an existing layer. |
 
 ## Stakeholder Guides
 
-These guides describe the checkout. See the [unreleased changes](../CHANGELOG.md#unreleased) for differences from v1.0.3. To add a filter field, start with the [DNS walkthrough](stakeholders/developer.md#6-how-to-add-a-new-filter-field).
-
 | Document | Audience | Focus |
 |----------|----------|-------|
+| [Mac viewer](../apps/Fireshark/README.md) | Analysts | Install the app, try the sample and inspect layers |
 | [Monitoring](monitoring.md) | Operators | Grant configuration, replay, flow metadata, encrypted packet retention and incident export |
-| [User Guide](stakeholders/user.md) | End users, analysts | Installation, CLI commands, display filters, MCP server, examples |
-| [Developer Guide](stakeholders/developer.md) | Contributors | Code conventions, project structure, adding dissectors/filters/commands, testing |
-| [Architecture](stakeholders/architect.md) | Technical leads, reviewers | Crate boundaries, data flow, design decisions, extension points |
-| [Testing Guide](stakeholders/tester.md) | QA, contributors | Test architecture, fixtures, fuzz testing, coverage by crate |
-| [DevOps / CI Guide](stakeholders/devops.md) | CI/CD maintainers | Build pipeline, release checklist, dependencies, tooling |
-| [Operations Guide](stakeholders/ops.md) | Operators, deployers | Deployment, runtime requirements, resource usage, troubleshooting |
+| [User Guide](guides/analysis.md) | End users, analysts | Installation, CLI commands, display filters, MCP server, examples |
+| [Developer Guide](development/contributing.md) | Contributors | Code conventions, project structure, adding dissectors/filters/commands, testing |
+| [Architecture](architecture/system.md) | Technical leads, reviewers | Crate boundaries, data flow, design decisions, extension points |
+| [Testing Guide](development/testing.md) | QA, contributors | Test architecture, fixtures, fuzz testing, coverage by crate |
+| [DevOps / CI Guide](development/ci.md) | CI/CD maintainers | Build pipeline, release checklist, dependencies, tooling |
+| [Operations Guide](guides/operations.md) | Operators, deployers | Deployment, runtime requirements, resource usage, troubleshooting |
 
 ## References
 
 | Document | Contents |
 |----------|----------|
+| [Display filters](reference/display-filters.md) | Supported fields, operators, value types and limits |
 | [MCP Server Reference](references/mcp-server.md) | Full MCP tool API with parameters and return types |
 | [Reading output across versions](references/compatibility.md) | CLI and MCP migration, nullable values, case replay and index rebuilds |
 | [CLI / MCP Feature Parity](references/feature-parity.md) | Side-by-side comparison of CLI and MCP capabilities |
@@ -30,7 +40,9 @@ These guides describe the checkout. See the [unreleased changes](../CHANGELOG.md
 | Directory | Contents |
 |-----------|----------|
 | [Artwork](assets/README.md) | Hot Current logo, banner, browser icons and GitHub social preview |
-| [plans/](plans/) | Phase design documents |
+| [Release notes](releases/) | Downloads, changes and limitations by tag, including the [v1.0.0 baseline](releases/v1.0.0.md) |
+| [Benchmark reports](benchmarks/) | Recorded experiments, including [index performance](benchmarks/index.md) |
+| [Historical plans](plans/) | Superseded designs and implementation notes |
 | [ROADMAP.md](ROADMAP.md) | Project roadmap |
 
 ---

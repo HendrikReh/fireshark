@@ -1,5 +1,7 @@
 # TLS Dissector — Design Spec
 
+> **Superseded 2026-03-17 plan.** For current behavior see the [system architecture](../architecture/system.md) and [contribution guide](../development/contributing.md).
+
 ## Purpose
 
 Add TLS ClientHello and ServerHello dissectors to fireshark. TLS is dispatched by payload heuristic (`0x16 0x03`) on any TCP port, not just 443. The primary value is SNI extraction — identifying which domain is being accessed in encrypted traffic.

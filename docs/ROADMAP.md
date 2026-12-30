@@ -30,7 +30,7 @@ Give people and assistants the same way to answer that question. An analyst shou
 
 ## v0.11 — Forensic correctness
 
-The first two changes address failures reproduced in v0.10.0. The [case handoff guide](stakeholders/user.md#export-and-verify-an-offline-case) and [MCP reference](references/mcp-server.md#offline-cases) explain how to replay the same investigation in both interfaces.
+The first two changes address failures reproduced in v0.10.0. The [case handoff guide](guides/case-handoff.md#export-and-verify-an-offline-case) and [MCP reference](references/mcp-server.md#offline-cases) explain how to replay the same investigation in both interfaces.
 
 | Investigation | Required behavior |
 |---|---|
@@ -46,11 +46,11 @@ Stable references underpin both connection identity and case export. Export also
 
 Read mixed Ethernet, loopback and raw IP interfaces incrementally. Retain the section and interface for each observation and report unsupported records. Handle [Apple's experimental pcapng process options](https://github.com/apple-oss-distributions/libpcap/blob/main/libpcap/pcap/pcap-ng.h#L287-L324) separately from raw PKTAP. Reset process references at section boundaries. Preserve process, effective process and missing identity independently of later app attribution.
 
-Use the [offline investigation guide](stakeholders/user.md#investigate-a-process-on-macos) and [labeled trace](../fixtures/smoke/apple-history.pcapng) to test this without a system extension. Open an Apple trace, choose a process, inspect directional counts, DNS candidates, connection outcomes and TLS or QUIC metadata, then open the source frames. Test delegated processes, PID reuse, shared addresses and VPN duplicates. Measure both attribution coverage and errors.
+Use the [offline investigation guide](guides/analysis.md#investigate-a-process-on-macos) and [labeled trace](../fixtures/smoke/apple-history.pcapng) to test this without a system extension. Open an Apple trace, choose a process, inspect directional counts, DNS candidates, connection outcomes and TLS or QUIC metadata, then open the source frames. Test delegated processes, PID reuse, shared addresses and VPN duplicates. Measure both attribution coverage and errors.
 
 ## v0.13 — Indexed local history
 
-[Index immutable capture segments](stakeholders/user.md#index-large-captures) with batched SQLite writes, bounded connection state and direct packet offsets. [Cross-segment searches](stakeholders/user.md#search-across-segments) return ordered evidence pages by time, connection, process, app and observed name. Tests compare results with direct scans and check missing sources, changed files and gaps in coverage.
+[Index immutable capture segments](guides/analysis.md#index-large-captures) with batched SQLite writes, bounded connection state and direct packet offsets. [Cross-segment searches](guides/analysis.md#search-across-segments) return ordered evidence pages by time, connection, process, app and observed name. Tests compare results with direct scans and check missing sources, changed files and gaps in coverage.
 
 The [10 GiB M4 Pro benchmark](benchmarks/index.md) measured a 35.196 s fresh import, 21.835 ms to the first provisional observation, 19.259 ms warm-query p95 and 42.55 MiB peak import RSS. The same workload still needs a base 16 GiB Mac run.
 

@@ -1,5 +1,7 @@
 # TCP/UDP Stream Tracker — Design Spec
 
+> **Superseded 2026-03-17 plan.** For current behavior see the [system architecture](../architecture/system.md) and [contribution guide](../development/contributing.md).
+
 ## Purpose
 
 Add conversation-level packet grouping to fireshark. A `StreamTracker` in `fireshark-core` assigns each packet a `stream_id` based on its transport-layer connection tuple, enabling conversation-based analysis across CLI, MCP, and filter surfaces. This is the foundation of v0.5 (Conversation Intelligence).

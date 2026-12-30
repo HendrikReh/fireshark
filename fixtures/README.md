@@ -1,6 +1,6 @@
 # Fixture Inventory
 
-These examples cover the basic decode path. See the [test guide](../docs/stakeholders/tester.md#current-metrics) to list all tracked inputs and the [smoke provenance](smoke/PROVENANCE.md) for recording sources and generation commands.
+These examples cover the basic decode path. See the [test guide](../docs/development/testing.md#current-metrics) to list all tracked inputs and the [smoke provenance](smoke/PROVENANCE.md) for recording sources and generation commands.
 
 ## `smoke/`
 

@@ -1,5 +1,7 @@
 # Audit Heuristics v2 — Design Spec
 
+> **Superseded 2026-03-17 plan.** For current behavior see the [system architecture](../architecture/system.md) and [contribution guide](../development/contributing.md).
+
 ## Purpose
 
 Add two new audit heuristics to fireshark-mcp: cleartext credential exposure detection and DNS tunneling detection. Both are port/field-based heuristics following the existing audit pattern — no payload inspection.

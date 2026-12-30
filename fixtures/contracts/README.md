@@ -15,6 +15,15 @@ Use the [split TCP](../smoke/split-tls.pcapng) and [QUIC](../smoke/quic.pcapng)
 inputs from this checkout for both binaries. The QUIC fixture was added after
 the release. See [capture provenance](../smoke/PROVENANCE.md).
 
+## Guide bookmarks
+
+The [guide inventory](guide-links.txt) records every heading in the six
+stakeholder guides and the documentation index at `343f24a`, before
+migration. Paths follow the repository root in GitHub's `blob/master/`
+URLs. Keep these bookmarks intact, including numbered duplicate headings.
+The [documentation tests](../../scripts/test_check_docs.py) check their
+fragments offline, even in a shallow checkout.
+
 ## CLI
 
 ```sh

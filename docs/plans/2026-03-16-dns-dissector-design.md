@@ -1,5 +1,7 @@
 # DNS Dissector — Design Spec
 
+> **Superseded 2026-03-16 plan.** For current behavior see the [system architecture](../architecture/system.md) and [contribution guide](../development/contributing.md).
+
 ## Purpose
 
 Add a DNS protocol dissector to fireshark, introducing the application-layer dispatch mechanism. DNS is the first dissector that operates on TCP/UDP payload rather than transport headers, dispatched by port number (53).

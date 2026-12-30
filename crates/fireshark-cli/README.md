@@ -6,7 +6,7 @@ Command-line interface for the fireshark packet analyzer.
 
 Run `fireshark --help` for the [public command list](../../docs/references/feature-parity.md#command-reference). This checkout adds `services` and `changes` to the 13 commands in v1.0.3. See [unreleased changes](../../CHANGELOG.md#unreleased) for versioned stats output and viewer updates. The private `browse` command serves the Mac app.
 
-Run `fireshark --version` to identify a release. See [monitoring](../../docs/monitoring.md) for opt-in recording and the [user guide](../../docs/stakeholders/user.md) for process history and offline cases.
+Run `fireshark --version` to identify a release. See [monitoring](../../docs/monitoring.md) for opt-in recording and the [user guide](../../docs/guides/analysis.md) for process history and offline cases.
 
 ## Commands
 
@@ -24,7 +24,7 @@ Extract TLS certificate information using TShark with `fireshark certificates ca
 
 ### `index`
 
-[Build, verify and query indexes](../../docs/stakeholders/user.md#index-large-captures) over multiple captures. `index detail` seeks directly to a frame. `index audit` pages findings.
+[Build, verify and query indexes](../../docs/guides/analysis.md#index-large-captures) over multiple captures. `index detail` seeks directly to a frame. `index audit` pages findings.
 
 ### `summary`
 
@@ -75,7 +75,7 @@ fireshark stats capture.pcap --json --json-version 1
 
 The default stats JSON schema is 2. `stream_count` and `skipped_frames`
 are nullable. Version 1 reproduces the unversioned format with zero
-placeholders. See [Reading stats JSON](../../docs/stakeholders/user.md#reading-stats-json)
+placeholders. See [Reading stats JSON](../../docs/guides/analysis.md#reading-stats-json)
 for the migration steps and examples.
 
 ### `issues`
@@ -107,11 +107,11 @@ Available profiles: `security`, `dns`, `quality`. Omitting `--profile` runs all 
 
 ### `history`
 
-Query [process and app history](../../docs/stakeholders/user.md#investigate-a-process-on-macos) with `fireshark history trace.pcapng --process TraceHelper --json`.
+Query [process and app history](../../docs/guides/analysis.md#investigate-a-process-on-macos) with `fireshark history trace.pcapng --process TraceHelper --json`.
 
 ### `services`
 
-List connections and their DNS lookups [by service](../../docs/stakeholders/user.md#group-a-capture-by-service), and show which of them failed.
+List connections and their DNS lookups [by service](../../docs/guides/analysis.md#group-a-capture-by-service), and show which of them failed.
 
 ```bash
 fireshark services capture.pcap
@@ -121,7 +121,7 @@ fireshark services capture.pcapng --by app --json
 
 ### `changes`
 
-Show what each app does differently [in the second of two recordings](../../docs/stakeholders/user.md#see-what-changed-between-two-recordings).
+Show what each app does differently [in the second of two recordings](../../docs/guides/analysis.md#see-what-changed-between-two-recordings).
 
 ```bash
 fireshark changes before.pcapng after.pcapng
@@ -130,7 +130,7 @@ fireshark changes before.pcapng after.pcapng --app Zoom --json
 
 ### `case`
 
-Save metadata, queries and findings to a new manifest. Keep the original capture alongside it for [verification](../../docs/stakeholders/user.md#export-and-verify-an-offline-case).
+Save metadata, queries and findings to a new manifest. Keep the original capture alongside it for [verification](../../docs/guides/case-handoff.md#export-and-verify-an-offline-case).
 
 ```bash
 fireshark case export capture.pcap case.json --profile security --filter tcp

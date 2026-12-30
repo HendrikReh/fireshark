@@ -44,7 +44,7 @@ protocol.
 
 ## Preserve unavailable values
 
-- For [stats](../stakeholders/user.md#reading-stats-json), keep a measured
+- For [stats](../guides/analysis.md#reading-stats-json), keep a measured
   zero numeric. TShark supplies neither the native stream count nor the
   number of frames the native decoder skipped. Schema 2 emits null for
   both. A legacy zero can be a placeholder. If the original backend is
@@ -76,7 +76,7 @@ frames for `tls`. Replay preserves that result. A fresh export with the
 current decoder matches 15 frames. Keep the old case and export a separate
 one for the new analysis. The v1.0.3 verifier cannot verify the newer rules.
 
-An [index](../stakeholders/user.md#index-large-captures) keeps the facts
+An [index](../guides/analysis.md#index-large-captures) keeps the facts
 computed when it was built. Rebuild to search for newly decoded names or
 when version 1 cannot establish the history needed for detail. Version 2
 records a replay marker per frame and skips empty TCP acknowledgements

@@ -1,5 +1,7 @@
 # Stream Tracker Implementation Plan
 
+> **Superseded 2026-03-17 plan.** For current behavior see the [system architecture](../architecture/system.md) and [contribution guide](../development/contributing.md).
+
 > **For agentic workers:** REQUIRED: Use superpowers:subagent-driven-development (if subagents available) or superpowers:executing-plans to implement this plan. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Add TCP/UDP conversation tracking to fireshark with stream identity, metadata, CLI follow command, MCP stream tools, and filter fields.

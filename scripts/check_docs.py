@@ -13,8 +13,11 @@ BIN = ROOT / os.environ.get("CARGO_TARGET_DIR", "target") / "debug"
 CLI = BIN / "fireshark"
 MCP = BIN / "fireshark-mcp"
 PARITY = "docs/references/feature-parity.md"
-USER = "docs/stakeholders/user.md"
-DEVELOPER = "docs/stakeholders/developer.md"
+USER = "docs/guides/analysis.md"
+HANDOFF = "docs/guides/case-handoff.md"
+TUTORIAL = "docs/tutorials/first-investigation.md"
+FILTERS = "docs/reference/display-filters.md"
+DEVELOPER = "docs/development/contributing.md"
 FIELDS = "crates/fireshark-filter/src/fields.rs"
 
 
@@ -86,14 +89,14 @@ def check_inventory(docs, current):
         if start is None:
             errors.append(f"{path}:1: missing {heading}")
             return
-        if heading.startswith("### "):
+        if path == PARITY:
             label = f"{heading} ({len(expected)} {owner})"
             if lines[start] != label:
                 errors.append(f"{path}:{start + 1}: expected {label}")
         seen = set()
         for number, line in enumerate(lines[start + 1:], start + 2):
             # The field tables span several subsections of Display Filters.
-            if line.startswith("## " if path == USER else "#"):
+            if line.startswith("## " if path == FILTERS else "#"):
                 break
             if not line.startswith("|") or "| protocol |" in line:
                 continue
@@ -109,7 +112,7 @@ def check_inventory(docs, current):
 
     compare(PARITY, "### CLI", 1, current["commands"], "commands")
     compare(PARITY, "### MCP", 2, current["tools"], "tools")
-    compare(USER, "#### Supported Fields", 1, current["fields"], "fields")
+    compare(FILTERS, "### Supported Fields", 1, current["fields"], "fields")
 
     path = "crates/README.md"
     graph = current["crates"]
@@ -270,7 +273,8 @@ def check_examples(docs):
         (DEVELOPER, "dns.answer"): "## 6. How to Add a New Filter Field",
         (DEVELOPER, "typed comparison"): "## 6. How to Add a New Filter Field",
         (USER, "dns.answer"): "### DNS A Record Queries",
-        (USER, "case verify"): "### Export and verify an offline case",
+        (HANDOFF, "case verify"): "# Export and verify an offline case",
+        (TUTORIAL, "Trace history"): "## Identify the process",
     }
     for path, lines in docs.items():
         for number, line, checked in markdown(lines):
@@ -280,6 +284,12 @@ def check_examples(docs):
                 args = example_args(line)
                 output = run(CLI, *args)
                 count += 1
+                if path == TUTORIAL and args[0] == "history":
+                    rows = json.loads(output)["connections"]
+                    if (len(rows) != 1 or rows[0]["frame_numbers"] != [3, 5, 6]
+                            or rows[0]["outcome"] != "reset_observed"):
+                        raise ValueError("expected the Trace reset on frames 3, 5 and 6")
+                    expected.pop((path, "Trace history"), None)
                 if args[0] == "case":
                     if not json.loads(output)["verified"]:
                         raise ValueError("case did not verify")
