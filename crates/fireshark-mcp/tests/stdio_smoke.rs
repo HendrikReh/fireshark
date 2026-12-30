@@ -11,10 +11,15 @@ fn request(name: &'static str, args: serde_json::Value) -> CallToolRequestParams
 #[tokio::test]
 async fn discovery_and_legacy_handshakes_identify_fireshark() {
     use rmcp::{
-        model::{ClientConfig, ProtocolVersion},
+        model::{ClientConfig, DiscoverResult, InitializeResult, ProtocolVersion, ServerPeerInfo},
         service::{ClientLifecycleMode, ClientServiceExt},
     };
 
+    // Both lifecycle formats were captured from the tagged stdio server.
+    let responses: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../fixtures/contracts/v1.0.3/handshakes.json"
+    ))
+    .unwrap();
     for version in [
         ProtocolVersion::V_2025_03_26,
         ProtocolVersion::V_2025_11_25,
@@ -38,9 +43,24 @@ async fn discovery_and_legacy_handshakes_identify_fireshark() {
                 .await
                 .unwrap()
         };
+        let recorded = responses[version.to_string()].clone();
+        let released = if version == ProtocolVersion::V_2026_07_28 {
+            let discovery: DiscoverResult = serde_json::from_value(recorded).unwrap();
+            assert!(discovery.supported_versions.contains(&version));
+            ServerPeerInfo::from_discover_result(version.clone(), discovery)
+        } else {
+            serde_json::from_value::<InitializeResult>(recorded)
+                .unwrap()
+                .into()
+        };
         let peer = client.peer_info().unwrap();
+        assert_eq!(peer.protocol_version, released.protocol_version);
+        assert_eq!(peer.capabilities.tools, released.capabilities.tools);
         assert_eq!(peer.protocol_version, version);
         let info = peer.server_info.as_ref().unwrap();
+        let released_info = released.server_info.unwrap();
+        assert_eq!(released_info.version, "1.0.3");
+        assert_eq!(info.name, released_info.name);
         assert_eq!(info.name, "fireshark-mcp");
         assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
         assert!(peer.capabilities.tools.is_some());

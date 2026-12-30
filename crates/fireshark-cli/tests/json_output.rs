@@ -3,9 +3,69 @@ mod support;
 use assert_cmd::Command;
 use predicates::prelude::PredicateBooleanExt;
 use predicates::str::contains;
+use serde_json::Value;
 
 fn has_tshark() -> bool {
     fireshark_tshark::is_available()
+}
+
+#[test]
+fn filtered_summary_preserves_released_json_lines_and_frame_numbers() {
+    let result = Command::cargo_bin("fireshark")
+        .unwrap()
+        .args(["summary", "--json", "-f", "tls.sni"])
+        .arg(support::repo_root().join("fixtures/smoke/split-tls.pcapng"))
+        .assert()
+        .success();
+    let rows = |text: &str| {
+        text.lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let released = rows(include_str!(
+        "../../../fixtures/contracts/v1.0.3/summary.jsonl"
+    ));
+    let actual = rows(std::str::from_utf8(&result.get_output().stdout).unwrap());
+    assert_eq!(actual, released);
+    assert_eq!(
+        actual
+            .iter()
+            .map(|row| row["index"].as_u64().unwrap())
+            .collect::<Vec<_>>(),
+        [3, 8, 14]
+    );
+}
+
+#[test]
+fn quic_detail_adds_only_the_decoded_hello_to_the_released_frame() {
+    let result = Command::cargo_bin("fireshark")
+        .unwrap()
+        .args(["detail", "--json"])
+        .arg(support::repo_root().join("fixtures/smoke/quic.pcapng"))
+        .arg("12")
+        .assert()
+        .success();
+    let mut actual: Value = serde_json::from_slice(&result.get_output().stdout).unwrap();
+    let current: Value = serde_json::from_str(include_str!(
+        "../../../fixtures/contracts/current/detail.json"
+    ))
+    .unwrap();
+    let released: Value = serde_json::from_str(include_str!(
+        "../../../fixtures/contracts/v1.0.3/detail.json"
+    ))
+    .unwrap();
+    assert_eq!(actual, current);
+    let hello = actual["layers"].as_array_mut().unwrap().pop().unwrap();
+    assert_eq!(hello["name"], "TLS");
+    // CLI detail contains presentation fields. MCP has the typed nullable field.
+    assert!(
+        !hello["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|field| field["name"] == "Record version")
+    );
+    assert_eq!(actual, released);
 }
 
 #[test]
@@ -188,8 +248,11 @@ fn summary_json_with_tshark_backend() {
             .unwrap_or_else(|e| panic!("invalid JSON line: {e}\nline: {line}"));
         assert!(value.get("index").is_some());
         assert!(value.get("protocol").is_some());
-        // tshark backend should have null stream_id
-        assert!(value["stream_id"].is_null());
+        // The adapter omits native frame metadata but explicitly marks
+        // unavailable stream identity and issue status.
+        assert!(value.get("frame").is_none());
+        assert_eq!(value.get("stream_id"), Some(&Value::Null));
+        assert_eq!(value.get("has_issues"), Some(&Value::Null));
     }
 }
 

@@ -1,0 +1,193 @@
+{
+  "index": 12,
+  "frame": {
+    "source": "quic.pcapng",
+    "frame_number": 12,
+    "section_id": 0,
+    "interface_id": 0,
+    "interface_name": "en0",
+    "link_type": 1,
+    "process": {
+      "status": "missing"
+    },
+    "effective_process": {
+      "status": "missing"
+    },
+    "direction": "unknown",
+    "flow_id": null,
+    "service_class": null,
+    "metadata_flags": null,
+    "trace_tag": null,
+    "record_offset": 10156,
+    "captured_len": 1242,
+    "original_len": 1242,
+    "timestamp_ticks": "1800000000013000",
+    "timestamp_resolution": 6,
+    "timestamp_offset_seconds": 0
+  },
+  "timestamp": "2027-01-15T08:00:00.013Z",
+  "protocol": "QUIC",
+  "source": "192.0.2.10:50003",
+  "destination": "198.51.100.30:443",
+  "length": 1242,
+  "original_length": 1242,
+  "stream_id": 3,
+  "layers": [
+    {
+      "name": "Ethernet",
+      "offset": 0,
+      "length": 14,
+      "fields": [
+        {
+          "name": "Destination",
+          "values": [
+            "02:00:00:00:00:02"
+          ]
+        },
+        {
+          "name": "Source",
+          "values": [
+            "02:00:00:00:00:01"
+          ]
+        },
+        {
+          "name": "EtherType",
+          "values": [
+            "IPv4 (0x0800)"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "IPv4",
+      "offset": 14,
+      "length": 20,
+      "fields": [
+        {
+          "name": "Source",
+          "values": [
+            "192.0.2.10"
+          ]
+        },
+        {
+          "name": "Destination",
+          "values": [
+            "198.51.100.30"
+          ]
+        },
+        {
+          "name": "Protocol",
+          "values": [
+            "UDP (17)"
+          ]
+        },
+        {
+          "name": "TTL",
+          "values": [
+            "64"
+          ]
+        },
+        {
+          "name": "Identification",
+          "values": [
+            "0x0001"
+          ]
+        },
+        {
+          "name": "Don't fragment",
+          "values": [
+            "No"
+          ]
+        },
+        {
+          "name": "More fragments",
+          "values": [
+            "No"
+          ]
+        },
+        {
+          "name": "Fragment offset",
+          "values": [
+            "0"
+          ]
+        },
+        {
+          "name": "DSCP",
+          "values": [
+            "0"
+          ]
+        },
+        {
+          "name": "ECN",
+          "values": [
+            "0"
+          ]
+        },
+        {
+          "name": "Header checksum",
+          "values": [
+            "0x89c4"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "UDP",
+      "offset": 34,
+      "length": 8,
+      "fields": [
+        {
+          "name": "Source port",
+          "values": [
+            "50003"
+          ]
+        },
+        {
+          "name": "Destination port",
+          "values": [
+            "443"
+          ]
+        },
+        {
+          "name": "Length",
+          "values": [
+            "1208 bytes"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "QUIC",
+      "offset": 42,
+      "length": 1200,
+      "fields": [
+        {
+          "name": "Packet type",
+          "values": [
+            "initial"
+          ]
+        },
+        {
+          "name": "Version",
+          "values": [
+            "0x00000001"
+          ]
+        },
+        {
+          "name": "Destination ID",
+          "values": [
+            "5300530053005300"
+          ]
+        },
+        {
+          "name": "Source ID",
+          "values": [
+            ""
+          ]
+        }
+      ]
+    }
+  ],
+  "issues": [],
+  "bytes": "0200000000020200000000010800450004cc00010000401189c4c000020ac633641ec35301bb04b88409cb000000010853005300530053000000449e7f6595202b3464545d3b26baef9c1c2f160e99d3b6866e99da5ac1f232e7fd78f5620f91122477973c4167476bc54acdb098dd74655df43521769be870a23d2599492ac6f8a91d745b3bafa7e39d7f98b81aa8df1b526f2d4e0c20d95230dfd57496980e4c6bc04c265fd78d8ddae7dc974b872f918988656e63bdb810f714c4579f851c3b06fdf7fe993a71380d2d5a6b240e6afa7407718a226f11f4c368f66519bdb40793a529dc8916c7c80624f80fe39d15afd002babdfc67cbead3a76219992556cbb33e6d55e61b5bf7ee5cafc5608f04eda9968daa7683ec81f2252f3904fbe9e47c0790e514db623fc8067478cac48aa8f188ac3e7d8abd072fa69bd28e4d2daa1bf9a68a66ed5d156fd92c73e89f1b86846b55b3b65df83ffdd40778ba632255d30640a02287606c8c96e32efee40bc1007bfa191a40b9ac05bbe2505b94e3a011f58a128ae31bbd6c1f6a7bbd5a2c54bf8b9f0c53c559c0cb02192c00531b0c38a4202a799c5392a34b723ab70798f906082f1e710af81a86630e2a28ed4ab3c55cf49a1a0fcf87ed8b6899fd64d50fb7c8322f959cc07d3f89255d9dadc5636710ee7f9df0bc866c4f3af92de20d814371351e059e032ed88abb6c7d34e82e032c56092a64140a96f5cdc16c0be32980bd00742a5e8dceb2402ba4a3084885f4736472a79213d73ffc806bfe6ba002633e6c7ee899e44777f7b3cb5f6ff4de7d89390398404bf481227eb8ad307d6346f1d369e1c246d44705d64d130dfcbade21bf183f2138e874220997aba5dd8986a0d625c9d689c19bde2fc783f975c66b3f4f9c2b21ddcfbdac219318328c5e29d5132832331ceec27409f22eb322362f79dc4d94888b65de57b9e83d9ad940fc2add7278e58af03fbab7c95cc55b53f7aad1e249e33a811811cb9149f2595de582067dc3262aef6c61a41289e12e53fb0eb0f5fc2b857515eb1896dc1b31a794d0faed1f2ada393fff3e974a2a48386c2d06605f4fca2c345a524df2047696e1fbc89c7a6bde18f9cf7543fd0b24c97e6cf44097c420a9f3cf01b7490f7b30143567aec693213e28757b9ef5b7402f81b800a6996b15d13a49b94fa8a826a7fe34280bc3b03d51db1c43ef21f5d4e29f229fb56b7aa352e97b2fe146f0310faafa6b2d309d0649cb649e668af33e7be5464177b89716cd6dc211c4e1e2504751f3f901ae899924cf249ed5b4c3fa0b0b23137ba81714e3e2e0e4bade7b2a5c5eae243f83f87c514297f09a93346cfc4441a8447a2ae1d79b2cc8532876cb21b559128e249382daf1c042d9fc264edf6a7ceec67d2bca41621f366de3e06c1175540900893753d211dc6187f62d8e5190cf343646f0f4bf75442f79017d4b64ec226ac3da8886fa5531af05555047fb3330e9aba79a60e208da78b606959a6c704de2aec8da9c5bc2ec9424238e886cb4b66bfc3e589ad4ec807c5983977868767d07124366bf102466cb16f92a949c19d135fd23063f4f947badbc55693e43b5b0307ea2db00f8de7e22a4fbc75262efb99c46400f5f44cec1929d49fdccbf6102ca773e1ad0df8743b8bce56d462db42bea77703dfa543dcacfc1ac4f051b538c3fc5612e44189cc2cdc852e40aca2a8c8a5fbaadb5fc58458cd361f2e21541c643c41497e1dde6"
+}

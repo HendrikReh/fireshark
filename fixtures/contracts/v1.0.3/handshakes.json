@@ -1,0 +1,46 @@
+{
+  "2025-03-26": {
+    "protocolVersion": "2025-03-26",
+    "capabilities": {
+      "tools": {}
+    },
+    "serverInfo": {
+      "name": "fireshark-mcp",
+      "version": "1.0.3"
+    },
+    "instructions": "Offline analysis with optional monitoring restricted to a server-supplied grant."
+  },
+  "2025-11-25": {
+    "protocolVersion": "2025-11-25",
+    "capabilities": {
+      "tools": {}
+    },
+    "serverInfo": {
+      "name": "fireshark-mcp",
+      "version": "1.0.3"
+    },
+    "instructions": "Offline analysis with optional monitoring restricted to a server-supplied grant."
+  },
+  "2026-07-28": {
+    "resultType": "complete",
+    "supportedVersions": [
+      "2024-11-05",
+      "2025-03-26",
+      "2025-06-18",
+      "2025-11-25",
+      "2026-07-28"
+    ],
+    "capabilities": {
+      "tools": {}
+    },
+    "instructions": "Offline analysis with optional monitoring restricted to a server-supplied grant.",
+    "ttlMs": 0,
+    "cacheScope": "private",
+    "_meta": {
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "fireshark-mcp",
+        "version": "1.0.3"
+      }
+    }
+  }
+}

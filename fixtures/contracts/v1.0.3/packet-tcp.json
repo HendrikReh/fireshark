@@ -1,0 +1,117 @@
+{
+  "destination": "198.51.100.20:443",
+  "frame": {
+    "captured_len": 217,
+    "direction": "unknown",
+    "effective_process": {
+      "status": "missing"
+    },
+    "flow_id": null,
+    "frame_number": 3,
+    "interface_id": 0,
+    "interface_name": "en0",
+    "link_type": 1,
+    "metadata_flags": null,
+    "original_len": 217,
+    "process": {
+      "status": "missing"
+    },
+    "record_offset": 1648,
+    "section_id": 0,
+    "service_class": null,
+    "source": "split-tls.pcapng",
+    "timestamp_offset_seconds": 0,
+    "timestamp_resolution": 6,
+    "timestamp_ticks": "3",
+    "trace_tag": null
+  },
+  "has_issues": false,
+  "hello_part": "end",
+  "index": 2,
+  "issues": [],
+  "layers": [
+    {
+      "destination": "02:00:00:00:00:01",
+      "ether_type": 2048,
+      "source": "02:00:00:00:00:02",
+      "type": "Ethernet"
+    },
+    {
+      "destination": "198.51.100.20",
+      "dont_fragment": true,
+      "dscp": 0,
+      "ecn": 0,
+      "fragment_offset": 0,
+      "header_checksum": 19930,
+      "identification": 1,
+      "more_fragments": false,
+      "protocol": 6,
+      "source": "192.0.2.10",
+      "ttl": 64,
+      "type": "IPv4"
+    },
+    {
+      "ack": 1,
+      "data_offset": 5,
+      "destination_port": 443,
+      "flags": {
+        "ack": true,
+        "cwr": false,
+        "ece": false,
+        "fin": false,
+        "psh": true,
+        "rst": false,
+        "syn": false,
+        "urg": false
+      },
+      "seq": 2401,
+      "source_port": 50001,
+      "type": "TCP",
+      "urgent_pointer": null,
+      "window": 65535
+    },
+    {
+      "alpn": [
+        "h2"
+      ],
+      "cipher_suites": [
+        {
+          "id": 4865,
+          "name": "TLS_AES_128_GCM_SHA256"
+        },
+        {
+          "id": 4866,
+          "name": "TLS_AES_256_GCM_SHA384"
+        }
+      ],
+      "client_version": 771,
+      "compression_methods": [
+        0
+      ],
+      "key_share_groups": [
+        {
+          "id": 4588,
+          "name": "Unknown"
+        },
+        {
+          "id": 29,
+          "name": "x25519"
+        }
+      ],
+      "record_version": 769,
+      "signature_algorithms": [],
+      "sni": "in-order.example",
+      "supported_versions": [
+        772,
+        771
+      ],
+      "type": "TlsClientHello"
+    }
+  ],
+  "length": 217,
+  "original_len": 217,
+  "protocol": "TLS",
+  "source": "192.0.2.10:50001",
+  "stream_id": 0,
+  "timestamp": "1970-01-01T00:00:00.000Z"
+}
