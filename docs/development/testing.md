@@ -299,7 +299,7 @@ cargo metadata --locked --no-deps --format-version 1 --manifest-path fuzz/Cargo.
 
 Listing tests does not execute them. Some optional TShark tests return early and can appear as passes. Check the [required job](ci.md#required-tshark-comparisons) for the TShark version and actual comparisons. Scheduled replay reports each declared [fuzz binary](../../fuzz/Cargo.toml) separately.
 
-The [index study](../benchmarks/index.md) and [monitor benchmarks](../benchmarks/monitor.md) record measured runs. The offline recording-cost benchmark is ignored by ordinary workspace runs. The [invariant tests](../../crates/fireshark-backend/tests/invariants.rs) run routinely with deterministic seeds.
+The [offline baseline](../benchmarks/offline.md) covers decoding, filters, import, paging, detail and comparison. The documentation checks recompute its statistics and verify corpus identity. Run the timed workloads separately on a quiet Mac. See also the [original index study](../benchmarks/index.md) and [monitor benchmarks](../benchmarks/monitor.md). The offline recording-cost benchmark is ignored by ordinary workspace runs. The [invariant tests](../../crates/fireshark-backend/tests/invariants.rs) run routinely with deterministic seeds.
 
 ---
 
