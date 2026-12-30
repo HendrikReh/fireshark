@@ -41,6 +41,12 @@ jobs:
       - name: Test the workspace without TShark
         run: cargo test --locked --workspace -- --show-output
 
+      - name: Check documentation links, inventories and offline examples
+        run: |
+          cargo build --locked --offline -p fireshark-cli -p fireshark-mcp
+          python3 -B scripts/test_check_docs.py
+          python3 -B scripts/check_docs.py
+
       - name: Test macOS app signing and notarization with mocks
         run: python3 -B scripts/test_macos_release.py
 
