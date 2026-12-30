@@ -24,7 +24,7 @@ use fireshark_dissectors::CaptureDecoder;
 use fireshark_file::{CaptureError, CaptureReader};
 use serde::{Deserialize, Serialize};
 
-use crate::reread::{HELLO_LOOKBACK, decode_again};
+use crate::reread::{HELLO_LOOKBACK, Replay, RereadError, decode_again};
 use crate::services::Services;
 use crate::{FrameReference, TextSearch, describe};
 
@@ -43,6 +43,8 @@ pub enum BrowseError {
     NoPacket(u32),
     #[error("the capture file has changed since it was opened")]
     Changed,
+    #[error("packet detail unavailable: incomplete context for the TLS hello")]
+    IncompleteContext,
 }
 
 /// How far opening has come.
@@ -157,6 +159,7 @@ struct Row {
     entry: u32,
     header: u8,
     issues: bool,
+    replay: Replay,
 }
 
 pub struct Browser {
@@ -273,6 +276,7 @@ impl Browser {
                 entry: entries.observe(&decoded) as u32,
                 header,
                 issues: !decoded.packet().issues().is_empty(),
+                replay: Replay::of(decoded.packet()),
             };
             *protocols.entry(row.protocol).or_default() += 1;
             overview.issues += usize::from(row.issues);
@@ -425,16 +429,23 @@ impl Browser {
         let at = self.at(number).ok_or(BrowseError::NoPacket(number))?;
         let row = &self.rows[at];
         let frame = self.read(row)?;
-        let packet = decode_again(&frame, || {
+        let packet = decode_again(&frame, Some(row.replay), |decoder| {
             let same = self.rows[..at]
                 .iter()
                 .rev()
-                .filter(|earlier| earlier.stream == row.stream);
-            let mut earlier: Vec<_> = same.take(HELLO_LOOKBACK).collect();
-            earlier.reverse();
-            earlier.into_iter().map(|row| self.read(row)).collect()
+                .filter(|earlier| earlier.stream == row.stream && earlier.replay != Replay::Ignore);
+            let earlier: Vec<_> = same.take(HELLO_LOOKBACK).collect();
+            for row in earlier.into_iter().rev() {
+                decoder
+                    .decode(&self.read(row)?)
+                    .map_err(|_| BrowseError::Changed)?;
+            }
+            Ok::<_, BrowseError>(())
         })?
-        .map_err(|_| BrowseError::Changed)?;
+        .map_err(|error| match error {
+            RereadError::Decode => BrowseError::Changed,
+            RereadError::Incomplete => BrowseError::IncompleteContext,
+        })?;
         let stream = (row.stream != NONE).then_some(row.stream);
         Ok(DecodedFrame::new(frame, packet).with_stream_id(stream))
     }
