@@ -66,6 +66,16 @@ class LinkTests(unittest.TestCase):
 
 
 class ExampleTests(unittest.TestCase):
+    def test_raw_pointer_example_must_include_both_frames(self):
+        lines = ["```sh docs-check",
+                 "fireshark summary fixtures/smoke/icmp-details.pcap "
+                 "-f 'tcp.urgent_pointer.raw == 5' --json",
+                 "```"]
+        with patch("check_docs.run", return_value='{"index":23}'):
+            _, errors = docs.check_examples({docs.FILTERS: lines})
+        self.assertIn(f"{docs.FILTERS}:2: expected tcp.urgent_pointer.raw on frames [23, 24]",
+                      errors)
+
     def test_tutorial_must_isolate_the_observed_reset(self):
         lines = ["```sh docs-check",
                  "fireshark history fixtures/smoke/apple-history.pcapng --json",

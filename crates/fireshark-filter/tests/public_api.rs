@@ -143,13 +143,49 @@ fn filters_saved_by_older_versions_keep_their_meaning() {
     let decoded = syn();
     // They saved these fields although they did not know them.
     for text in ["tcp.flags == 2", "tcp.flags", "tcp.urgent_pointer == 0"] {
-        assert!(matches(&compile(text).unwrap(), &decoded), "{text}");
+        let released = fireshark_filter::compile_v1_0_3(text).unwrap();
+        assert!(matches(&released, &decoded), "{text}");
         let old = compile_v1_0_2(text).unwrap();
         assert!(!matches(&old, &decoded), "{text}");
     }
+    check(&[
+        ("tcp.urgent_pointer == 0", false),
+        ("tcp.urgent_pointer.raw == 0", true),
+    ]);
     let text = "not (tcp.flags or dns) and tcp.flags.syn and tcp.port == 443";
     assert!(!matches(&compile(text).unwrap(), &decoded));
     assert!(matches(&compile_v1_0_2(text).unwrap(), &decoded));
+}
+
+#[test]
+fn pointer_presence_comparisons_and_masks_use_the_saved_interpretation() {
+    let syn = syn();
+    for text in [
+        "tcp.urgent_pointer",
+        "tcp.urgent_pointer == 0",
+        "tcp.urgent_pointer != 1",
+        "tcp.urgent_pointer in {0, 7}",
+        "tcp.urgent_pointer & 0xFF == 0",
+    ] {
+        let current = compile_known(text).unwrap();
+        let old = fireshark_filter::compile_v1_0_3(text).unwrap();
+        assert!(!matches(&current, &syn), "{text}");
+        assert!(matches(&old, &syn), "{text}");
+        assert_eq!(fireshark_filter::required_field_version(&current), Some(1));
+        let raw = text.replace("tcp.urgent_pointer", "tcp.urgent_pointer.raw");
+        assert!(matches(&compile_known(&raw).unwrap(), &syn), "{raw}");
+        assert!(
+            !matches(&fireshark_filter::compile_v1_0_3(&raw).unwrap(), &syn),
+            "{raw}"
+        );
+    }
+    let nested = compile_known("tcp and not tcp.urgent_pointer").unwrap();
+    assert!(matches(&nested, &syn));
+    assert_eq!(fireshark_filter::required_field_version(&nested), Some(1));
+    assert_eq!(
+        fireshark_filter::required_field_version(&compile_known("tcp.flags").unwrap()),
+        None
+    );
 }
 
 #[test]

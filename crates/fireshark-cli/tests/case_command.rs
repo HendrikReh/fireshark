@@ -277,6 +277,54 @@ fn replay_accepts_cases_that_reported_split_hellos_as_truncated() {
     verify(&current).success();
 }
 
+#[test]
+fn urgent_pointer_cases_distinguish_recorded_bits_from_the_urg_flag() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = support::repo_root().join("fixtures/smoke/icmp-details.pcap");
+    let file = dir.path().join("case.json");
+    let export = |field: &str| {
+        let output = dir.path().join(field);
+        case()
+            .arg("export")
+            .arg(&source)
+            .arg(&output)
+            .args(["--filter", &format!("{field} == 5")])
+            .assert()
+            .success();
+        serde_json::from_slice::<Value>(&fs::read(output).unwrap()).unwrap()
+    };
+    let verify = |manifest: &Value| {
+        fs::write(&file, serde_json::to_vec(manifest).unwrap()).unwrap();
+        case().arg("verify").arg(&source).arg(&file).assert()
+    };
+    let interpreted = export("tcp.urgent_pointer");
+    let raw = export("tcp.urgent_pointer.raw");
+    for (manifest, second) in [(&interpreted, false), (&raw, true)] {
+        assert_eq!(manifest["field_version"], 1);
+        assert_eq!(manifest["frames"][22]["matches_filter"], true);
+        assert_eq!(manifest["frames"][23]["matches_filter"], second);
+        verify(manifest).success();
+    }
+
+    let mut previous = raw.clone();
+    previous.as_object_mut().unwrap().remove("field_version");
+    // The raw spelling was unknown. Old cases cannot acquire new matches.
+    verify(&previous).failure();
+    previous["query"]["filter"] = "tcp.urgent_pointer == 5".into();
+    verify(&previous).success();
+    previous["rules_version"] = "native-audit-3".into();
+    verify(&previous).success();
+    previous["field_version"] = 1.into();
+    verify(&previous)
+        .failure()
+        .stderr(contains("unsupported case"));
+    let mut unknown = interpreted;
+    unknown["field_version"] = 99.into();
+    verify(&unknown)
+        .failure()
+        .stderr(contains("unsupported case"));
+}
+
 /// The manifest was exported by the published v1.0.0.
 #[test]
 fn replay_accepts_cases_with_the_old_checksum_reports() {

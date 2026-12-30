@@ -55,7 +55,8 @@ the recipe's commands in the native job after the workspace tests.
   old target when moving material and link it to the new section.
 - Compare the [command and tool tables](../references/feature-parity.md#command-reference)
   with CLI help and MCP `tools/list`, the [field tables](../reference/display-filters.md#supported-fields)
-  with `KNOWN_FIELDS`, and the [crate graph](../../crates/README.md#dependency-layers)
+  with the [compiled field catalog](../../crates/fireshark-filter/examples/field_names.rs),
+  and the [crate graph](../../crates/README.md#dependency-layers)
   and [fuzz targets](../../fuzz/README.md#layout) with Cargo metadata. To inspect
   the generated names, run `python3 -B scripts/check_docs.py --inventory`.
 - Run shell examples whose opening fence says `sh docs-check` or

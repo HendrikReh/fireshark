@@ -71,6 +71,17 @@ accepts these producer combinations.
 | 2 | `native-audit-3` | 1.0.3 |
 | 2 | `native-audit-4` | Current workspace version |
 
+New cases that use either TCP urgent pointer field also record `field_version: 1`.
+This marker identifies the [filter interpretation](../reference/display-filters.md#supported-fields)
+independently of the schema and audit rules. The verifier rejects unsupported
+field versions. Older readers reject the extra property, so use a current reader
+for these cases. Other queries still omit the marker.
+
+In unmarked cases with `native-audit-3` or `native-audit-4`, `tcp.urgent_pointer`
+reads the recorded bits even when URG is clear. Earlier rule sets treated that
+field as unknown. All unmarked cases treat `tcp.urgent_pointer.raw` as unknown.
+An unknown field matches nothing, which also matters inside a negation.
+
 The [released case](../../fixtures/smoke/quic-v1.0.3.json) matches zero
 frames for `tls`. Replay preserves that result. A fresh export with the
 current decoder matches 15 frames. Keep the old case and export a separate
