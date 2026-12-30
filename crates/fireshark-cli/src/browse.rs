@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use crate::detail::detail_json;
 use crate::json::PacketJson;
+use crate::viewer::{Capability, Wire};
 
 const MAX_ROWS: usize = 1_000;
 
@@ -44,21 +45,25 @@ enum Request {
     Detail(u32),
 }
 
-pub fn run(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
+pub fn run(path: &Path, viewer: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let wire = Wire::negotiate(viewer, Capability::Browse)?;
     let mut browser = Browser::open(path, |progress| {
-        outln!("{}", json!({ "progress": progress }));
-        Ok(())
+        wire.reply(&json!({ "progress": progress }))
     })?;
-    outln!("{}", json!({ "overview": browser.overview() }));
+    wire.reply(&json!({ "overview": browser.overview() }))?;
     for line in std::io::stdin().lock().lines() {
-        let reply = answer(&mut browser, &line?)
+        let reply = answer(&mut browser, &line?, wire)
             .unwrap_or_else(|error| json!({ "error": error.to_string() }));
-        outln!("{reply}");
+        wire.reply(&reply)?;
     }
     Ok(())
 }
 
-fn answer(browser: &mut Browser, line: &str) -> Result<Value, Box<dyn std::error::Error>> {
+fn answer(
+    browser: &mut Browser,
+    line: &str,
+    wire: Wire,
+) -> Result<Value, Box<dyn std::error::Error>> {
     Ok(match serde_json::from_str(line)? {
         Request::Find(query) => json!({ "found": browser.find(&query) }),
         Request::Rows { offset, limit } => {
@@ -78,7 +83,7 @@ fn answer(browser: &mut Browser, line: &str) -> Result<Value, Box<dyn std::error
         } => json!({ "entries": browser.entries(group, offset, limit.min(MAX_ROWS)) }),
         Request::Detail(number) => {
             let packet = browser.decode(number)?;
-            json!({ "detail": detail_json(&packet, number as usize) })
+            json!({ "detail": detail_json(&packet, number as usize, wire) })
         }
     })
 }
