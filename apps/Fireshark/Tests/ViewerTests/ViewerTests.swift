@@ -444,7 +444,7 @@ private func longCapture(_ times: Int) throws -> URL {
     defer { try? FileManager.default.removeItem(at: script) }
     try """
         #!/bin/sh
-        case "$3" in */minimal.pcap) exec sleep 60 ;; esac
+        case "$4" in */minimal.pcap) exec sleep 60 ;; esac
         exec '\(cli.path)' "$@"
         """.write(to: script, atomically: true, encoding: .utf8)
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)

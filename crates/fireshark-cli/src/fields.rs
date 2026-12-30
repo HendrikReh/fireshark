@@ -11,6 +11,7 @@ use fireshark_core::{
     dns_qtype_name, dns_rcode_name, format_mac, named_group_name, sig_alg_name, tls_version_name,
     wifi_frame_name,
 };
+use fireshark_filter::catalog::FieldId;
 use serde::Serialize;
 
 use crate::render::{ether_type_name, icmp_type_name, ip_protocol_name};
@@ -18,12 +19,27 @@ use crate::render::{ether_type_name, icmp_type_name, ip_protocol_name};
 /// One labeled field. Lists such as cipher suites carry several values.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct Field {
+    /// Stable key for collapsed summaries, included only in viewer replies.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<&'static str>,
     pub name: &'static str,
     pub values: Vec<String>,
 }
 
+impl Field {
+    fn identified(mut self, id: &'static str) -> Self {
+        self.id = Some(id);
+        self
+    }
+
+    fn catalog(self, id: FieldId) -> Self {
+        self.identified(id.definition().name)
+    }
+}
+
 fn field(name: &'static str, value: impl ToString) -> Field {
     Field {
+        id: None,
         name,
         values: vec![value.to_string()],
     }
@@ -41,7 +57,11 @@ pub(crate) fn split_hello(packet: &Packet) -> Option<Field> {
 }
 
 fn list(name: &'static str, values: Vec<String>) -> Option<Field> {
-    (!values.is_empty()).then_some(Field { name, values })
+    (!values.is_empty()).then_some(Field {
+        id: None,
+        name,
+        values,
+    })
 }
 
 fn optional(name: &'static str, value: Option<impl ToString>) -> Option<Field> {
@@ -56,12 +76,33 @@ fn yes_no(value: bool) -> &'static str {
     if value { "Yes" } else { "No" }
 }
 
+/// Keep the traditional two-value summary for layers without an endpoint
+/// pair. The viewer can reorder the presentation without changing these slots.
+pub fn identify_fallback(layer: &Layer, fields: &mut [Field]) {
+    match layer {
+        Layer::Ethernet(_)
+        | Layer::Ipv4(_)
+        | Layer::Ipv6(_)
+        | Layer::Tcp(_)
+        | Layer::Udp(_)
+        | Layer::Arp(_) => return,
+        Layer::Wifi(wifi) if wifi.source.is_some() && wifi.destination.is_some() => return,
+        _ => {}
+    }
+    for (field, key) in fields
+        .iter_mut()
+        .zip(["viewer.primary", "viewer.secondary"])
+    {
+        field.id = Some(key);
+    }
+}
+
 pub fn layer_fields(layer: &Layer) -> Vec<Field> {
     match layer {
         Layer::Unknown => Vec::new(),
         Layer::Ethernet(l) => vec![
-            field("Destination", format_mac(l.destination)),
-            field("Source", format_mac(l.source)),
+            field("Destination", format_mac(l.destination)).identified("viewer.eth.dst"),
+            field("Source", format_mac(l.source)).identified("viewer.eth.src"),
             field(
                 "EtherType",
                 named(ether_type_name(l.ether_type), l.ether_type),
@@ -78,13 +119,13 @@ pub fn layer_fields(layer: &Layer) -> Vec<Field> {
                     other => format!("Unknown ({other})"),
                 },
             ),
-            field("Sender IP", l.sender_protocol_addr),
-            field("Target IP", l.target_protocol_addr),
+            field("Sender IP", l.sender_protocol_addr).catalog(FieldId::ArpSender),
+            field("Target IP", l.target_protocol_addr).catalog(FieldId::ArpTarget),
         ],
         Layer::Ipv4(l) => ipv4(l),
         Layer::Ipv6(l) => vec![
-            field("Source", l.source),
-            field("Destination", l.destination),
+            field("Source", l.source).catalog(FieldId::IpSrc),
+            field("Destination", l.destination).catalog(FieldId::IpDst),
             field(
                 "Next header",
                 format!("{} ({})", ip_protocol_name(l.next_header), l.next_header),
@@ -95,9 +136,9 @@ pub fn layer_fields(layer: &Layer) -> Vec<Field> {
         ],
         Layer::Tcp(l) => {
             let mut fields = vec![
-                field("Source port", l.source_port),
-                field("Destination port", l.destination_port),
-                field("Flags", tcp_flags(&l.flags)),
+                field("Source port", l.source_port).catalog(FieldId::TcpSrcPort),
+                field("Destination port", l.destination_port).catalog(FieldId::TcpDstPort),
+                field("Flags", tcp_flags(&l.flags)).catalog(FieldId::TcpFlags),
                 field("Sequence", l.seq),
                 field("Acknowledgment", l.ack),
                 field("Window", l.window),
@@ -112,8 +153,8 @@ pub fn layer_fields(layer: &Layer) -> Vec<Field> {
             fields
         }
         Layer::Udp(l) => vec![
-            field("Source port", l.source_port),
-            field("Destination port", l.destination_port),
+            field("Source port", l.source_port).catalog(FieldId::UdpSrcPort),
+            field("Destination port", l.destination_port).catalog(FieldId::UdpDstPort),
             field("Length", format!("{} bytes", l.length)),
         ],
         Layer::Icmp(l) => icmp(l),
@@ -193,8 +234,8 @@ fn wifi(l: &WifiLayer) -> Vec<Field> {
                 l.subtype
             ),
         )),
-        mac("Destination", l.destination),
-        mac("Source", l.source),
+        mac("Destination", l.destination).map(|f| f.catalog(FieldId::WifiDestination)),
+        mac("Source", l.source).map(|f| f.catalog(FieldId::WifiSource)),
         mac("BSSID", l.bssid),
         // The radios differ from the endpoints when an access point relays.
         mac(
@@ -205,7 +246,7 @@ fn wifi(l: &WifiLayer) -> Vec<Field> {
             "Transmitter",
             l.transmitter.filter(|_| l.transmitter != l.source),
         ),
-        list("Flags", flags),
+        list("Flags", flags).map(|f| f.identified("viewer.wlan.flags")),
         l.ether_type
             .map(|t| field("EtherType", named(ether_type_name(t), t))),
     ]
@@ -216,8 +257,8 @@ fn wifi(l: &WifiLayer) -> Vec<Field> {
 
 fn ipv4(l: &Ipv4Layer) -> Vec<Field> {
     vec![
-        field("Source", l.source),
-        field("Destination", l.destination),
+        field("Source", l.source).catalog(FieldId::IpSrc),
+        field("Destination", l.destination).catalog(FieldId::IpDst),
         field(
             "Protocol",
             format!("{} ({})", ip_protocol_name(l.protocol), l.protocol),

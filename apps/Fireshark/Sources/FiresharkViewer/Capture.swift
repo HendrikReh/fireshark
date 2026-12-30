@@ -46,6 +46,7 @@ struct Packet: Identifiable, Decodable, Sendable {
 
 struct PacketDetail: Decodable, Sendable {
     struct Field: Decodable, Sendable {
+        let id: String?
         let name: String
         let values: [String]
     }
@@ -62,14 +63,21 @@ struct PacketDetail: Decodable, Sendable {
 
         /// One line that stands in for the fields while the layer is collapsed.
         var summary: String {
-            func value(_ name: String) -> String? { fields.first { $0.name == name }?.values.first }
-            for (from, to) in [("Source", "Destination"), ("Source port", "Destination port"),
-                               ("Sender IP", "Target IP")] {
+            func value(_ id: String) -> String? { fields.first { $0.id == id }?.values.first }
+            let endpoints: [(String, String, String?)] = [
+                ("ip.src", "ip.dst", nil),
+                ("tcp.srcport", "tcp.dstport", "tcp.flags"),
+                ("udp.srcport", "udp.dstport", nil),
+                ("arp.spa", "arp.tpa", nil),
+                ("viewer.eth.src", "viewer.eth.dst", nil),
+                ("wlan.sa", "wlan.da", "viewer.wlan.flags")
+            ]
+            for (from, to, flags) in endpoints {
                 if let source = value(from), let destination = value(to) {
-                    return "\(source) → \(destination)" + (value("Flags").map { "  \($0)" } ?? "")
+                    return "\(source) → \(destination)" + (flags.flatMap(value).map { "  \($0)" } ?? "")
                 }
             }
-            return fields.prefix(2).compactMap(\.values.first).joined(separator: " · ")
+            return ["viewer.primary", "viewer.secondary"].compactMap(value).joined(separator: " · ")
         }
     }
     struct Issue: Decodable, Sendable {

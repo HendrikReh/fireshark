@@ -271,7 +271,9 @@ private func copy(_ file: URL, as name: String = "copy.pcapng") throws -> URL {
     try """
         #!/bin/sh
         set -eu
-        '\(cli.path)' changes --json -- '\(before.path)' '\(after.path)'
+        read -r offer
+        echo '{"protocol_version":1,"capability":"changes","result_version":1}'
+        printf '{"result_version":1,"result":%s}\\n' "$('\(cli.path)' changes --json -- '\(before.path)' '\(after.path)')"
         read -r request
         touch '\(received.path)'
         tries=0
@@ -280,9 +282,9 @@ private func copy(_ file: URL, as name: String = "copy.pcapng") throws -> URL {
             [ "$tries" -lt 500 ] || exit 1
             sleep 0.02
         done
-        echo '{"total_matches":0,"positions":[],"changes":[]}'
+        echo '{"result_version":1,"result":{"total_matches":0,"positions":[],"changes":[]}}'
         read -r request
-        echo '{"total_matches":1,"positions":[],"changes":[]}'
+        echo '{"result_version":1,"result":{"total_matches":1,"positions":[],"changes":[]}}'
         """.write(to: script, atomically: true, encoding: .utf8)
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
     let model = try await compared(using: script)

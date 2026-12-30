@@ -203,13 +203,14 @@ MCP client
 | `diff.rs` | Capture comparison: new/missing hosts, protocols, ports |
 | `search.rs` | Multi-criteria packet search (protocol, address, port, text, issues) |
 | `certificates.rs` | TLS certificate extraction via tshark |
+| `viewer.rs` | Private [viewer protocol](../references/compatibility.md#keep-the-viewer-and-decoder-together) shared by packet browsing and comparison |
 | `browse.rs` | Hidden `browse` command: one session per file for the Mac app, with JSON lines on standard input and output |
 | `hexdump.rs` | Color-coded hex dump using `LayerSpan` data |
 | `color.rs` | Protocol-to-ANSI-color mapping |
 
 See [workspace dependencies](../../crates/README.md#dependency-layers).
 
-Note: the CLI does **not** depend on `fireshark-mcp`. The audit command uses `AuditEngine` from `fireshark-backend`, and `browse` uses its `Browser`. A `Browser` reads the capture once and keeps one small row per packet, so searching and sorting need no second read. It reads and decodes the selected packet from the file again. For the services view, it passes each packet to the same `services::Services` as `fireshark services` and remembers the entry of the packet. It then arranges the entries of the current packet list and sends groups and entries in pages. For the changes view, the app runs `fireshark changes --json` as a second process. Each change names the first frame of its connections, and `browse` finds their packets by these numbers.
+Note: the CLI does **not** depend on `fireshark-mcp`. The audit command uses `AuditEngine` from `fireshark-backend`, and `browse` uses its `Browser`. A `Browser` reads the capture once and keeps one small row per packet, so searching and sorting need no second read. It reads and decodes the selected packet from the file again. For the services view, it passes each packet to the same `services::Services` as `fireshark services` and remembers the entry of the packet. It then arranges the entries of the current packet list and sends groups and entries in pages. For the changes view, the app runs `fireshark changes --json --interactive --viewer` as a second process. That helper retains a single comparison and answers page requests until the viewer closes it. Each change names the first frame of its connections, and `browse` finds their packets by these numbers.
 
 **Source:** `crates/fireshark-cli/src/main.rs`
 

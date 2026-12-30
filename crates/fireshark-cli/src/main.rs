@@ -25,6 +25,7 @@ mod search;
 mod services;
 mod stats;
 mod summary;
+mod viewer;
 
 use std::error::Error;
 use std::path::PathBuf;
@@ -65,7 +66,11 @@ enum Command {
     Case(case::CaseCommand),
     /// Keep a capture open and answer requests from the Mac app on standard input
     #[command(hide = true)]
-    Browse { path: PathBuf },
+    Browse {
+        #[arg(long, hide = true)]
+        viewer: bool,
+        path: PathBuf,
+    },
     /// List packets with color-coded protocol summary
     Summary {
         /// Path to a pcap or pcapng capture file
@@ -250,7 +255,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         Command::Services(args) => services::run(args)?,
         Command::Changes(args) => changes::run(args)?,
         Command::Case(command) => command.run()?,
-        Command::Browse { path } => browse::run(&path)?,
+        Command::Browse { path, viewer } => browse::run(&path, viewer)?,
         Command::Summary {
             path,
             filter,

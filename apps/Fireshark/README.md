@@ -112,6 +112,7 @@ Other notices tell you about problems with the file:
 - **Frames that could not be decoded** are counted but not listed. **Show Details** gives the reasons for the first 100. Frame numbers skip those frames.
 - **A damaged or incomplete file** shows the packets before the damage.
 - **A file that changed** since you opened it shows an error instead of the wrong packet. Click **Read File Again** to load it as it is now.
+- **If the viewer and decoder are incompatible,** reinstall the complete app. The viewer [checks the decoder](../../docs/references/compatibility.md#keep-the-viewer-and-decoder-together) whenever it starts a helper, including after a restart.
 - **If the helper stops,** Fireshark starts it again once and keeps your filters and selection. If it stops a second time, the list stays and you can click **Read File Again**.
 
 The process column shows a dash when the capture records no process and **Conflicting records** when it records more than one. Use the CLI for complete analysis, recording windows and verified exports.
