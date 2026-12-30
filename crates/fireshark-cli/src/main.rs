@@ -12,6 +12,7 @@ mod changes;
 mod color;
 mod detail;
 mod diff;
+mod field_list;
 mod fields;
 mod follow;
 mod hexdump;
@@ -49,6 +50,8 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// List native display filter fields, operators and protocol keywords
+    Fields(field_list::FieldsArgs),
     /// Replay a capture or record live traffic (experimental) within an explicit grant
     #[command(subcommand)]
     Monitor(monitor::Monitor),
@@ -249,6 +252,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let cli = Cli::parse();
 
     match cli.command {
+        Command::Fields(args) => field_list::run(args)?,
         Command::Monitor(action) => monitor::run(action)?,
         Command::Index(args) => index::run(args)?,
         Command::History(args) => history::run(args)?,

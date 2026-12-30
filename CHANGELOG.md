@@ -8,6 +8,8 @@ Versions that are missing here, such as 0.6 or 0.10, were never published. Their
 
 ### Added
 
+- Discover native filter fields, protocol keywords and operators without opening a capture. Use `fireshark fields [NAME] --json` or MCP `list_fields`. The [reference tables](docs/reference/display-filters.md) come from this same catalog.
+
 - The [typed field catalog](crates/fireshark-filter/src/catalog.rs) assigns permanent IDs and records field types, applicability and compatibility. Use `tcp.urgent_pointer.raw` to read the recorded bits. New filters see `tcp.urgent_pointer` only when URG is set. [Saved cases](docs/references/compatibility.md#verify-cases-and-rebuild-indexes) retain their original meaning.
 
 - `fireshark changes` and the MCP tool `list_changes` compare two recordings and show what each app does differently: new servers, servers that worked and now fail, much more data sent, and first unencrypted web requests. Each change names the packets that show it. `fireshark diff` stays as it is.

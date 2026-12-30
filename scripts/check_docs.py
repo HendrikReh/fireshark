@@ -41,7 +41,7 @@ def documents():
     return docs
 
 
-def inventory():
+def inventory(catalog):
     """Generate the sets afresh. Descriptions and grouping remain human-authored."""
     help_text = run(CLI, "--help").split("Commands:\n", 1)[-1].split("\n\n", 1)[0]
     commands = set(re.findall(r"^  ([a-z][\w-]*)\s", help_text, re.M)) - {"help"}
@@ -61,8 +61,7 @@ def inventory():
         raise ValueError("incomplete fireshark-mcp tools/list response")
     tools = {t["name"] for t in result["tools"]}
 
-    fields = run("cargo", "run", "--locked", "--offline", "--quiet", "-p",
-                 "fireshark-filter", "--example", "field_names", timeout=180).splitlines()
+    fields = [f["name"] for f in catalog["fields"]]
     if not fields or len(set(fields)) != len(fields) or not commands:
         raise ValueError("invalid field catalog or incomplete fireshark --help")
 
@@ -93,10 +92,9 @@ def check_inventory(docs, current):
                 errors.append(f"{path}:{start + 1}: expected {label}")
         seen = set()
         for number, line in enumerate(lines[start + 1:], start + 2):
-            # The field tables span several subsections of Display Filters.
-            if line.startswith("## " if path == FILTERS else "#"):
+            if line.startswith("#"):
                 break
-            if not line.startswith("|") or "| protocol |" in line:
+            if not line.startswith("|"):
                 continue
             cells = line.split("|")
             if len(cells) <= column:
@@ -265,6 +263,16 @@ def example_args(line):
     return tokens[1:]
 
 
+# Expected frame numbers distinguish a missing field from a negative comparison.
+TCP_FILTERS = {
+    "tcp.urgent_pointer == 5": [23],
+    "tcp.urgent_pointer.raw == 5": [23, 24],
+    "tcp.port == 51514 and tcp.port == 23": [23, 24, 25],
+    "tcp.port != 23": [],
+    "not (tcp.port == 23)": list(range(1, 23)),
+}
+
+
 def check_examples(docs):
     errors = []
     count = 0
@@ -272,8 +280,7 @@ def check_examples(docs):
         (DEVELOPER, "dns.answer"): "## 6. How to Add a New Filter Field",
         (DEVELOPER, "typed comparison"): "## 6. How to Add a New Filter Field",
         (USER, "dns.answer"): "### DNS A Record Queries",
-        (FILTERS, "tcp.urgent_pointer"): "### Supported Fields",
-        (FILTERS, "tcp.urgent_pointer.raw"): "### Supported Fields",
+        **{(FILTERS, query): "### Supported Fields" for query in TCP_FILTERS},
         (HANDOFF, "case verify"): "# Export and verify an offline case",
         (TUTORIAL, "Trace history"): "## Identify the process",
     }
@@ -296,15 +303,13 @@ def check_examples(docs):
                         raise ValueError("case did not verify")
                     expected.pop((path, "case verify"), None)
                 if args[:2] == ["summary", "fixtures/smoke/icmp-details.pcap"]:
-                    field = "tcp.urgent_pointer"
-                    if "tcp.urgent_pointer.raw == 5" in args:
-                        field += ".raw"
-                    elif "tcp.urgent_pointer == 5" not in args:
-                        raise ValueError("expected an urgent pointer comparison with 5")
-                    frames = [23, 24] if field.endswith(".raw") else [23]
+                    query = next((arg for arg in args if arg in TCP_FILTERS), None)
+                    if query is None or "--json" not in args:
+                        raise ValueError("expected a documented TCP comparison and --json")
+                    frames = TCP_FILTERS[query]
                     if [json.loads(row)["index"] for row in output.splitlines()] != frames:
-                        raise ValueError(f"expected {field} on frames {frames}")
-                    expected.pop((path, field), None)
+                        raise ValueError(f"expected {query} on frames {frames}")
+                    expected.pop((path, query), None)
                 elif args[:2] == ["summary", "fixtures/smoke/dns-records.pcap"]:
                     if 'dns.qtype == "A"' in args:
                         if output.strip():
@@ -326,14 +331,65 @@ def check_examples(docs):
     return count, errors
 
 
+def filter_tables(catalog):
+    """Render the checked-in reference from the same JSON available to readers."""
+    def code(names):
+        return ", ".join(f"`{name}`" for name in names)
+
+    def cell(text):
+        return text.replace("|", r"\|").replace("\n", " ")
+
+    protocols = ["| Expression | Matches |", "|---|---|"]
+    for protocol in sorted(catalog["protocols"], key=lambda p: p["keyword"]):
+        names = code([protocol["keyword"], *protocol["aliases"]])
+        protocols.append(f'| {names} | {cell(protocol["label"])} |')
+
+    fields = ["| Field | Type | Protocol | Values | Presence | Meaning |", "|---|---|---|---|---|---|"]
+    by_type = {}
+    for f in sorted(catalog["fields"], key=lambda f: f["name"]):
+        kind = f["value_type"]
+        if by_type.setdefault(kind, f["operators"]) != f["operators"]:
+            raise ValueError(f'{f["name"]} needs a separate operator row')
+        layers = code(f["protocols"]) or "any"
+        fields.append(f'| `{f["name"]}` | {kind} | {layers} | {f["multiplicity"]} | '
+                      f'{f["presence"]} | {cell(f["help"])} |')
+
+    operators = ["| Field type | Supported operators |", "|---|---|"]
+    for kind, symbols in sorted(by_type.items()):
+        operators.append(f"| {kind} | {code(symbols)} |")
+    return {"protocols": protocols, "operators": operators, "fields": fields}
+
+
+def sync_filter_tables(lines, catalog, *, write=False):
+    errors = []
+    for name, rows in filter_tables(catalog).items():
+        start, end = f"<!-- catalog {name} -->", f"<!-- end catalog {name} -->"
+        if lines.count(start) != 1 or lines.count(end) != 1 or lines.index(start) >= lines.index(end):
+            raise ValueError(f"{FILTERS}:1: missing or invalid markers for {name}")
+        first, last = lines.index(start) + 1, lines.index(end)
+        if write:
+            lines[first:last] = rows
+        elif lines[first:last] != rows:
+            errors.append(f"{FILTERS}:{first + 1}: stale {name} table. Run just docs-fields")
+    return errors
+
+
 def main():
-    current = inventory()
+    catalog = json.loads(run(CLI, "fields", "--json"))
+    if sys.argv[1:] == ["--write-fields"]:
+        path = ROOT / FILTERS
+        lines = path.read_text(encoding="utf-8").splitlines()
+        sync_filter_tables(lines, catalog, write=True)
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return 0
+    current = inventory(catalog)
     if sys.argv[1:] == ["--inventory"]:
         print(json.dumps(current, indent=2, sort_keys=True))
         return 0
     docs = documents()
     links, errors = check_links(ROOT, docs)
     errors.extend(check_inventory(docs, current))
+    errors.extend(sync_filter_tables(docs[FILTERS], catalog))
     examples, failures = check_examples(docs)
     errors.extend(failures)
     for error in errors:

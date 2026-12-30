@@ -32,7 +32,7 @@ import Testing
     #expect(peer.serverInfo?.name == "fireshark-mcp")
 
     let tools = try await client.listTools().tools
-    #expect(tools.count == 36)
+    #expect(tools.count == 37)
     #expect(tools.allSatisfy { $0.outputSchema != nil && $0.annotations.readOnlyHint != nil })
     #expect(tools.first { $0.name == "process_history" }?.annotations.readOnlyHint == true)
     #expect(tools.first { $0.name == "start_monitor" }?.annotations.readOnlyHint == false)
@@ -42,6 +42,11 @@ import Testing
     } catch MCPError.invalidParams(let reason) {
         #expect(reason?.contains("monitoring disabled") == true)
     }
+
+    let catalog = try await client.callTool(name: "list_fields", arguments: ["name": "dns.answer"])
+    let fields = try #require(catalog.structuredContent?.objectValue?["fields"]?.arrayValue)
+    #expect(fields.count == 1)
+    #expect(fields.first?.objectValue?["value_type"]?.stringValue == "boolean")
 
     let fixture = root.appending(path: "fixtures/smoke/apple-history.pcapng")
     let opened = try await client.callTool(name: "open_capture", arguments: ["path": .string(fixture.path)])

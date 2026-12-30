@@ -131,12 +131,15 @@ Connect from any MCP-compatible client (e.g., Claude Desktop, an LLM agent) by w
 
 A session is created by calling `open_capture` with a file path. The server returns a `session_id` for subsequent session queries. Indexed tools and monitoring have separate lifecycles. Sessions are closed explicitly with `close_capture` or automatically after 15 minutes of inactivity.
 
-### MCP Tool Families (36 tools)
+<a name="mcp-tool-families-36-tools"></a>
 
-These are the tools in the checkout. [v1.0.3](../releases/v1.0.3.md) has 34 tools and predates `list_services` and `list_changes`.
+### MCP Tool Families (37 tools)
+
+These are the tools in the checkout. [v1.0.3](../releases/v1.0.3.md) has 34 tools and predates `list_services`, `list_changes` and `list_fields`.
 
 | Family | Tools |
 |--------|-------|
+| Filter vocabulary | `list_fields` |
 | Session | `open_capture`, `describe_capture`, `close_capture` |
 | Packet queries | `list_packets`, `get_packet`, `search_packets`, `list_decode_issues`, `summarize_protocols`, `top_endpoints` |
 | Streams | `list_streams`, `get_stream`, `get_stream_payload` |

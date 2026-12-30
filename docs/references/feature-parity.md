@@ -1,6 +1,6 @@
 # CLI / MCP Feature Parity
 
-This table covers the source checkout. [v1.0.3](../releases/v1.0.3.md) shipped 13 commands and 34 tools. The [unreleased changes](../../CHANGELOG.md#unreleased) add `services`, `changes`, `list_services` and `list_changes`.
+This table covers the source checkout. [v1.0.3](../releases/v1.0.3.md) shipped 13 commands and 34 tools. The [unreleased changes](../../CHANGELOG.md#unreleased) add `services`, `changes`, `fields`, `list_services`, `list_changes` and `list_fields`.
 
 The CLI and MCP server share the same monitoring worker. Only the optional macOS capture helper opens a live interface.
 
@@ -9,6 +9,7 @@ The CLI and MCP server share the same monitoring worker. Only the optional macOS
 | Capability | CLI | MCP | Status |
 |---|---|---|---|
 | Backend selection | `summary` without a filter, `stats` and `diff` accept `--backend tshark`. `follow --payload` and `follow --http` imply it and also accept it explicitly. | `open_capture` accepts only `native` | CLI only |
+| Native field discovery | `fields` | `list_fields` | Parity |
 | Packet listing with display filter | `summary -f` | `list_packets` | Parity |
 | Packet detail | `detail` (layer tree + color hex dump) | `get_packet` (structured JSON) | Parity (different format) |
 | Capture statistics | `stats` | `summarize_capture` + `summarize_protocols` + `top_endpoints` | Parity |
@@ -45,10 +46,13 @@ The CLI and MCP server share the same monitoring worker. Only the optional macOS
 
 Verify the command list with `fireshark --help`. Exclude generated help and the private viewer command `browse`. Compare the tool names with [MCP discovery](mcp-server.md#generic-mcp-clients) via `tools/list`. TShark is required for reassembled payloads and certificates in both interfaces.
 
-### CLI (15 commands)
+<a name="cli-15-commands"></a>
+
+### CLI (16 commands)
 
 | Command | Purpose |
 |---------|---------|
+| `fields` | List native filter fields, operators and protocol keywords |
 | `summary` | List packets with color-coded protocol summary |
 | `detail` | Inspect a single packet (layer tree + hex dump) |
 | `stats` | Capture statistics (packets, streams, protocols, endpoints) |
@@ -65,10 +69,13 @@ Verify the command list with `fireshark --help`. Exclude generated help and the 
 | `search` | Multi-criteria packet search |
 | `certificates` | Extract TLS certificates (requires tshark) |
 
-### MCP (36 tools)
+<a name="mcp-36-tools"></a>
+
+### MCP (37 tools)
 
 | Family | Tools |
 |--------|-------|
+| Filter vocabulary | `list_fields` |
 | Session | `open_capture`, `describe_capture`, `close_capture` |
 | Packet queries | `list_packets`, `get_packet`, `search_packets`, `list_decode_issues`, `summarize_protocols`, `top_endpoints` |
 | Streams | `list_streams`, `get_stream`, `get_stream_payload` |

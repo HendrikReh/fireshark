@@ -18,7 +18,7 @@ Fireshark helps you inspect packet captures on your Mac, trace a connection to a
 
 The Mac app and all three command-line tools are signed with Developer ID and notarized by Apple. See the [viewer guide](apps/Fireshark/README.md) for a local build and the [checksums](https://github.com/HendrikReh/fireshark/releases/download/v1.0.3/SHA256SUMS) for both downloads. The v1.0.3 viewer previews up to 10,000 decoded packets. Live recording is [experimental](docs/monitoring.md): it matched `tcpdump` in tests on one Mac, but sleep and wake have not been tested.
 
-**Source checkout and downloads.** The [v1.0.3 release](docs/releases/v1.0.3.md) has 13 public commands and 34 MCP tools. This checkout adds `services` and `changes` with `list_services` and `list_changes`, for 15 commands and 36 tools. The larger viewer, QUIC ClientHello support and versioned stats JSON also require the [unreleased changes](CHANGELOG.md#unreleased). See the [CI runs](https://github.com/HendrikReh/fireshark/actions/workflows/ci.yml) for results by commit.
+**Source checkout and downloads.** The [v1.0.3 release](docs/releases/v1.0.3.md) has 13 public commands and 34 MCP tools. This checkout adds `services`, `changes` and `fields` with `list_services`, `list_changes` and `list_fields`, for 16 commands and 37 tools. The larger viewer, QUIC ClientHello support and versioned stats JSON also require the [unreleased changes](CHANGELOG.md#unreleased). See the [CI runs](https://github.com/HendrikReh/fireshark/actions/workflows/ci.yml) for results by commit.
 
 ## Table of Contents
 
@@ -150,7 +150,7 @@ tshark --version   # must be >= 3.0.0
 - **Display filters** — Wireshark-style expression language (`-f "tcp and port 443"`, `tcp.stream == 0`) with string operators (`contains`, `matches` for regex); misspelled field names are rejected
 - **JSON export** — `--json` flag on `summary`, `detail`, `stats`, `issues`, `audit`, `search`, `certificates` for JSONL output (one JSON object per line, no color codes)
 - **Capture comparison** — `fireshark diff <file1> <file2>` shows new/missing hosts, protocols, and ports between two captures
-- **MCP server** — offline capture analysis for LLM-driven workflows and security audits with 36 tools across sessions, packets, streams, audit, comparison, and TLS
+- **MCP server** — offline capture analysis for LLM-driven workflows and security audits with 37 tools across sessions, packets, streams, audit, comparison, and TLS
 - **Robustness checks** — scheduled synthetic regression replay for the three [fuzz targets](fuzz/README.md)
 
 ## Quick Start
@@ -229,6 +229,9 @@ cargo run -p fireshark-cli -- summary --backend tshark your-capture.pcap
 ```
 
 ### Display Filters
+
+Run `fireshark fields` to discover [native filter fields](docs/reference/display-filters.md#supported-fields)
+and operators. Use `fireshark fields dns.answer --json` for one definition.
 
 ```bash
 # Filter by protocol
@@ -345,10 +348,10 @@ Shows a decoded layer tree with field values and a color-coded hex dump where ea
 | `fireshark-filter` | Display filter language: lexer, parser, evaluator (including `tcp.stream`/`udp.stream`, `contains`/`matches` string operators) |
 | `fireshark-monitor` | Shared worker, flow history and encrypted packet recording |
 | `fireshark-collector` | Isolated macOS libpcap helper |
-| `fireshark-cli` | 15 CLI commands including `monitor`, `index`, `history`, `services`, `changes`, `case`, `summary`, `detail`, `stats`, `issues`, `audit`, `follow`, `diff`, `search`, `certificates` |
+| `fireshark-cli` | 16 CLI commands including `fields`, `monitor`, `index`, `history`, `services`, `changes`, `case`, `summary`, `detail`, `stats`, `issues`, `audit`, `follow`, `diff`, `search`, `certificates` |
 | `fireshark-backend` | Backend abstraction, `AnalyzedCapture`, `AuditEngine`, native pipeline and tshark subprocess adapters |
 | `fireshark-tshark` | tshark subprocess discovery, execution, and output normalization |
-| `fireshark-mcp` | MCP server (36 tools) for LLM-driven capture analysis, security audits, stream reassembly, certificate extraction, finding escalation, and capture comparison |
+| `fireshark-mcp` | MCP server (37 tools) for LLM-driven capture analysis, security audits, stream reassembly, certificate extraction, finding escalation, and capture comparison |
 
 Other directories:
 
@@ -534,7 +537,7 @@ Start at the [documentation index](docs/README.md) to
 | [Tester Guide](docs/development/testing.md) | Test architecture, fixtures, coverage by crate, fuzz workflow |
 | [DevOps Guide](docs/development/ci.md) | CI pipeline, release checklist, dependency inventory |
 | [Ops Guide](docs/guides/operations.md) | Deployment, MCP server operation, runtime requirements, troubleshooting |
-| [MCP Server Reference](docs/references/mcp-server.md) | MCP installation, all 36 tools with parameters, example workflow |
+| [MCP Server Reference](docs/references/mcp-server.md) | MCP installation, all 37 tools with parameters, example workflow |
 | [CLI / MCP Feature Parity](docs/references/feature-parity.md) | Side-by-side comparison of CLI and MCP capabilities |
 | [RFC Compliance Audit](docs/references/rfc-compliance-audit.md) | Canonical RFC-level protocol compliance audit summary and source list |
 | [Roadmap](docs/ROADMAP.md) | Version history, planned features, current metrics |

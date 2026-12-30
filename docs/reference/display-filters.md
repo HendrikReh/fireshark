@@ -4,22 +4,33 @@ This reference covers the checkout. See the [user guide](../guides/analysis.md#e
 
 Fireshark supports a Wireshark-style display filter language. Pass a filter expression with the `-f` flag on the summary command. A misspelled field name is an error, not an empty result.
 
+Run `fireshark fields` to see the native vocabulary without opening a capture.
+Use `fireshark fields dns.answer` for one field. Add `--json` or call
+[MCP `list_fields`](../references/mcp-server.md#list_fields) for the same
+machine-readable definitions, including stable IDs and first release versions.
+
 ## Protocol Presence
 
-Match packets containing a specific protocol:
+A bare keyword matches a packet with that layer. Use `ip` for IPv4.
+The fields `ip.src` and `ip.dst` work for both IPv4 and IPv6.
 
+<!-- catalog protocols -->
 | Expression | Matches |
-|-----------|---------|
-| `tcp` | Any packet with a TCP layer |
-| `udp` | Any packet with a UDP layer |
-| `arp` | Any packet with an ARP layer |
-| `icmp` | Any packet with an ICMP layer |
-| `dns` | Any packet with a DNS layer |
-| `tls` | Any packet with a TLS layer (ClientHello or ServerHello) |
-| `http` | Any packet with an HTTP layer |
-| `ipv4` | Any packet with an IPv4 layer |
-| `ipv6` | Any packet with an IPv6 layer |
-| `ethernet` | Any packet with an Ethernet layer |
+|---|---|
+| `arp` | ARP |
+| `dns` | DNS |
+| `eth`, `ethernet` | Ethernet |
+| `http` | HTTP |
+| `icmp` | ICMP |
+| `ip` | IPv4 |
+| `ipv6` | IPv6 |
+| `quic` | QUIC |
+| `sll` | Linux cooked capture |
+| `tcp` | TCP |
+| `tls` | TLS ClientHello or ServerHello |
+| `udp` | UDP |
+| `wlan` | Wi-Fi (802.11) |
+<!-- end catalog protocols -->
 
 ## Boolean Operators
 
@@ -46,7 +57,7 @@ Convenience expressions that expand to common multi-field checks:
 | `host 192.168.1.1` | `ip.src == 192.168.1.1 or ip.dst == 192.168.1.1` | Source or destination IP |
 
 `ip.src`, `ip.dst` and the shorthands also take IPv6 addresses, such as `host ::1` or
-`src 2001:db8::/32`. A filter can have up to 65,536 comparisons.
+`src 2001:db8::1`. A filter can have up to 65,536 comparisons.
 
 ## Field Comparisons
 
@@ -57,6 +68,20 @@ Compare specific protocol fields against values:
 ```
 
 ### Comparison Operators
+
+`bare` means using a field alone. A bare boolean must be true. Any other bare
+field matches if present. The operator table describes meaningful comparisons.
+A mismatched literal such as `dns.qtype == "A"` may parse but never match.
+
+<!-- catalog operators -->
+| Field type | Supported operators |
+|---|---|
+| address | `bare`, `==`, `!=`, `in`, `contains`, `matches` |
+| boolean | `bare`, `==`, `!=`, `in`, `contains`, `matches` |
+| integer | `bare`, `==`, `!=`, `in`, `contains`, `matches`, `<`, `<=`, `>`, `>=`, `&` |
+| mac | `bare`, `==`, `!=`, `in`, `contains`, `matches` |
+| string | `bare`, `==`, `!=`, `in`, `contains`, `matches` |
+<!-- end catalog operators -->
 
 | Operator | Meaning |
 |----------|---------|
@@ -118,69 +143,122 @@ different.
 
 ### Supported Fields
 
-**Frame fields:**
+The `port_pair` fields hold both endpoint ports. Either port can satisfy
+equality, ordering, a mask or set membership. For `!=`, both must differ.
+String operators see the two ports as `source,destination`.
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `frame.len` | integer | Original wire length |
-| `frame.cap_len` | integer | Captured length |
+`single` means at most one value. For example, `dns.answer` is one boolean,
+even in a response with multiple answers. A DNS message without a decoded
+answer has the value `false`. A frame without DNS has no value for that field.
+`dns.acount` counts the answers declared in the header, even if decoding fails.
 
-**Ethernet fields:**
+`frame` values describe the recording. `layer` values require the listed protocol.
+`optional` values can be absent even on that layer. `tracked_stream` requires
+stream tracking. The remaining conditions specify a TCP flag or TLS message.
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `eth.type` | integer | EtherType value |
+<!-- catalog fields -->
+| Field | Type | Protocol | Values | Presence | Meaning |
+|---|---|---|---|---|---|
+| `arp.opcode` | integer | `arp` | single | layer | ARP operation number. |
+| `arp.spa` | address | `arp` | single | layer | Sender protocol address. |
+| `arp.tpa` | address | `arp` | single | layer | Target protocol address. |
+| `dns.acount` | integer | `dns` | single | layer | Number of answers declared in the header. |
+| `dns.answer` | boolean | `dns` | single | layer | True when at least one answer was decoded. |
+| `dns.id` | integer | `dns` | single | layer | Identifier used to pair DNS messages. |
+| `dns.opcode` | integer | `dns` | single | layer | DNS header operation code. |
+| `dns.qcount` | integer | `dns` | single | layer | Number of questions declared in the header. |
+| `dns.qname` | string | `dns` | single | optional | First decoded DNS question name. |
+| `dns.qr` | boolean | `dns` | single | layer | True for a response, false for a query. |
+| `dns.qtype` | integer | `dns` | single | optional | First decoded DNS question type number. |
+| `dns.rcode` | integer | `dns` | single | layer | DNS header response code. |
+| `eth.type` | integer | `eth` | single | layer | Recorded Ethernet type. |
+| `frame.cap_len` | integer | any | single | frame | Recorded length in bytes. |
+| `frame.len` | integer | any | single | frame | Original length in bytes. |
+| `http.content_type` | string | `http` | single | optional | HTTP Content-Type header value. |
+| `http.host` | string | `http` | single | optional | HTTP Host header value. |
+| `http.method` | string | `http` | single | optional | Request method when decoded. |
+| `http.status_code` | integer | `http` | single | optional | HTTP response status. |
+| `http.uri` | string | `http` | single | optional | Request target, which may contain private query values. |
+| `icmp.code` | integer | `icmp` | single | layer | ICMP or ICMPv6 message code. |
+| `icmp.type` | integer | `icmp` | single | layer | ICMP or ICMPv6 message type. |
+| `ip.checksum` | integer | `ip` | single | layer | Recorded IPv4 header checksum. |
+| `ip.dscp` | integer | `ip` | single | layer | Differentiated services code point. |
+| `ip.dst` | address | `ip`, `ipv6` | single | layer | IPv4 or IPv6 destination address. |
+| `ip.ecn` | integer | `ip` | single | layer | Explicit congestion notification bits. |
+| `ip.flags.df` | boolean | `ip` | single | layer | Whether the DF bit is set. |
+| `ip.flags.mf` | boolean | `ip` | single | layer | Whether the MF bit is set. |
+| `ip.frag_offset` | integer | `ip` | single | layer | Recorded fragment offset in eight-byte units. |
+| `ip.id` | integer | `ip` | single | layer | IPv4 datagram identification. |
+| `ip.proto` | integer | `ip` | single | layer | Upper-layer protocol number. |
+| `ip.src` | address | `ip`, `ipv6` | single | layer | IPv4 or IPv6 source address. |
+| `ip.ttl` | integer | `ip` | single | layer | Remaining IPv4 forwarding lifetime. |
+| `ipv6.flow` | integer | `ipv6` | single | layer | IPv6 flow identifier. |
+| `ipv6.hlim` | integer | `ipv6` | single | layer | Remaining IPv6 hop count. |
+| `ipv6.nxt` | integer | `ipv6` | single | layer | IPv6 next header number. |
+| `ipv6.tc` | integer | `ipv6` | single | layer | IPv6 traffic class octet. |
+| `sll.etype` | integer | `sll` | single | optional | Ethernet type when the protocol field carries one. |
+| `sll.hatype` | integer | `sll` | single | layer | Linux link-layer device type. |
+| `sll.ifindex` | integer | `sll` | single | optional | Interface number in Linux cooked version 2. |
+| `sll.pkttype` | integer | `sll` | single | layer | Linux cooked packet type. |
+| `sll.src.eth` | mac | `sll` | single | optional | Sender MAC address when available. |
+| `tcp.ack` | integer | `tcp` | single | layer | Recorded TCP acknowledgment number. |
+| `tcp.dstport` | integer | `tcp` | single | layer | TCP receiver port. |
+| `tcp.flags` | integer | `tcp` | single | layer | All twelve recorded TCP flag bits. |
+| `tcp.flags.ack` | boolean | `tcp` | single | layer | Acknowledgment field is significant. |
+| `tcp.flags.cwr` | boolean | `tcp` | single | layer | Congestion window reduced bit. |
+| `tcp.flags.ece` | boolean | `tcp` | single | layer | ECN echo bit. |
+| `tcp.flags.fin` | boolean | `tcp` | single | layer | Sender has finished sending. |
+| `tcp.flags.psh` | boolean | `tcp` | single | layer | Push buffered data. |
+| `tcp.flags.rst` | boolean | `tcp` | single | layer | Reset the connection. |
+| `tcp.flags.syn` | boolean | `tcp` | single | layer | Synchronize sequence numbers. |
+| `tcp.flags.urg` | boolean | `tcp` | single | layer | Urgent pointer is significant. |
+| `tcp.hdr_len` | integer | `tcp` | single | layer | TCP header length in bytes. |
+| `tcp.port` | integer | `tcp` | port_pair | layer | Either TCP endpoint port. For != both must differ. |
+| `tcp.seq` | integer | `tcp` | single | layer | TCP sequence number. |
+| `tcp.srcport` | integer | `tcp` | single | layer | TCP sender port. |
+| `tcp.stream` | integer | `tcp` | single | tracked_stream | Conversation ID assigned by stream tracking. |
+| `tcp.urgent_pointer` | integer | `tcp` | single | tcp_urg | TCP urgent pointer only when URG is set. |
+| `tcp.urgent_pointer.raw` | integer | `tcp` | single | layer | Recorded TCP pointer bits regardless of URG. |
+| `tcp.window` | integer | `tcp` | single | layer | Recorded TCP receive window before scaling. |
+| `tls.cipher_suite` | integer | `tls` | single | server_hello | Cipher suite selected by the server. |
+| `tls.client_version` | integer | `tls` | single | client_hello | ClientHello legacy version. |
+| `tls.handshake.type` | integer | `tls` | single | layer | One for a client hello, two for a server hello. |
+| `tls.record_version` | integer | `tls` | single | tls_record | Version of the TLS record, absent in QUIC. |
+| `tls.selected_version` | integer | `tls` | single | optional | Version in the server supported versions extension. |
+| `tls.sni` | string | `tls` | single | optional | ClientHello server name, possibly an ECH cover name. |
+| `udp.dstport` | integer | `udp` | single | layer | UDP receiver port. |
+| `udp.length` | integer | `udp` | single | layer | UDP length in bytes, including the header. |
+| `udp.port` | integer | `udp` | port_pair | layer | Either UDP endpoint port. For != both must differ. |
+| `udp.srcport` | integer | `udp` | single | layer | UDP sender port. |
+| `udp.stream` | integer | `udp` | single | tracked_stream | Conversation ID assigned by stream tracking. |
+| `wlan.bssid` | mac | `wlan` | single | optional | Basic service set identifier when present. |
+| `wlan.da` | mac | `wlan` | single | optional | Final destination MAC address when present. |
+| `wlan.fc.protected` | boolean | `wlan` | single | layer | Whether the frame body is protected. |
+| `wlan.fc.retry` | boolean | `wlan` | single | layer | Whether the frame is a retransmission. |
+| `wlan.fc.subtype` | integer | `wlan` | single | layer | 802.11 frame control subtype. |
+| `wlan.fc.type` | integer | `wlan` | single | layer | 802.11 frame control type. |
+| `wlan.ra` | mac | `wlan` | single | optional | Receiving radio address when present. |
+| `wlan.sa` | mac | `wlan` | single | optional | Original source MAC address when present. |
+| `wlan.ta` | mac | `wlan` | single | optional | Transmitting radio address when present. |
+<!-- end catalog fields -->
 
-**IPv4 fields:**
+### Comparing both ports
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `ip.src` | address | Source IP (also matches IPv6) |
-| `ip.dst` | address | Destination IP (also matches IPv6) |
-| `ip.ttl` | integer | Time to live |
-| `ip.id` | integer | Identification |
-| `ip.proto` | integer | Protocol number |
-| `ip.dscp` | integer | DSCP value |
-| `ip.ecn` | integer | ECN value |
-| `ip.checksum` | integer | Header checksum |
-| `ip.flags.df` | boolean | Don't Fragment flag |
-| `ip.flags.mf` | boolean | More Fragments flag |
-| `ip.frag_offset` | integer | Fragment offset |
+Frames 23 to 25 have source port 51514 and destination port 23. The first
+filter matches all three because each endpoint can satisfy a comparison.
+The second matches nothing. The third matches frames 1 to 22 because
+they lack TCP and therefore fail the equality test.
 
-**IPv6 fields:**
+```sh docs-check
+fireshark summary fixtures/smoke/icmp-details.pcap -f 'tcp.port == 51514 and tcp.port == 23' --json
+fireshark summary fixtures/smoke/icmp-details.pcap -f 'tcp.port != 23' --json
+fireshark summary fixtures/smoke/icmp-details.pcap -f 'not (tcp.port == 23)' --json
+```
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `ip.src` | address | Source IP (dual-stack, shared with IPv4) |
-| `ip.dst` | address | Destination IP (dual-stack, shared with IPv4) |
-| `ipv6.hlim` | integer | Hop limit |
-| `ipv6.flow` | integer | Flow label |
-| `ipv6.tc` | integer | Traffic class |
-| `ipv6.nxt` | integer | Next header |
+### TCP flags and urgent pointers
 
-**TCP fields:**
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `tcp.srcport` | integer | Source port |
-| `tcp.dstport` | integer | Destination port |
-| `tcp.port` | integer | Either source or destination port |
-| `tcp.seq` | integer | Sequence number |
-| `tcp.ack` | integer | Acknowledgment number |
-| `tcp.window` | integer | Window size |
-| `tcp.hdr_len` | integer | Header length in bytes |
-| `tcp.urgent_pointer` | integer | Urgent pointer, present only when URG is set |
-| `tcp.urgent_pointer.raw` | integer | Recorded 16 bits regardless of URG |
-| `tcp.flags` | integer | All 12 flag bits, for use with `&` (FIN=0x01, SYN=0x02, RST=0x04, PSH=0x08, ACK=0x10, URG=0x20, ECE=0x40, CWR=0x80, AE=0x100) |
-| `tcp.flags.syn` | boolean | SYN flag |
-| `tcp.flags.ack` | boolean | ACK flag |
-| `tcp.flags.fin` | boolean | FIN flag |
-| `tcp.flags.rst` | boolean | RST flag |
-| `tcp.flags.psh` | boolean | PSH flag |
-| `tcp.flags.urg` | boolean | URG flag |
-| `tcp.flags.ece` | boolean | ECE flag |
-| `tcp.flags.cwr` | boolean | CWR flag |
-| `tcp.stream` | integer | TCP stream ID (conversation number, assigned by `TrackingPipeline`) |
+Use `tcp.flags & mask` with FIN=0x01, SYN=0x02, RST=0x04, PSH=0x08,
+ACK=0x10, URG=0x20, ECE=0x40, CWR=0x80 and AE=0x100.
 
 Frames 23 and 24 in this recording both carry the value 5. Only frame 23 sets URG.
 The first command finds frame 23. The second finds both frames.
@@ -196,47 +274,7 @@ To reproduce a v1.0.3 filter manually, use `tcp.urgent_pointer.raw`.
 [Saved cases](../references/compatibility.md#verify-cases-and-rebuild-indexes)
 retain their original interpretation.
 
-**UDP fields:**
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `udp.srcport` | integer | Source port |
-| `udp.dstport` | integer | Destination port |
-| `udp.port` | integer | Either source or destination port |
-| `udp.length` | integer | UDP datagram length |
-| `udp.stream` | integer | UDP stream ID (conversation number, assigned by `TrackingPipeline`) |
-
-**ICMP fields:**
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `icmp.type` | integer | ICMP message type |
-| `icmp.code` | integer | ICMP message code |
-
-**DNS fields:**
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `dns.id` | integer | Transaction ID |
-| `dns.qr` | boolean | Query/response flag (true=response) |
-| `dns.opcode` | integer | Operation code |
-| `dns.qcount` | integer | Question count |
-| `dns.acount` | integer | Answer count advertised in the DNS header |
-| `dns.answer` | boolean | True when at least one answer was decoded. A damaged response may declare answers without yielding one. |
-| `dns.qtype` | integer | Query type (1=A, 28=AAAA, etc.) |
-| `dns.qname` | string | Query name (e.g., "example.com") |
-| `dns.rcode` | integer | Response code (0=NOERROR, 3=NXDOMAIN, etc.) |
-
-**TLS fields:**
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `tls.handshake.type` | integer | Handshake type (1=ClientHello, 2=ServerHello) |
-| `tls.record_version` | integer | TLS record layer version (not in QUIC) |
-| `tls.client_version` | integer | ClientHello version (ClientHello only) |
-| `tls.selected_version` | integer | Selected version from supported_versions extension (ServerHello only) |
-| `tls.cipher_suite` | integer | Selected cipher suite (ServerHello only) |
-| `tls.sni` | string | Server Name Indication (ClientHello only) |
+### TLS hellos across segments
 
 Large hellos often span several TCP segments. The packet that completes one
 carries all of its fields, so `tls.sni` matches there. The first packet shows
@@ -271,47 +309,12 @@ instead, such as the name of the network that hosts the server. `detail` then sh
 content when the server does not support it, and the recording does not show which of
 the two it is. The name is therefore probably right for most servers, but not certain.
 
-**HTTP fields:**
+### Link-layer fields
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `http.method` | string | HTTP method (GET, POST, etc.) |
-| `http.uri` | string | Request URI |
-| `http.host` | string | Host header value |
-| `http.status_code` | integer | Response status code |
-| `http.content_type` | string | Content-Type header value |
-
-**ARP fields:**
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `arp.opcode` | integer | ARP operation (1=request, 2=reply) |
-| `arp.spa` | address | Sender protocol address |
-| `arp.tpa` | address | Target protocol address |
-
-**Wi-Fi fields:**
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `wlan` | protocol | Any 802.11 frame |
-| `wlan.fc.type` | integer | 0=management, 1=control, 2=data |
-| `wlan.fc.subtype` | integer | Subtype within the type (type 0, subtype 8 is a beacon) |
-| `wlan.fc.protected` | boolean | Encrypted body |
-| `wlan.fc.retry` | boolean | Retransmission |
-| `wlan.sa`, `wlan.da` | MAC | Original source and final destination |
-| `wlan.ta`, `wlan.ra` | MAC | Transmitting and receiving radio |
-| `wlan.bssid` | MAC | Network identifier, usually the access point |
-
-**Linux cooked fields:**
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `sll` | protocol | Any packet with a Linux cooked header |
-| `sll.pkttype` | integer | 0=to this host, 1=broadcast, 2=multicast, 3=to another host, 4=sent by this host |
-| `sll.hatype` | integer | Linux device type (1=Ethernet, 772=loopback) |
-| `sll.ifindex` | integer | Interface number, only in version 2 |
-| `sll.src.eth` | MAC | Sender |
-| `sll.etype` | integer | EtherType |
+`wlan.fc.type` uses 0 for management, 1 for control and 2 for data.
+Management subtype 8 is a beacon. Linux cooked `sll.pkttype` uses 0 for this
+host, 1 for broadcast, 2 for multicast, 3 for another host and 4 for packets
+sent by this host. Device types include 1 for Ethernet and 772 for loopback.
 
 MAC addresses need no quotes: `wlan.sa == 02:00:00:00:00:02`. Use `contains`
 with a quoted string for part of an address.
@@ -336,4 +339,4 @@ ip.flags.df == true
 tcp.flags.ack == false
 ```
 
-Or used as bare expressions for protocol presence checks.
+Used alone, a boolean matches only when its value is true.

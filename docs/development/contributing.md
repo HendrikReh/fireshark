@@ -120,8 +120,8 @@ fireshark/
     fireshark-tshark/     # TShark subprocess adapter
     fireshark-monitor/    # Bounded collection, metadata and encrypted packet storage
     fireshark-collector/  # macOS libpcap helper
-    fireshark-cli/        # CLI binary with 15 commands including monitor, index, history, services, changes, case export and replay
-    fireshark-mcp/        # MCP server binary (36 tools) for LLM-driven capture analysis, stream reassembly, certificate extraction, finding escalation, and capture comparison
+    fireshark-cli/        # CLI binary with 16 commands including fields, monitor, index, history, services, changes, case export and replay
+    fireshark-mcp/        # MCP server binary (37 tools) for LLM-driven capture analysis, stream reassembly, certificate extraction, finding escalation, and capture comparison
   fixtures/
     bytes/                # Handcrafted binary blobs for unit tests
     smoke/                # Small pcap/pcapng files for integration tests
@@ -268,7 +268,7 @@ Trace `dns.answer` from the decoded layer to a command a user can run.
 1. Declare the spelling and a new permanent numeric ID in [`catalog.rs`](../../crates/fireshark-filter/src/catalog.rs). Never reuse an ID. Include the protocols, type, multiplicity, presence conditions, privacy class, first tagged release (`Unreleased` for new fields), index coverage, label and help. [`compile_known`](../../crates/fireshark-filter/src/lib.rs) checks names against the catalog. Plain `compile` parses without that check.
 2. Add the ID to the exhaustive match in [`resolve_field`](../../crates/fireshark-filter/src/fields.rs). Return `None` if the data is unavailable. A missing DNS layer has no `dns.answer` value. A decoded DNS query with no answers has the value `false`.
 3. Check historical replay. The introduction version keeps new fields absent in old cases. When a spelling changes meaning, preserve the old interpretation in `FieldId::historical` and review `required_field_version`. Test both current and saved filters in the [public API tests](../../crates/fireshark-filter/tests/public_api.rs) and [case tests](../../crates/fireshark-cli/tests/case_command.rs).
-4. Test a match, a nonmatch, a missing layer and a misspelled name. Update the [user field table](../reference/display-filters.md#display-filters) and the [crate reference](../../crates/fireshark-filter/README.md#supported-fields).
+4. Test a match, a nonmatch, a missing layer and a misspelled name. Run `just docs-fields` to regenerate the [protocol, operator and field tables](../reference/display-filters.md) from `fireshark fields --json`. Run `just docs-check` to verify them. Use `list_fields` in MCP to inspect the same catalog without opening a session.
 
 The DNS resolver checks the decoded answer list. `dns.acount` reads the count advertised in the header. A damaged record can leave the two observations different.
 
@@ -302,13 +302,13 @@ DnsName => on!(Dns(l) => l.query_name.as_deref().map(FieldValue::Str)),
 
 ### Adding a new protocol to the filter system
 
-If you are adding filter support for a completely new protocol:
-
-1. Add a variant to the `Protocol` enum in `crates/fireshark-filter/src/ast.rs`
-2. Add a token and keyword mapping in `crates/fireshark-filter/src/lexer.rs`
-3. Add the token-to-protocol mapping in the parser at `crates/fireshark-filter/src/parser.rs`
-4. Add the `matches!` arm in `has_protocol()` in `crates/fireshark-filter/src/evaluate.rs`
-5. Resolve and register the individual fields as described above.
+1. Declare the keyword, any aliases and a label in `protocols!` in
+   [ast.rs](../../crates/fireshark-filter/src/ast.rs). The lexer and
+   discovery use that definition. The parser already accepts a protocol token.
+2. Add the new variant to `has_protocol` in
+   [evaluate.rs](../../crates/fireshark-filter/src/evaluate.rs).
+3. Resolve and register the individual fields as described above. Run
+   `just docs-fields` even for protocols without fields.
 
 For both new and existing protocols, [verify the contribution](#step-11-run-the-gate)
 before opening a pull request.

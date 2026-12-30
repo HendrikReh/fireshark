@@ -184,7 +184,7 @@ MCP client
 
 ### fireshark-cli
 
-**Responsibility.** The CLI provides [15 public commands](../references/feature-parity.md#command-reference). The hidden `browse` command serves the Mac app. Check `fireshark <command> --help` for flags and the [user guide](../guides/analysis.md) for output shapes.
+**Responsibility.** The CLI provides [16 public commands](../references/feature-parity.md#command-reference). The hidden `browse` command serves the Mac app. Check `fireshark <command> --help` for flags and the [user guide](../guides/analysis.md) for output shapes.
 
 **Modules:**
 
@@ -192,6 +192,7 @@ MCP client
 |--------|---------|
 | `monitor.rs`, `index.rs` | Monitoring and disk-backed analysis |
 | `case.rs`, `history.rs` | Offline cases and process queries |
+| `field_list.rs` | Read the same filter catalog as MCP `list_fields` |
 | `services.rs`, `changes.rs` | Service grouping and comparison by app |
 | `summary.rs` | Packet listing with optional display filter, protocol coloring |
 | `detail.rs` | Single-packet layer tree + hex dump, or JSON |
@@ -233,7 +234,7 @@ Note: `AnalyzedCapture` and `AuditEngine` live in `fireshark-backend`, not here.
 
 Tool API reference: [docs/references/mcp-server.md](../references/mcp-server.md)
 
-The [36 tools](../references/feature-parity.md#command-reference) include native session queries, independent index operations and grant-scoped monitoring. TCP payload and certificate queries call TShark on demand through the backend. The MCP manifest lists `fireshark-tshark` only as a development dependency.
+The [37 tools](../references/feature-parity.md#command-reference) include native session queries, independent index operations and grant-scoped monitoring. TCP payload and certificate queries call TShark on demand through the backend. The MCP manifest lists `fireshark-tshark` only as a development dependency.
 
 **Source:** `crates/fireshark-mcp/src/lib.rs`
 

@@ -11,7 +11,8 @@ protocol.
 | CLI `summary --json` | Unversioned JSON Lines | Same format | Read one object per line. Use the original frame number even after filtering. |
 | CLI `detail --json` | Unversioned object | Can add a TLS layer inside QUIC | Read layers by name. Labels and formatted strings are for display. |
 | CLI `stats --json` | No version key | `schema_version: 2` | Accept missing version as 1 for stats only. Reject unknown versions. |
-| MCP | 34 tools | 36 tools | Inspect `tools/list` and each tool's `outputSchema`. Read `structuredContent`. |
+| Native filter discovery | Unavailable | CLI `fields --json` and MCP `list_fields` | Check `schema_version` for shape and `field_version` for meaning. Use the numeric field ID across releases. |
+| MCP | 34 tools | 37 tools | Inspect `tools/list` and each tool's `outputSchema`. Read `structuredContent`. |
 | Case export | Schema 2, `native-audit-3` | Schema 2, `native-audit-4` | Keep schema, tool and rules versions together with the original capture. |
 | SQLite index | `user_version` 1 | `user_version` 2 | Current builds read both. Keep a separate version 1 index for older readers. |
 

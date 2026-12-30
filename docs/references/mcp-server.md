@@ -1,6 +1,6 @@
 # Fireshark MCP Server Reference
 
-This checkout exposes 36 tools. [v1.0.3](../releases/v1.0.3.md) exposes 34. The [unreleased changes](../../CHANGELOG.md#unreleased) add `list_services` and `list_changes`, extend certificate results and allow null TLS record versions in QUIC.
+This checkout exposes 37 tools. [v1.0.3](../releases/v1.0.3.md) exposes 34. The [unreleased changes](../../CHANGELOG.md#unreleased) add `list_services`, `list_changes` and `list_fields`, extend certificate results and allow null TLS record versions in QUIC.
 
 ## Table of Contents
 
@@ -10,7 +10,8 @@ This checkout exposes 36 tools. [v1.0.3](../releases/v1.0.3.md) exposes 34. The 
   - [Codex](#codex)
   - [Generic MCP Clients](#generic-mcp-clients)
 - [Server Constraints](#server-constraints)
-- [Tools Reference (36 tools)](#tools-reference-36-tools)
+- [Tools Reference (37 tools)](#tools-reference-37-tools)
+  - [Field discovery](#list_fields) — `list_fields`
   - [Monitoring](#monitoring) — recording controls, flow history and incident windows
   - [Session Management](#session-management) — `open_capture`, `describe_capture`, `close_capture`
   - [Packet Queries](#packet-queries) — `list_packets`, `get_packet`, `search_packets`, `list_decode_issues`, `summarize_protocols`, `top_endpoints`
@@ -75,7 +76,7 @@ Add to your Codex MCP configuration:
 
 Launch `fireshark-mcp` as a local subprocess with separate stdin and stdout pipes. The server reports `fireshark-mcp` and the workspace version. Use the SDK's `server/discover` negotiation for 2026-07-28. Older clients use `initialize` and `notifications/initialized`. The stdio tests cover 2025-03-26 and 2025-11-25 as well as discovery. Keep the subprocess alive until you close your capture sessions.
 
-All 36 tools advertise an `outputSchema` for their structured JSON results. Annotations describe side effects. Opening and closing sessions, escalating findings, building indexes, starting or stopping recording, pinning and exporting incidents change state. Only `start_monitor` can start collecting from a live source. `export_case` returns the manifest in memory. A read-only tool can still expose sensitive data. Hints never grant access or replace the server's checks.
+All 37 tools advertise an `outputSchema` for their structured JSON results. Annotations describe side effects. Opening and closing sessions, escalating findings, building indexes, starting or stopping recording, pinning and exporting incidents change state. Only `start_monitor` can start collecting from a live source. `export_case` returns the manifest in memory. A read-only tool can still expose sensitive data. Hints never grant access or replace the server's checks.
 
 On macOS 26 with Swift 6.2.3 or newer, run `just mcp-swift-test` from the repository root. The [Swift MCP 1.0 client test](../../tests/SwiftMCP/Tests/InteropTests/InteropTests.swift) uses the nine-frame synthetic capture, verifies denied monitoring, requests a page, follows effective process evidence to frames 3, 5 and 6, and closes the session. Initial builds fetch the locked packages. The test needs no model, capture privileges or live traffic.
 
@@ -90,7 +91,26 @@ On macOS 26 with Swift 6.2.3 or newer, run `just mcp-swift-test` from the reposi
 | Idle timeout | 15 minutes per session |
 | Page size | 1,000 results maximum per paginated response |
 
-## Tools Reference (36 tools)
+<a name="tools-reference-36-tools"></a>
+
+## Tools Reference (37 tools)
+
+### Field discovery
+
+#### `list_fields`
+
+Call with `{}` before opening a capture or supply an exact field name such as
+`{"name":"dns.answer"}`. Unknown names return an invalid-parameters error.
+The result matches `fireshark fields [NAME] --json`. It includes
+`schema_version` for the JSON shape, `field_version` for interpretation,
+`protocols` for bare keywords and aliases, and `fields` for matching definitions.
+
+Use `id` for stable identity and `name` for filter expressions. Each definition
+includes its type, multiplicity, presence, supported operators, protocol keywords,
+privacy class, index coverage, first release, label and help. For example,
+`dns.answer` is one boolean. Both `tcp.port` and `udp.port` describe a pair.
+See the [filter reference](../reference/display-filters.md#supported-fields)
+for comparison rules and examples.
 
 ### Monitoring
 

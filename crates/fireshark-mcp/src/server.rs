@@ -1,5 +1,6 @@
 use fireshark_backend::case::{CaseManifest, CaseQuery, CaseVerification};
 use fireshark_backend::changes::{ChangeList, ChangesQuery, Recording, changes};
+use fireshark_backend::filter_catalog::{FilterCatalog, list_fields};
 use fireshark_backend::history::{History, HistoryQuery, history};
 use fireshark_backend::index::{AuditPage, Index, Segment};
 use fireshark_backend::services::{ServiceList, ServiceQuery, services};
@@ -32,6 +33,13 @@ fn parse_filter_opt(
             .map_err(|e| ErrorData::invalid_params(format!("invalid filter: {e}"), None)),
         None => Ok(None),
     }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct FieldsRequest {
+    /// Exact native field name. Omit to list every field.
+    name: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -665,6 +673,19 @@ impl FiresharkMcpServer {
             .await
             .map(Json)
             .map_err(tool_error)
+    }
+
+    #[tool(
+        description = "Discover native display filter fields, their types, applicability and operators, and bare protocol keywords. No session required.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_fields(
+        &self,
+        Parameters(request): Parameters<FieldsRequest>,
+    ) -> Result<Json<FilterCatalog>, ErrorData> {
+        list_fields(request.name.as_deref())
+            .map(Json)
+            .map_err(|message| ErrorData::invalid_params(message, None))
     }
 
     #[tool(
