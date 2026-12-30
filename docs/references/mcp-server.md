@@ -424,9 +424,13 @@ Show what each app does differently in the later of two recordings. Open both fi
 | `session_id_after` | string | yes | Session with the later recording |
 | `app` | string | no | Keep only the changes of this app, ignoring case |
 | `ignore_new_servers` | string[] | no | Apps whose new servers are not changes, ignoring case. Browsers always belong to them. |
+| `text` | string | no | Match every word in the same change, ignoring case. Searches the description, kind label, app, server, names and processes before paging. |
 | `offset`, `limit` | integer | no | Page of changes. The default limit is 100, the maximum 1,000. |
 
 Returns: `before` and `after` with facts about each recording, `by_app`, `limits`, `updated_apps`, `apps_only_before`, `apps_only_after`, `total_changes` and `changes`.
+
+`total_changes` counts all matches before `offset` and `limit`. A page with
+no entries means no matches only when this total is zero.
 
 - Each change has a `kind` (`new_server`, `server_fails`, `sends_more` or `unencrypted`), the `app`, a `summary` in one sentence, the `server` with its exact `names`, and the sides `before` and `after`. A side has counts, `failures` and at most 3 `evidence` entries like those of [`list_services`](#list_services). Their `first_frame`, `first_packet_index` and `stream_id` belong to the session of that side.
 - For `server_fails`, the server worked before, at least one later attempt failed and none succeeded. Read `after.failed` and `after.unresolved` together. If `after.unresolved` is zero, every later attempt failed. The evidence lists failures first. A service entry can say `no_reply` while the comparison still counts it as unresolved if the recording ended too soon.
