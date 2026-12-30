@@ -201,41 +201,20 @@ fn rejects_truncated_header() {
 
 ## Fuzz Testing
 
-### Setup
+The ordinary Rust suite includes [deterministic invariant tests](../../crates/fireshark-backend/tests/invariants.rs).
+Four fixed seeds generate synthetic pcap segments with tied clocks and skipped
+records. The tests compare original frame numbers, file offsets, decoded indexes,
+serialized references and normalized DNS results across different page sizes.
 
-Fuzz testing requires the nightly Rust toolchain and `cargo-fuzz`:
-
-```bash
-rustup install nightly
-cargo +nightly install cargo-fuzz
+```sh
+cargo test --locked -p fireshark-backend --test invariants
 ```
 
-### Running Fuzz Targets
-
-```bash
-cd fuzz
-
-# Fuzz the dissector chain (raw bytes as Ethernet frames)
-cargo +nightly fuzz run fuzz_decode_packet -- -max_total_time=60
-
-# Fuzz the capture file reader (raw bytes as pcap/pcapng files)
-cargo +nightly fuzz run fuzz_capture_reader -- -max_total_time=60
-```
-
-### What the Fuzz Targets Do
-
-**`fuzz_decode_packet`** -- feeds arbitrary bytes into `fireshark_dissectors::decode_packet()`. The assertion is that it never panics. Errors (truncated, malformed) are expected and fine.
-
-**`fuzz_capture_reader`** -- writes arbitrary bytes to a temp file and opens it with `CaptureReader::open()`. The assertion is that invalid input produces errors, not panics.
-
-### Interpreting Results
-
-- **No crashes after N seconds**: good. The code handles arbitrary input gracefully.
-- **Crash found**: an artifact file is saved to `fuzz/artifacts/<target>/`. Reproduce with:
-  ```bash
-  cargo +nightly fuzz run <target> fuzz/artifacts/<target>/<artifact-file>
-  ```
-- **Regression testing**: copy crash artifacts to `fixtures/bytes/` or `fixtures/smoke/` and add a test.
+A [separate weekly job](../../.github/workflows/robustness.yml) replays the three
+fuzz binaries on reviewed synthetic fixtures. A skipped target fails the job and
+appears separately from a failed assertion. See the
+[replay guide](../../fuzz/README.md#scheduled-regression-replay) for local
+commands, the inventory and how to preserve regression inputs.
 
 ## Test Coverage by Crate
 

@@ -1,0 +1,26 @@
+name: Scheduled robustness
+
+on:
+  schedule:
+    - cron: "27 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    name: Synthetic regression replay
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Replay the locked target inventory
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: python3 -B scripts/robustness.py
+      - name: Check report behavior and fixture format
+        if: ${{ !cancelled() }}
+        run: python3 -B scripts/test_robustness.py

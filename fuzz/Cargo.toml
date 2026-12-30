@@ -8,6 +8,27 @@ license-file = "../LICENSE"
 [package.metadata]
 cargo-fuzz = true
 
+# Only reviewed synthetic inputs belong in the scheduled replay.
+[package.metadata.robustness.fuzz_decode_packet]
+owner = "fireshark-dissectors"
+fixtures = [
+    "fixtures/bytes/ethernet_ipv4_tcp.bin",
+    "fixtures/bytes/ethernet_ipv4_udp_dns.bin",
+    "fixtures/bytes/ethernet_truncated.bin",
+]
+
+[package.metadata.robustness.fuzz_capture_reader]
+owner = "fireshark-file"
+fixtures = [
+    "fixtures/smoke/minimal.pcap",
+    "fixtures/smoke/minimal.pcapng",
+    "fixtures/smoke/reused-tcp.pcap",
+]
+
+[package.metadata.robustness.fuzz_quic_hello]
+owner = "fireshark-dissectors / QUIC"
+fixtures = ["fuzz/regressions/quic-hello.bin"]
+
 [dependencies]
 libfuzzer-sys = "0.4"
 fireshark-core = { path = "../crates/fireshark-core" }
