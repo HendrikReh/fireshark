@@ -156,7 +156,7 @@ MCP client
 | `CaptureDecoder` | Maintain state across sequential frames |
 | `DecodeError` | Truncated (with layer name + offset) or Malformed |
 
-**Dispatch.** [link.rs](../../crates/fireshark-dissectors/src/link.rs) selects the link decoder. Network decoders provide a bounded payload to transport dispatch. The [application dispatcher](../../crates/fireshark-dissectors/src/application.rs) checks DNS before QUIC on UDP and a TLS hello before HTTP on TCP. The first matching detector owns both the result and any error. See the [contribution template](../development/protocol-contribution.md) for minimum input and state requirements.
+**Dispatch.** [link.rs](../../crates/fireshark-dissectors/src/link.rs) selects the link decoder. Network decoders provide a bounded payload to transport dispatch. The [application dispatcher](../../crates/fireshark-dissectors/src/application.rs) checks DNS before QUIC on UDP and a TLS hello before HTTP, then a single [DNS message](../guides/dns-tcp.md) on TCP. The first matching detector owns both the result and any error. See the [contribution template](../development/protocol-contribution.md) for minimum input and state requirements.
 
 **Depends on:** `fireshark-core`, `ring`, `thiserror`
 
@@ -480,7 +480,7 @@ All ANSI color output, protocol-to-color mapping, hex dump formatting, and times
 | **Filter sets, masks and slices** | `in {…}` accepts single values and subnets but no ranges. `&` works on integer fields. Byte slices exist for `frame` only, not for single protocols. |
 | **No IPv6 CIDR filtering** | IPv4 CIDR (`ip.dst == 10.0.0.0/8`, `src 10.0.0.0/8`) is supported. IPv6 CIDR is not implemented -- only exact IPv6 address matching works. |
 | **Ethernet address limits** | `eth.type` is filterable as an integer, but Ethernet source and destination fields are unavailable. Wi-Fi addresses and `sll.src.eth` support MAC comparisons. |
-| **Limited application-layer dissectors** | DNS over UDP port 53, TLS ClientHello/ServerHello over any TCP port, the ClientHello in QUIC v1 and v2, and HTTP first-packet parsing via ASCII signature heuristic are supported. No TCP-based DNS. |
+| **Limited application-layer dissectors** | DNS over UDP port 53, TLS ClientHello/ServerHello over any TCP port, the ClientHello in QUIC v1 and v2, and HTTP first-packet parsing via ASCII signature heuristic are supported. On TCP port 53, native DNS requires a single complete length-prefixed standard query or reply. |
 | **MCP capture sessions** | Use disk-backed tools for large segments. Ordinary capture sessions hold packets in memory. |
 | **MCP: 8 sessions, 15-min timeout** | Concurrency is capped at 8 sessions. Sessions expire after 15 minutes of inactivity. |
 | **MCP: stdio transport only** | No HTTP, WebSocket, or SSE transport. |

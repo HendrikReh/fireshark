@@ -4,7 +4,9 @@ use fireshark_core::{DecodeIssue, DnsAnswer, DnsAnswerData, DnsLayer, Layer};
 
 use crate::DecodeError;
 
-pub const UDP_PORT: u16 = 53;
+pub const PORT: u16 = 53;
+pub const TCP_PREFIX: usize = 2;
+pub const MIN_TCP_PAYLOAD: usize = TCP_PREFIX + HEADER_LEN;
 const HEADER_LEN: usize = 12;
 
 /// Maximum number of labels to prevent malicious deeply nested names.
@@ -14,6 +16,54 @@ const MAX_LABELS: usize = 128;
 const MAX_NAME_LEN: usize = 255;
 
 pub fn parse(bytes: &[u8], offset: usize) -> Result<(Layer, Vec<DecodeIssue>), DecodeError> {
+    parse_message(bytes, offset).map(|(dns, issues, _)| (Layer::Dns(dns), issues))
+}
+
+/// A TCP segment can start inside a message, or contain several messages.
+/// Only claim a single complete standard question or reply. An unsupported
+/// segment is not evidence that the sender produced a malformed packet.
+pub fn tcp_candidate(bytes: &[u8]) -> bool {
+    let Some(header) = bytes.first_chunk::<MIN_TCP_PAYLOAD>() else {
+        return false;
+    };
+    let length = usize::from(u16::from_be_bytes([header[0], header[1]]));
+    let flags = u16::from_be_bytes([header[4], header[5]]);
+    length == bytes.len() - TCP_PREFIX
+        && flags & 0x7840 == 0 // standard opcode and reserved Z bit
+        && header[6..8] == [0, 1]
+        && (flags & 0x8000 != 0 || header[8..10] == [0, 0])
+}
+
+/// The prefix is outside the DNS compression pointer address space.
+pub fn parse_tcp(message: &[u8], offset: usize) -> Option<Layer> {
+    let (dns, issues, mut end) = parse_message(message, offset).ok()?;
+    if !issues.is_empty()
+        || dns.query_type.is_none()
+        || dns.answers.len() != usize::from(dns.answer_count)
+    {
+        return None;
+    }
+    // Authority and additional records (including EDNS) carry no exposed
+    // fields here. Check their envelopes without copying the record data.
+    let authority = u16::from_be_bytes([message[8], message[9]]);
+    let additional = u16::from_be_bytes([message[10], message[11]]);
+    let extra = authority.checked_add(additional)?;
+    if extra > MAX_ANSWERS {
+        return None;
+    }
+    for _ in 0..extra {
+        let (_, used) = parse_name(message, end)?;
+        let header = message.get(end + used..)?.first_chunk::<10>()?;
+        let size = usize::from(u16::from_be_bytes([header[8], header[9]]));
+        end += used + header.len() + size;
+    }
+    (end == message.len()).then_some(Layer::Dns(dns))
+}
+
+fn parse_message(
+    bytes: &[u8],
+    offset: usize,
+) -> Result<(DnsLayer, Vec<DecodeIssue>, usize), DecodeError> {
     if bytes.len() < HEADER_LEN {
         return Err(DecodeError::Truncated {
             layer: "DNS",
@@ -30,9 +80,6 @@ pub fn parse(bytes: &[u8], offset: usize) -> Result<(Layer, Vec<DecodeIssue>), D
     let rcode = (flags & 0x000F) as u8;
     let question_count = u16::from_be_bytes([bytes[4], bytes[5]]);
     let answer_count = u16::from_be_bytes([bytes[6], bytes[7]]);
-    // authority_count and additional_count read but not stored
-    let _authority_count = u16::from_be_bytes([bytes[8], bytes[9]]);
-    let _additional_count = u16::from_be_bytes([bytes[10], bytes[11]]);
 
     // Parse question entries, advancing past each one so answer parsing
     // knows where to start. Extract query_name/query_type from the first
@@ -57,14 +104,14 @@ pub fn parse(bytes: &[u8], offset: usize) -> Result<(Layer, Vec<DecodeIssue>), D
         (None, None, HEADER_LEN)
     };
 
-    let answers = if is_response && answer_count > 0 {
-        let parsed = parse_answers(bytes, question_end, answer_count);
+    let (answers, end) = if is_response && answer_count > 0 {
+        let (parsed, end) = parse_answers(bytes, question_end, answer_count);
         if (parsed.len() as u16) < answer_count.min(MAX_ANSWERS) {
             truncated_body = true;
         }
-        parsed
+        (parsed, end)
     } else {
-        Vec::new()
+        (Vec::new(), question_end)
     };
 
     if truncated_body {
@@ -72,7 +119,7 @@ pub fn parse(bytes: &[u8], offset: usize) -> Result<(Layer, Vec<DecodeIssue>), D
     }
 
     Ok((
-        Layer::Dns(DnsLayer {
+        DnsLayer {
             transaction_id,
             is_response,
             opcode,
@@ -82,8 +129,9 @@ pub fn parse(bytes: &[u8], offset: usize) -> Result<(Layer, Vec<DecodeIssue>), D
             query_name,
             query_type,
             answers,
-        }),
+        },
         issues,
+        end,
     ))
 }
 
@@ -117,7 +165,7 @@ const MAX_ANSWERS: u16 = 100;
 ///
 /// Returns a `Vec<DnsAnswer>` with up to `min(count, MAX_ANSWERS)` entries.
 /// Stops early if any record is truncated.
-fn parse_answers(bytes: &[u8], start: usize, count: u16) -> Vec<DnsAnswer> {
+fn parse_answers(bytes: &[u8], start: usize, count: u16) -> (Vec<DnsAnswer>, usize) {
     let limit = count.min(MAX_ANSWERS) as usize;
     let mut answers = Vec::with_capacity(limit);
     let mut pos = start;
@@ -164,7 +212,7 @@ fn parse_answers(bytes: &[u8], start: usize, count: u16) -> Vec<DnsAnswer> {
         });
     }
 
-    answers
+    (answers, pos)
 }
 
 /// Decode the contents of a record, which lie from `start` to `end`. Returns

@@ -151,6 +151,7 @@ fn reading_one_frame_matches_the_full_analysis() {
     for (i, name) in [
         "split-tls.pcapng",
         "split-tls-acks.pcapng",
+        "dns-tcp.pcap",
         "apple-history.pcapng",
         "wifi-ppp.pcapng",
         "quic.pcapng",

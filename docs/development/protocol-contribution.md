@@ -35,6 +35,7 @@ as a lower-priority protocol to hide the error.
 | UDP | 2 | QUIC long header with a recognized version, except during pre-QUIC replay | 5 | The current capture decoder can join a client hello |
 | TCP | 1 | TLS handshake record with a client or server hello | 9 | The capture decoder can join a split hello |
 | TCP | 2 | HTTP method followed by a space, or an HTTP response prefix | 4 for the shortest method, 5 for `HTTP/` | None |
+| TCP | 3 | [DNS over TCP](../guides/dns-tcp.md) on either port 53, one exact length-prefixed message | 14 to check the prefix and header, plus the complete body | None |
 
 1. Add a typed parser variant and rule. Use `PacketOnly` for a single
    payload. Use `WithCapture` when later frames can add facts. Register it
@@ -44,7 +45,7 @@ as a lower-priority protocol to hide the error.
    example, one byte on UDP port 53 claims DNS, while a DNS header requires
    twelve. A short header produces a truncation issue even when those bytes
    resemble a QUIC header.
-3. Add the parser arm to `Payload::decode`. Return the typed layer and pass
+3. Add the parser arm to `Payload::decode`. Return the typed layer and its span and pass
    through any recoverable issues. The caller adds the span or records the
    error. Keep cross-packet observation in
    [CaptureDecoder](../../crates/fireshark-dissectors/src/link.rs) so a

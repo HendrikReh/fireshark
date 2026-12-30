@@ -50,7 +50,7 @@ Always run `just check` before considering work complete.
 - The decode pipeline is generic over frame source and decoder function
 - `TrackingPipeline` wraps `Pipeline` to assign stream IDs via `StreamTracker` during iteration
 - `StreamTracker` maps canonical 5-tuples (`StreamKey`) to monotonic stream IDs with per-stream metadata
-- Application-layer protocols (e.g., DNS) are dispatched by port number after transport-layer decoding (UDP port 53 for DNS)
+- Application-layer protocols (e.g., DNS) are dispatched by port number after transport-layer decoding (DNS on UDP 53 and single, complete length-prefixed messages on TCP 53)
 - TLS uses heuristic dispatch on any TCP port by inspecting the record header bytes (`0x16 0x03`), not port-based dispatch
 - `CaptureDecoder` keeps state between frames to join a TLS hello split across TCP segments. Use one per capture. `decode_frame` decodes a frame on its own
 - `CaptureDecoder` also decrypts the first packets of QUIC clients, whose keys are public, and joins the TLS hello in them. The packet then has a QUIC and a TLS layer
@@ -66,7 +66,7 @@ Each protocol dissector in `fireshark-dissectors/src/` follows this structure:
 4. Returns `DecodeError::Truncated` for short buffers, `DecodeError::Malformed` for invalid fields. Checksum failures produce `DecodeIssueKind::ChecksumMismatch` (zero and offloaded checksums, fragments and packets cut by the recording are skipped)
 5. `link.rs` selects the link-layer dissector by the declared capture link type, never by inspecting bytes. Network-layer dissectors (IPv4, IPv6) return `NetworkPayload` with payload slice and offset
 6. Link/transport-layer dissectors return `Layer` directly
-7. Application-layer dissectors use port-based (DNS on UDP 53) or heuristic dispatch (TLS on any TCP port via record header inspection, HTTP on any TCP port via ASCII signature heuristic)
+7. Application-layer dissectors use port-based (DNS on UDP 53 and bounded DNS on TCP 53) or heuristic dispatch (TLS on any TCP port via record header inspection, HTTP on any TCP port via ASCII signature heuristic)
 
 ## Testing
 

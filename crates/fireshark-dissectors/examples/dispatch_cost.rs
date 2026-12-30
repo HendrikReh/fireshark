@@ -91,6 +91,7 @@ fn main() {
     sample("plain", &plain);
     sample("dns", &dns);
     sample("http", &[http]);
+    sample("dns_tcp", &[frame!("tcp_dns"), frame!("tcp_dns_response")]);
     sample(
         "mixed",
         &[

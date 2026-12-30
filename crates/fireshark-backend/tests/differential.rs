@@ -123,3 +123,26 @@ fn native_and_tshark_agree_on_dns_packet_count() {
     let tshark = BackendCapture::open(&fixture, BackendKind::Tshark).unwrap();
     assert_eq!(native.packet_count(), tshark.packet_count());
 }
+
+#[test]
+fn tcp_dns_agrees_on_complete_messages_without_claiming_reassembly() {
+    if !has_tshark() {
+        return;
+    }
+    let fixture = support::repo_root().join("fixtures/smoke/dns-tcp.pcap");
+    let native = BackendCapture::open(&fixture, BackendKind::Native).unwrap();
+    let tshark = BackendCapture::open(&fixture, BackendKind::Tshark).unwrap();
+    assert_eq!(native.packet_count(), 10);
+    assert_eq!(native.packet_count(), tshark.packet_count());
+    for i in 0..10 {
+        let protocol = &native.packet(i).unwrap().summary.protocol;
+        match i + 1 {
+            1 | 2 | 10 => {
+                assert_eq!(protocol, "DNS");
+                assert_eq!(protocol, &tshark.packet(i).unwrap().summary.protocol);
+            }
+            // Split, coalesced, cut and non-standard-port observations.
+            _ => assert_eq!(protocol, "TCP"),
+        }
+    }
+}
