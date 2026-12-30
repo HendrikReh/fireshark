@@ -1,5 +1,7 @@
 # tshark-Based Stream Reassembly — Design Spec
 
+> **Superseded 2026-03-18 plan.** For current behavior see the [system architecture](../architecture/system.md) and [contribution guide](../development/contributing.md).
+
 ## Purpose
 
 Leverage tshark's TCP reassembly engine to extract stream payloads, HTTP request/response data, and TLS certificate information. This unblocks HTTP and certificate parsing without building a native TCP state machine.

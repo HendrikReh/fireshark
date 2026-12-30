@@ -21,11 +21,11 @@ Fireshark is a library-first Rust packet analyzer. This checkout has 15 public C
 
 - `fixtures/bytes/` — handcrafted binary blobs used in unit tests
 - `fixtures/smoke/` — small pcap files for integration/CLI tests
-- [Developer guide](docs/stakeholders/developer.md#6-how-to-add-a-new-filter-field) — resolve and register fields such as `dns.answer` in `crates/fireshark-filter/src/fields.rs`, then test evaluation and historical replay
+- [Developer guide](docs/development/contributing.md#6-how-to-add-a-new-filter-field) — resolve and register fields such as `dns.answer` in `crates/fireshark-filter/src/fields.rs`, then test evaluation and historical replay
 
 ## Build & Verify
 
-Use Rust 1.89+ with rustfmt and Clippy, a C compiler for bundled SQLite, and `just`. See the [verification commands](docs/stakeholders/devops.md#verification-commands) for separate packaging, Swift and required TShark checks.
+Use Rust 1.89+ with rustfmt and Clippy, a C compiler for bundled SQLite, and `just`. See the [verification commands](docs/development/ci.md#verification-commands) for separate packaging, Swift and required TShark checks.
 
 ```bash
 just check       # fmt-check + clippy + test (Rust workspace)
@@ -115,7 +115,7 @@ Native dissectors own the packet facts fireshark reasons over. tshark owns bread
 - 802.11 decryption, fragment reassembly, management frame contents, Radiotap radio metadata
 - Broad protocol identification (3,000+ protocols)
 
-**Backend selection.** The CLI accepts `--backend tshark` for unfiltered `summary`, `stats` and `diff`. Both `follow --payload` and `follow --http` imply TShark and accept explicit `--backend tshark`. `certificates` also invokes TShark. MCP `open_capture` accepts only `native`. The payload and certificate tools invoke TShark on demand. See [backend selection](docs/stakeholders/developer.md#the-backendcapture-abstraction).
+**Backend selection.** The CLI accepts `--backend tshark` for unfiltered `summary`, `stats` and `diff`. Both `follow --payload` and `follow --http` imply TShark and accept explicit `--backend tshark`. `certificates` also invokes TShark. MCP `open_capture` accepts only `native`. The payload and certificate tools invoke TShark on demand. See [backend selection](docs/development/contributing.md#the-backendcapture-abstraction).
 
 <!-- BEGIN BEADS INTEGRATION v:1 profile:minimal hash:cdcea925 -->
 ## Beads Issue Tracker

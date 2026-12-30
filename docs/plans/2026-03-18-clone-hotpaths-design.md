@@ -1,5 +1,7 @@
 # Clone Hot Paths Design
 
+> **Superseded 2026-03-18 plan.** For current behavior see the [system architecture](../architecture/system.md) and [contribution guide](../development/contributing.md).
+
 **Date:** 2026-03-18
 
 **Goal:** Remove the two approved clone hot paths without changing external behavior: string-field filter evaluation in `fireshark-filter`, and per-packet summary string cloning in backend packet aggregation.

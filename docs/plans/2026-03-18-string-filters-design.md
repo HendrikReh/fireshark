@@ -1,5 +1,7 @@
 # String Filter Operators — Design Spec
 
+> **Superseded 2026-03-18 plan.** For current behavior see the [system architecture](../architecture/system.md) and [contribution guide](../development/contributing.md).
+
 ## Purpose
 
 Extend the display filter language with `contains` (substring match) and `matches` (regex match) operators, plus string-typed field values. This unlocks filtering by domain names, SNI, and IP address patterns — the most-requested filter capability.

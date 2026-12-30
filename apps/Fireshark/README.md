@@ -67,7 +67,7 @@ Each line is one service. Open it with the arrow beside its name or the **→** 
 
 The search field and the protocol chips apply here too. A connection is listed if one of its packets matches, but its numbers always cover the whole connection.
 
-A name in *italics* with the note **name from DNS** is a guess: a DNS answer gave this address for the name, but no connection sent it. If several names fit, the line shows the address and the note **maybe** with the names. The view uses the same rules as `fireshark services`. The [user guide](../../docs/stakeholders/user.md#group-a-capture-by-service) explains them and what counts as a failure.
+A name in *italics* with the note **name from DNS** is a guess: a DNS answer gave this address for the name, but no connection sent it. If several names fit, the line shows the address and the note **maybe** with the names. The view uses the same rules as `fireshark services`. The [user guide](../../docs/guides/analysis.md#group-a-capture-by-service) explains them and what counts as a failure.
 
 ### See what changed
 
@@ -91,7 +91,7 @@ The lower pane lists up to three connections or DNS lookups for each recording a
 
 The first line, **About this comparison**, shows both recordings side by side and what makes the result less certain, such as recordings of different length, missing packets or missing app names. If a file does not name apps, all traffic is compared together.
 
-The view shows the same changes as `fireshark changes`. The [user guide](../../docs/stakeholders/user.md#see-what-changed-between-two-recordings) explains how to record with app names, what counts as a change and what does not.
+The view shows the same changes as `fireshark changes`. The [user guide](../../docs/guides/analysis.md#see-what-changed-between-two-recordings) explains how to record with app names, what counts as a change and what does not.
 
 ### Know the limits
 

@@ -20,7 +20,7 @@ Versions that are missing here, such as 0.6 or 0.10, were never published. Their
 
 ### Changed
 
-- `stats --json` now writes `schema_version: 2`. TShark reports `null` for `stream_count` and `skipped_frames`. Native counts still include measured zeroes. Use `--json --json-version 1` for the previous format while [migrating readers](docs/stakeholders/user.md#reading-stats-json).
+- `stats --json` now writes `schema_version: 2`. TShark reports `null` for `stream_count` and `skipped_frames`. Native counts still include measured zeroes. Use `--json --json-version 1` for the previous format while [migrating readers](docs/guides/analysis.md#reading-stats-json).
 - Changes now shows how many attempts failed and how many remain unresolved. The CLI, MCP and viewer show failures first in the three examples. The JSON result adds `unresolved` to each side of a change.
 - MCP `get_certificates` now returns the original `frame` alongside the decoded `packet_index`. It rejects changed files and reports an error if a certificate cannot be linked to a decoded packet.
 - Rust `TlsCertInfo` now includes the one-based `frame_number` from TShark. Its existing `packet_index` remains the zero-based file position.
@@ -43,7 +43,7 @@ Versions that are missing here, such as 0.6 or 0.10, were never published. Their
 
 ### Fixed
 
-- The viewer and indexed packet detail preserve split TLS hellos across long runs of empty acknowledgements. When replay cannot recover a known hello, detail reports incomplete context. [Rebuild older indexes](docs/stakeholders/user.md#index-large-captures) to use the new replay metadata.
+- The viewer and indexed packet detail preserve split TLS hellos across long runs of empty acknowledgements. When replay cannot recover a known hello, detail reports incomplete context. [Rebuild older indexes](docs/guides/analysis.md#index-large-captures) to use the new replay metadata.
 - Live recordings no longer drop packets that arrive in bursts. In one test, v1.0.2 lost 7,221 of 16,000 packets.
 - The audit counts all failed DNS lookups instead of stopping at 100, and DNS answers no longer count as signs of tunneling. A connection counts as half-open only if the server replied to the first packet.
 - `follow --http` labels every line with the side that sent it, and names the same client as `follow --payload`.

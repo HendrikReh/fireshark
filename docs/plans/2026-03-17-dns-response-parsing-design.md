@@ -1,5 +1,7 @@
 # DNS Response Parsing — Design Spec
 
+> **Superseded 2026-03-17 plan.** For current behavior see the [system architecture](../architecture/system.md) and [contribution guide](../development/contributing.md).
+
 ## Purpose
 
 Extend the DNS dissector to parse A and AAAA answer records from DNS responses. This is a partial implementation of issue #11 — the two most useful record types for security analysis and traffic correlation.

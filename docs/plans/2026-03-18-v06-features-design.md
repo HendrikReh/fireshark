@@ -1,5 +1,7 @@
 # v0.6 Features — Design Spec
 
+> **Superseded 2026-03-18 plan.** For current behavior see the [system architecture](../architecture/system.md) and [contribution guide](../development/contributing.md).
+
 ## Purpose
 
 Three features for v0.6 (Security Analyst Platform): JSON export for CLI commands, IPv4/TCP/UDP checksum validation, and capture comparison. Each is independent and can ship incrementally.

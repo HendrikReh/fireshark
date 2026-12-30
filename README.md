@@ -128,11 +128,11 @@ tshark --version   # must be >= 3.0.0
 
 ## Features
 
-- **[Indexed local history](docs/stakeholders/user.md#index-large-captures)** — search multiple immutable captures by time, app, DNS or TLS name and connection, then decode a single original frame. See the [10 GiB Apple silicon benchmark](docs/benchmarks/index.md).
-- **[Apple process history](docs/stakeholders/user.md#investigate-a-process-on-macos)** — resolve process and effective process references in pcapng, inspect directional traffic, and follow DNS, TLS and QUIC evidence to original frames
+- **[Indexed local history](docs/guides/analysis.md#index-large-captures)** — search multiple immutable captures by time, app, DNS or TLS name and connection, then decode a single original frame. See the [10 GiB Apple silicon benchmark](docs/benchmarks/index.md).
+- **[Apple process history](docs/guides/analysis.md#investigate-a-process-on-macos)** — resolve process and effective process references in pcapng, inspect directional traffic, and follow DNS, TLS and QUIC evidence to original frames
 - **Capture references** — original frame numbers, record offsets, section and interface IDs, exact capture clocks, captured and wire lengths
 - **[Monitoring](docs/monitoring.md)** — replay fixtures, inspect bounded flow history and opt into encrypted packet recording. [Offline trials](docs/benchmarks/monitor.md) cover worker loss and attribution. Live recording is experimental.
-- **[Offline cases](docs/stakeholders/user.md#export-and-verify-an-offline-case)** — verify a source by SHA-256 and replay saved packet filters and audit profiles with CLI or MCP
+- **[Offline cases](docs/guides/case-handoff.md#export-and-verify-an-offline-case)** — verify a source by SHA-256 and replay saved packet filters and audit profiles with CLI or MCP
 - **Protocol dissection** — Ethernet, 802.11 (with or without Radiotap), PPP framing, Linux cooked captures (`tcpdump -i any`), ARP, IPv4, IPv6, TCP, UDP, ICMP, DNS, TLS (ClientHello + ServerHello), QUIC (headers and ClientHello), HTTP with full RFC field extraction
 - **Checksum validation** — IPv4 header, TCP, UDP, ICMP and ICMPv6 checksums verified; packets cut by the recording and checksums left to the network card are not reported; zero checksums skipped for NIC offload (IPv4) or flagged as invalid (IPv6 UDP per RFC 8200)
 - **IPv6 extension headers** — Hop-by-Hop, Routing, Fragment, and Destination Options headers are skipped to reach transport; AH/ESP stop the walk (IPsec not decoded)
@@ -519,18 +519,21 @@ python3 -B scripts/robustness.py
 
 ## Documentation
 
-Detailed documentation by audience:
+Start at the [documentation index](docs/README.md) to
+[investigate the sample](docs/tutorials/first-investigation.md),
+[hand off a case](docs/guides/case-handoff.md) or
+[contribute a protocol](docs/development/contributing.md#4-how-to-add-a-new-protocol-dissector).
 
 | Document | Audience |
 |----------|----------|
-| [Architect Guide](docs/stakeholders/architect.md) | System architecture, crate boundaries, design decisions, extension points |
-| [Developer Guide](docs/stakeholders/developer.md) | Getting started, adding protocols/filters/commands, code patterns |
+| [Architect Guide](docs/architecture/system.md) | System architecture, crate boundaries, design decisions, extension points |
+| [Developer Guide](docs/development/contributing.md) | Getting started, adding protocols/filters/commands, code patterns |
 | [Mac viewer](apps/Fireshark/README.md) | Install, open captures, switch appearance, filter packets and inspect decoded layers |
 | [Release notes](docs/releases/v1.0.0.md) | Downloads, changes since v0.9.0 and known limits |
-| [User Guide](docs/stakeholders/user.md) | CLI commands, display filter reference, MCP tool guide, backend selection |
-| [Tester Guide](docs/stakeholders/tester.md) | Test architecture, fixtures, coverage by crate, fuzz workflow |
-| [DevOps Guide](docs/stakeholders/devops.md) | CI pipeline, release checklist, dependency inventory |
-| [Ops Guide](docs/stakeholders/ops.md) | Deployment, MCP server operation, runtime requirements, troubleshooting |
+| [User Guide](docs/guides/analysis.md) | CLI commands, display filter reference, MCP tool guide, backend selection |
+| [Tester Guide](docs/development/testing.md) | Test architecture, fixtures, coverage by crate, fuzz workflow |
+| [DevOps Guide](docs/development/ci.md) | CI pipeline, release checklist, dependency inventory |
+| [Ops Guide](docs/guides/operations.md) | Deployment, MCP server operation, runtime requirements, troubleshooting |
 | [MCP Server Reference](docs/references/mcp-server.md) | MCP installation, all 36 tools with parameters, example workflow |
 | [CLI / MCP Feature Parity](docs/references/feature-parity.md) | Side-by-side comparison of CLI and MCP capabilities |
 | [RFC Compliance Audit](docs/references/rfc-compliance-audit.md) | Canonical RFC-level protocol compliance audit summary and source list |

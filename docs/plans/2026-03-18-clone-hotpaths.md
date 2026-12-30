@@ -1,5 +1,7 @@
 # Clone Hot Paths Implementation Plan
 
+> **Superseded 2026-03-18 plan.** For current behavior see the [system architecture](../architecture/system.md) and [contribution guide](../development/contributing.md).
+
 > **For Claude:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task.
 
 **Goal:** Remove the approved clone hot paths in filter evaluation and backend aggregation while preserving current behavior.

@@ -120,7 +120,7 @@ input string -> lexer -> tokens -> parser -> AST -> evaluator(packet) -> bool
 - [fields.rs](src/fields.rs) — `KNOWN_FIELDS` and value resolution
 - [evaluate.rs](src/evaluate.rs) — protocol presence, comparisons and bare-field evaluation
 
-Use `compile_known` for user input. The [field walkthrough](../../docs/stakeholders/developer.md#6-how-to-add-a-new-filter-field) covers registration, replay compatibility and a working DNS example.
+Use `compile_known` for user input. The [field walkthrough](../../docs/development/contributing.md#6-how-to-add-a-new-filter-field) covers registration, replay compatibility and a working DNS example.
 
 ---
 
