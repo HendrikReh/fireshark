@@ -1,0 +1,48 @@
+{
+  "duration_ms": 0,
+  "finding_count": 4,
+  "first_timestamp": "1970-01-01T00:00:00.000Z",
+  "last_timestamp": "1970-01-01T00:00:00.000Z",
+  "packet_count": 21,
+  "protocols": [
+    {
+      "packet_count": 11,
+      "protocol": "TLS"
+    },
+    {
+      "packet_count": 10,
+      "protocol": "TCP"
+    }
+  ],
+  "stream_count": 6,
+  "top_endpoints": [
+    {
+      "endpoint": "198.51.100.20:443",
+      "packet_count": 21
+    },
+    {
+      "endpoint": "192.0.2.10:50003",
+      "packet_count": 6
+    },
+    {
+      "endpoint": "192.0.2.10:50001",
+      "packet_count": 5
+    },
+    {
+      "endpoint": "192.0.2.10:50006",
+      "packet_count": 4
+    },
+    {
+      "endpoint": "192.0.2.10:50002",
+      "packet_count": 3
+    },
+    {
+      "endpoint": "192.0.2.10:50005",
+      "packet_count": 2
+    },
+    {
+      "endpoint": "192.0.2.10:50004",
+      "packet_count": 1
+    }
+  ]
+}

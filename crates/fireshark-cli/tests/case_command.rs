@@ -446,16 +446,21 @@ fn replay_accepts_cases_without_the_hellos_in_quic() {
     let file = dir.path().join("manifest.json");
     let old: Value =
         serde_json::from_slice(include_bytes!("../../../fixtures/smoke/quic-v1.0.3.json")).unwrap();
-    let matching = |manifest: &Value| {
-        let rows = manifest["frames"].as_array().unwrap().iter();
-        rows.filter(|r| r["matches_filter"] == true).count()
-    };
+    assert_eq!(old["schema_version"], 2);
+    assert_eq!(old["tool_version"], "1.0.3");
+    assert_eq!(old["rules_version"], "native-audit-3");
     let verify = |manifest: &Value| {
         fs::write(&file, serde_json::to_vec(manifest).unwrap()).unwrap();
         case().arg("verify").arg(&source).arg(&file).assert()
     };
     assert_eq!(old["query"]["filter"], "tls");
-    assert_eq!(matching(&old), 0);
+    assert!(
+        old["frames"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["matches_filter"] == false)
+    );
     verify(&old).success();
 
     let current = dir.path().join("current.json");
@@ -463,7 +468,17 @@ fn replay_accepts_cases_without_the_hellos_in_quic() {
     export.arg("export").arg(&source).arg(&current);
     export.args(["--filter", "tls"]).assert().success();
     let current: Value = serde_json::from_slice(&fs::read(&current).unwrap()).unwrap();
-    assert_eq!(matching(&current), 15);
+    // Only the rule generation and TLS matches change for this recording.
+    // In particular, preserve all original frame coordinates and findings.
+    let mut expected = old.clone();
+    expected["tool_version"] = env!("CARGO_PKG_VERSION").into();
+    expected["rules_version"] = "native-audit-4".into();
+    for number in [1, 3, 7, 12, 14, 18, 21, 22, 23, 26, 27, 30, 31, 36, 37] {
+        let row = &mut expected["frames"][number - 1];
+        assert_eq!(row["frame"]["frame_number"], number);
+        row["matches_filter"] = true.into();
+    }
+    assert_eq!(current, expected);
     verify(&current).success();
 
     // Neither version accepts the results of the other one.

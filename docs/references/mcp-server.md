@@ -174,6 +174,11 @@ Get full decoded detail for one packet.
 
 Returns: `PacketDetailView` with all decoded layers, fields, and decode issues
 
+In a QUIC ClientHello, `record_version` is null because there is no TLS
+record. A TCP ClientHello has a numeric value. See [packet reader
+migration](compatibility.md#migrate-a-packet-reader) for the v1.0.3
+examples and how to handle older results without `encrypted_client_hello`.
+
 #### `search_packets`
 
 Multi-field packet search with optional display filter.
