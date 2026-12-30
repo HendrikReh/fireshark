@@ -101,6 +101,14 @@ class ExampleTests(unittest.TestCase):
         errors = self.errors("fireshark summary fixtures/smoke/dns-records.pcap -f dns.answr")
         self.assertIn(f"{docs.DEVELOPER}:2: error: filter error: unknown field 'dns.answr'", errors)
 
+    def test_a_type_error_must_not_look_like_a_successful_empty_result(self):
+        command = "fireshark summary fixtures/smoke/dns-records.pcap -f 'dns.qtype == \"A\"' --json"
+        self.assertNotIn("typed comparison", self.errors(command))
+        with patch("check_docs.subprocess.run") as run:
+            run.return_value.returncode = 0
+            run.return_value.stdout = ""
+            self.assertIn("expected exit 1 and diagnostic", self.errors(command))
+
     def test_real_cli_rejects_a_flag_for_another_command(self):
         errors = self.errors("fireshark summary fixtures/smoke/dns-records.pcap --failures")
         self.assertIn(f"{docs.DEVELOPER}:2: error: unexpected argument '--failures'", errors)

@@ -172,11 +172,15 @@ MCP client
 |--------|---------|
 | `parse(input: &str) -> Result<Expr, FilterError>` | Hand-written lexer + recursive descent parser |
 | `evaluate(expr: &Expr, decoded: &DecodedFrame) -> bool` | Field resolution and comparison logic |
-| `FilterError` | Parse-time error type |
+| `FilterError` | Lexer, syntax and type diagnostics with a zero-based UTF-8 byte offset |
 | `ast::Expr`, `ast::Protocol`, `ast::Value`, etc. | AST types (public for inspection) |
-| `compile_known`, `matches` | Validate user-supplied field names and apply the compiled filter |
+| `compile_known`, `matches` | Bind native field IDs and validate operators and constants before scanning, then evaluate the compiled predicate per frame |
 
-**Pipeline:** `input string -> lexer -> tokens -> parser -> Expr AST -> evaluator(DecodedFrame) -> bool`
+The [compiler](../../crates/fireshark-filter/src/compile.rs) binds each field
+while the parser still has the token offsets. The syntax tree retains field
+names for `parse`. The compiled tree uses catalog IDs in the same balanced
+structure. Saved cases select the historical binding and validation rules
+before matching any frame.
 
 **Depends on:** `fireshark-core`, `thiserror`, `regex`
 
