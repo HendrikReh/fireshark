@@ -21,6 +21,7 @@ These guides describe the checkout. See the [unreleased changes](../CHANGELOG.md
 | Document | Contents |
 |----------|----------|
 | [MCP Server Reference](references/mcp-server.md) | Full MCP tool API with parameters and return types |
+| [Reading output across versions](references/compatibility.md) | CLI and MCP migration, nullable values, case replay and index rebuilds |
 | [CLI / MCP Feature Parity](references/feature-parity.md) | Side-by-side comparison of CLI and MCP capabilities |
 | [RFC Compliance Audit](references/rfc-compliance-audit.md) | Protocol compliance audit summary and RFC source list |
 

@@ -1,0 +1,102 @@
+{
+  "destination": "198.51.100.30:443",
+  "frame": {
+    "captured_len": 1242,
+    "direction": "unknown",
+    "effective_process": {
+      "status": "missing"
+    },
+    "flow_id": null,
+    "frame_number": 12,
+    "interface_id": 0,
+    "interface_name": "en0",
+    "link_type": 1,
+    "metadata_flags": null,
+    "original_len": 1242,
+    "process": {
+      "status": "missing"
+    },
+    "record_offset": 10156,
+    "section_id": 0,
+    "service_class": null,
+    "source": "quic.pcapng",
+    "timestamp_offset_seconds": 0,
+    "timestamp_resolution": 6,
+    "timestamp_ticks": "1800000000013000",
+    "trace_tag": null
+  },
+  "has_issues": false,
+  "hello_part": "end",
+  "index": 11,
+  "issues": [],
+  "layers": [
+    {
+      "destination": "02:00:00:00:00:02",
+      "ether_type": 2048,
+      "source": "02:00:00:00:00:01",
+      "type": "Ethernet"
+    },
+    {
+      "destination": "198.51.100.30",
+      "dont_fragment": false,
+      "dscp": 0,
+      "ecn": 0,
+      "fragment_offset": 0,
+      "header_checksum": 35268,
+      "identification": 1,
+      "more_fragments": false,
+      "protocol": 17,
+      "source": "192.0.2.10",
+      "ttl": 64,
+      "type": "IPv4"
+    },
+    {
+      "destination_port": 443,
+      "length": 1208,
+      "source_port": 50003,
+      "type": "UDP"
+    },
+    {
+      "destination_id": "5300530053005300",
+      "packet_type": "initial",
+      "source_id": "",
+      "type": "QUIC",
+      "version": 1
+    },
+    {
+      "alpn": [
+        "h3"
+      ],
+      "cipher_suites": [
+        {
+          "id": 4865,
+          "name": "TLS_AES_128_GCM_SHA256"
+        }
+      ],
+      "client_version": 771,
+      "compression_methods": [
+        0
+      ],
+      "encrypted_client_hello": false,
+      "key_share_groups": [
+        {
+          "id": 4588,
+          "name": "Unknown"
+        }
+      ],
+      "record_version": null,
+      "signature_algorithms": [],
+      "sni": "split.example",
+      "supported_versions": [
+        772
+      ],
+      "type": "TlsClientHello"
+    }
+  ],
+  "length": 1242,
+  "original_len": 1242,
+  "protocol": "QUIC",
+  "source": "192.0.2.10:50003",
+  "stream_id": 3,
+  "timestamp": "2027-01-15T08:00:00.013Z"
+}
