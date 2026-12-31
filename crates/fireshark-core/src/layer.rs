@@ -301,7 +301,7 @@ pub struct DnsLayer {
     pub answers: Vec<DnsAnswer>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TlsClientHelloLayer {
     /// `None` in QUIC, which carries the hello without a TLS record.
     pub record_version: Option<u16>,
@@ -318,7 +318,7 @@ pub struct TlsClientHelloLayer {
     pub encrypted_client_hello: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TlsServerHelloLayer {
     pub record_version: u16,
     pub server_version: u16,

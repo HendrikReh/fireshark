@@ -218,7 +218,7 @@ fn import(
     let (mut frames, mut decoded) = (0u64, 0u64);
     let (mut first, mut last) = (None::<i64>, None::<i64>);
     let mut insert =
-        db.prepare("INSERT INTO frames VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")?;
+        db.prepare("INSERT INTO frames VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")?;
     db.execute_batch("BEGIN")?;
     while let Some(frame) = reader.next() {
         if let Some(limit) = max
@@ -253,6 +253,7 @@ fn import(
         let mut packet = None;
         let mut stream = None;
         let mut replay = Replay::Ignore;
+        let mut hello = None;
         let mut error = None;
         let mut src = None;
         let mut dst = None;
@@ -277,6 +278,7 @@ fn import(
                 super::query::record_tags(db, seg, &d, &origin, ts)?;
                 let p = d.packet();
                 replay = Replay::of(p);
+                hello = facts::encode(seg, fingerprint, &d, replay)?;
                 src = source_host(p.layers());
                 dst = destination_host(p.layers());
                 port = p.transport_ports().map(|(_, port)| port);
@@ -322,7 +324,8 @@ fn import(
             long_label,
             txt,
             nx,
-            replay as u8
+            replay as u8,
+            hello
         ])?;
         if frames.is_multiple_of(BATCH) {
             db.execute_batch("COMMIT; BEGIN")?;

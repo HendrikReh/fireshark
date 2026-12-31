@@ -18,7 +18,7 @@ pub enum CleartextObservation {
 }
 
 /// Byte range of a single protocol layer within the raw frame data.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LayerSpan {
     pub offset: usize,
     pub len: usize,
