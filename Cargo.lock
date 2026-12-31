@@ -450,6 +450,7 @@ dependencies = [
  "fireshark-monitor",
  "fireshark-tshark",
  "predicates",
+ "ring",
  "rmcp",
  "schemars",
  "serde",

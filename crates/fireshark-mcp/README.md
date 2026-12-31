@@ -12,7 +12,7 @@ Exposes fireshark's capture analysis capabilities through the Model Context Prot
 cargo run -p fireshark-mcp -- --capture fixtures/smoke/minimal.pcap
 ```
 
-Without [offline grants](../../docs/references/mcp-server.md#offline-grants) the server permits discovery only. Use `--workspace FILE` for independently selected index inputs and outputs.
+Without [offline grants](../../docs/references/mcp-server.md#offline-grants) the server permits discovery only. Use `--workspace FILE` for independently selected index inputs and outputs. Choose a [visibility profile](../../docs/references/mcp-server.md#visibility-profiles) to limit queries and disclosures for this client.
 
 Run `fireshark-mcp --version` to check the release. The server speaks MCP over stdin/stdout. It supports 2026-07-28 discovery and older initialization handshakes. All 37 tools advertise output schemas and side-effect hints. Use `just mcp-swift-test` on macOS 26+ to exercise the [offline Swift client](../../docs/references/mcp-server.md#generic-mcp-clients).
 
