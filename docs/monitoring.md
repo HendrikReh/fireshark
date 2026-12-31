@@ -58,7 +58,16 @@ Inspect received, processed, queue_loss, decode_failures and truncated separatel
 
 ## Flow history
 
-Add a `flows` object to the grant to retain TCP and UDP metadata. Both limits are required. For example, use `"flows":{"max_bytes":67108864,"max_age_secs":86400}`. Read a page with `fireshark monitor flows grant.json --limit 50` or MCP `monitor_flows`. Pass `next_before` as `--before` or `before` for older entries. Treat process paths, addresses and report labels as sensitive, untrusted metadata.
+History is off by default. Choose and back up the [storage key](guides/operations.md#protected-storage)
+before adding a `flows` object to retain encrypted TCP and UDP metadata.
+Supply `max_bytes`. Omitting `max_age_secs` selects 30 days. Packet storage
+still requires its own policy, key, limits and permission.
+
+For a legacy plaintext history database, keep the old reader on a protected
+volume until that history expires. Use a new directory for new recordings.
+There is no automatic conversion or plaintext fallback.
+
+For example, use `"flows":{"max_bytes":67108864,"max_age_secs":86400}`. Read a page with `fireshark monitor flows grant.json --limit 50` or MCP `monitor_flows`. Pass `next_before` as `--before` or `before` for older entries. Treat process paths, addresses and report labels as sensitive, untrusted metadata.
 
 Flow-only workers write no packet file, payload, decoded HTTP header or DNS text. Each row aggregates observed endpoints, first and last frame, packet times, directional wire totals and observed TCP flags. A row is a time sample, so multiple rows can belong to one connection. Interface, section, native flow ID, process references and matched report all participate in grouping. Batches flush within about five seconds under normal load, at 256 keys, at a backwards or >60 s source-clock discontinuity and at clean shutdown. Missing direction stays unknown. Plain libpcap frames generally lack Apple process metadata.
 

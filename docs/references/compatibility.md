@@ -14,7 +14,7 @@ protocol.
 | Native filter discovery | Unavailable | CLI `fields --json` and MCP `list_fields` | Check `schema_version` for shape and `field_version` for meaning. Use the numeric field ID across releases. |
 | MCP | 34 tools | 37 tools | Inspect `tools/list` and each tool's `outputSchema`. Read `structuredContent`. |
 | Case export | Schema 2, `native-audit-3` | Schema 2, `native-audit-4` | Keep schema, tool and rules versions together with the original capture. |
-| SQLite index | `user_version` 1 | `user_version` 4 | Rebuild versions 1 to 3 from original captures. Keep a separate index for older readers. |
+| SQLite index | `user_version` 1 | `user_version` 4 with [SQLCipher](../guides/operations.md#protected-storage) | Rebuild versions 1 to 3 and plaintext version 4 from original captures. Keep a separate index for older readers. |
 
 ## Migrate a packet reader
 

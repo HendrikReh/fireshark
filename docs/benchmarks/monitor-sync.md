@@ -67,7 +67,11 @@ At 700 Mbit/s the 512-byte fixture lasts 1.534 s. Setting flow retention to one 
 | [Periodic flow write](monitor-sync-checkpoint.jsonl) | 6 | 427 → 419 | 0 → 0 | 1.158 → 0.968 | 6,291,456 → 6,291,456 |
 | [Forced flow lock](monitor-sync-lock.jsonl) | 6 | 436 → 431 | 941,939 → 80,276 | 238.175 → 240.431 | 5,349,479 → 6,211,177 |
 
-The forced test opens each private flow database after startup, reserves the write lock with `BEGIN IMMEDIATE` for 1,200 ms and rolls back without changing any records. This isolates a delay waiting for a transaction. Native sync calls are timed separately. The actual hold appears in `flow_lock_ns`. Total input losses were 941,977 → 80,279. All 24 baseline workers and two updated workers lost frames. Those two updated workers had maximum group queue times of 241 and 243 ms. `fireshark-arr` tracks that remaining delay. Neither release lost frames at the packet writer here.
+The current replay script holds the SQLite Unix VFS reserved byte on the
+synthetic flow file for the same interval. This delays writers without
+giving the benchmark reader a key to encrypted history.
+
+The original forced test opens each private flow database after startup, reserves the write lock with `BEGIN IMMEDIATE` for 1,200 ms and rolls back without changing any records. This isolates a delay waiting for a transaction. Native sync calls are timed separately. The actual hold appears in `flow_lock_ns`. Total input losses were 941,977 → 80,279. All 24 baseline workers and two updated workers lost frames. Those two updated workers had maximum group queue times of 241 and 243 ms. `fireshark-arr` tracks that remaining delay. Neither release lost frames at the packet writer here.
 
 ### Diagnostic timing
 

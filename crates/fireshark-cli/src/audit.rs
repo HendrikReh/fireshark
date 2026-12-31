@@ -24,14 +24,7 @@ pub fn run(
         .into());
     }
 
-    let dir = tempfile::tempdir()?;
-    let db = Index::build_with(
-        &dir.path().join("audit.sqlite"),
-        &[path.to_owned()],
-        false,
-        Some(max_packets),
-        |_, _| {},
-    )?;
+    let db = Index::temporary_audit(path, max_packets)?;
     let mut high_count = 0usize;
     let mut medium_count = 0usize;
     let mut low_count = 0usize;

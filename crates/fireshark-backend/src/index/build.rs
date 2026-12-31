@@ -142,6 +142,18 @@ fn context_id(
 }
 
 impl Index {
+    /// An ordinary audit needs no durable key or published generation.
+    pub fn temporary_audit(source: &Path, limit: usize) -> Result<Self> {
+        Self::temporary(
+            &source.canonicalize()?,
+            limit,
+            u64::MAX,
+            AnalysisBudget::shared(),
+            || Ok(()),
+        )
+        .map(|(index, _)| index)
+    }
+
     /// The caller must authorize temporary storage separately from reading
     /// the capture. SQLite owns the unnamed database for this connection only.
     /// No path, rebuild or durable publication is possible through this API.
@@ -164,7 +176,7 @@ impl Index {
         let fingerprint = stamp(&meta);
         let create = || -> Result<_> {
             // Empty filename invokes SQLite's private delete-on-close VFS mode.
-            let db = Connection::open("")?;
+            let db = crate::storage::ephemeral(Path::new(""))?;
             db.execute_batch(CACHE)?;
             db.execute_batch("PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;")?;
             // SQLite returns an integer, SQLCipher returns decimal text.
@@ -196,7 +208,10 @@ impl Index {
             Generation::write(&db)?;
             db.execute_batch("PRAGMA query_only=ON")?;
             authorize()?;
-            if stamp(&source.metadata()?) != fingerprint {
+            if !source
+                .metadata()
+                .is_ok_and(|current| stamp(&current) == fingerprint)
+            {
                 return Err(IndexError::Stale(0));
             }
             Ok((Self::from_connection(db, charge)?, summary))
@@ -273,8 +288,15 @@ impl Index {
             .unwrap_or(Path::new("."));
         let mut build_charge =
             AnalysisBudget::shared().reserve(budget::INDEX_BYTES + BUILD_BYTES)?;
-        let tmp = tempfile::NamedTempFile::new_in(parent)?;
-        let db = Connection::open(tmp.path())?;
+        let _previous = replacing
+            .as_ref()
+            .map(|_| crate::storage::lease(path, false))
+            .transpose()?;
+        let key = crate::storage::Key::operator(replacing.is_none() || generation::legacy(path)?)?;
+        let stage = staging::Stage::new(parent, path)?;
+        let tmp = stage.file;
+        let db = generation::database(tmp.path(), rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        key.unlock(&db)?;
         db.execute_batch(CACHE)?;
         db.execute_batch(
             "PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; PRAGMA locking_mode=EXCLUSIVE;",

@@ -73,6 +73,8 @@ A name in *italics* with the note **name from DNS** is a guess: a DNS answer gav
 
 Click **Changes** above the list (**⌘3**) to see what each app does differently than in an earlier recording. Use it after an app update, or when something worked yesterday and does not today. Version 1.0.3 and older do not have this view.
 
+In this checkout recent paths are kept only until quit or **Clear Menu**. The first launch clears the previous plaintext list.
+
 Open the later recording first. Then click **Choose Earlier Recording…**, or pick one from the recent files below the button. **File → Compare with Earlier Recording…** does the same from any view. Fireshark reads both files and changes neither.
 
 Each line describes one change, grouped by app. The labels include **New server**, **No longer works**, **Sends much more** and **Unencrypted**. **No longer works** means every later attempt failed. When some failed and the others have no clear outcome, the label reads **Failed and unresolved**. The first example shows a failure even if earlier attempts had no recorded reply.

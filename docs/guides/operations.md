@@ -168,11 +168,81 @@ CPU usage is bound during the decode phase. Parsing is single-threaded per captu
 
 ### Disk
 
-Ordinary audits use a temporary index. Explicit builds persist a private
-SQLite file beside the requested destination and publish it when complete.
-Allow space for both generations during a rebuild. SQLite may use temporary
-storage to sort large groups. Treat metadata as sensitive. See the [index
-guide](analysis.md#index-large-captures).
+Ordinary audits use an unnamed temporary database with a disposable key.
+Explicit builds publish a [protected index](analysis.md#index-large-captures).
+Allow space for both generations during a rebuild. SQLite uses memory for
+temporary sorting, which can add to peak memory on large groups.
+
+### Protected storage
+
+Choose a key and back it up before relying on an [index](analysis.md#index-large-captures)
+or [flow history](../monitoring.md#flow-history). Both use SQLCipher. Keep the
+database owner-only on a private local volume. A captured file, exported case,
+plaintext packet export or independent backup keeps its own protection and
+lifetime. Encryption leaves filenames, sizes and access times visible. Anyone
+with both a database and its key can read it.
+
+- The Mac viewer keeps recent paths in memory until cleared or quit. It removes
+  its old plaintext recent list on launch. Viewer sessions do not create a key.
+  MCP finding caches and escalation notes live in the session until close,
+  idle eviction or process exit. Copy separately saved work to protected
+  storage under your own retention policy.
+- For unattended use, generate a private key with
+  `fireshark monitor keygen /private/location/metadata.key` in an existing
+  private directory. Set `FIRESHARK_STORAGE_KEY_FILE` to that absolute
+  path for every CLI or MCP process using this key. Use a single-link,
+  owner-only file containing 32 random bytes. Keep it outside the recording
+  directory and separate from packet keys.
+- On macOS, set `FIRESHARK_STORAGE_KEYCHAIN` to the account of an existing
+  generic password for service `org.fireshark.storage`. The item must
+  contain the 64 hexadecimal digits of a random 32-byte key. Provision and
+  back up the item under the operator's login. Unlock the keychain and
+  authorize the executable before use. A headless worker may be unable
+  to present a keychain prompt. Set only one of the two variables.
+- With neither selector, the first new durable write creates a private
+  `~/.fireshark/metadata.key` under the operating user's home. Restrict
+  `~/.fireshark` to mode 0700. This default shares a key across the user's
+  indexes and flow databases. Use explicit keys for independent retention.
+  An MCP client cannot select, rotate or delete the server's keys.
+
+Stop recording and close all readers in the same directory before backup,
+rotation or deletion. Keep a separate protected backup of the key and closed
+database. To recover, restore the matching pair to private files and select the
+original key. Run `fireshark index verify trace.sqlite` with the original
+segments available or `fireshark monitor flows grant.json` with the matching
+retention limits. Reading history expires old rows. A missing or wrong key
+blocks access. Without a backup, rebuild an index from the originals at a new
+destination. Lost history requires its original key.
+
+To rotate one database, generate a different private key file. With the
+current key still selected, run `fireshark index rotate-key trace.sqlite /private/location/next.key`
+or `fireshark monitor rotate-history-key grant.json /private/location/next.key`.
+Allow free space for the rollback journal. Select the new key for that database
+and verify before retiring any old copy. Other databases and backups still
+need their original key. Keep both keys if rotation is interrupted and
+restore the backup if neither opens the database.
+
+Explicit indexes persist until replaced or deleted. Use
+`fireshark index delete trace.sqlite` or `fireshark monitor delete-history grant.json`
+with the current key. These actions unlink the selected database and leave
+keys, source captures, packet storage, backups, exports and monitor status
+alone. Unlinking cannot guarantee physical erasure from snapshots or SSDs.
+
+#### Storage cost
+
+Run `cargo run --locked --release -p fireshark-backend --example storage_cost`
+to compare identical synthetic writes with and without SQLCipher. On the M4 Pro
+Mac, each run wrote 16,384 rows in one transaction, synced the file, then reopened
+and read 100 rows. Values are medians of nine alternating pairs after one warm-up.
+
+| Synthetic data | File bytes, plain → protected | Write and sync, ms | Reopen and page, ms |
+|---|---:|---:|---:|
+| Indexed frames | 2,510,848 → 2,555,904 | 21.52 → 26.35 | 0.326 → 0.343 |
+| 512-byte flow records | 9,826,304 → 9,830,400 | 23.33 → 39.54 | 0.304 → 0.393 |
+
+These measurements isolate database costs. They exclude capture decoding,
+key provisioning and acquisition. Filesystem caches were uncontrolled.
+Throughput and packet loss under live load remain unmeasured.
 
 ## Limitations
 

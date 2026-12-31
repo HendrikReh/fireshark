@@ -290,6 +290,11 @@ separately in statistics and streams.
 
 ### Index large captures
 
+Building an index opts into durable encrypted metadata. Select and back up the
+[storage key](operations.md#protected-storage) before building. Keep it available
+for every CLI or MCP process that uses the index. Delete the index explicitly
+when the investigation ends.
+
 Keep your original pcap and pcapng segments immutable. Give each segment once,
 in a stable order. The first file is segment 0. Frame numbers start at 1 in
 each file. Use the same input order when rebuilding to preserve those IDs.
@@ -319,6 +324,7 @@ changes, reopen it before relying on a joined hello in the viewer.
 If an index predates QUIC decoding, a search for a server name could miss
 a connection. Schema 4 checks how the index was built before using it.
 Schemas 1 to 3 lack this information. Fireshark asks you to rebuild them
+and any plaintext SQLite index, including an older schema 4 file,
 from the original captures. It never upgrades them during a read.
 
 For rollback, keep the old index and build at a new path. To replace a
@@ -327,11 +333,12 @@ its path followed by every original capture in order. A failed import
 leaves the previous index intact. If the file contains additional tables or
 columns, build at a new path.
 
-Build in a private directory on a protected local disk. An abrupt stop
-can leave an unpublished temporary file beside the index. It can contain
-the same sensitive metadata. After confirming the builder has stopped,
-remove only files you can identify as abandoned staging files. Never open
-one as a completed index.
+Build in a private directory on a protected local disk. On the next build
+for that destination Fireshark checks for abandoned encrypted imports.
+It removes only matching, unlocked staging files with the original file
+identities. It skips ambiguous directories, active builders and old unmarked
+temporary files. Inspect such leftovers manually after stopping all builders.
+Never open one as a completed index.
 
 Store any saved cases, queries and notes separately. Use the investigation, source SHA-256 and finding ID to
 identify an annotation across rebuilds. MCP escalation notes stay in

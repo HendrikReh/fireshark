@@ -138,6 +138,10 @@ The optional `expires_at` is an exclusive Unix timestamp in seconds.
 Unknown keys, expired grants and mixing workspace settings with direct
 offline selections fail at startup.
 
+Select the [storage key](../guides/operations.md#protected-storage) in the server
+environment before creating or reopening an index. The same applies to
+persistent flow history. Keep keys outside all granted directories.
+
 `create_indexes` authorizes only the named new files under existing parents.
 `indexes` independently authorizes reopening them. Neither grants access to
 the captures. Include **all** originals in `captures` or `directories`.
@@ -245,8 +249,8 @@ allows up to 256 MiB of database pages for each temporary session.
   source and one-based frame numbers. Visibility still applies. Display
   filters require a separate durable index grant. Memory-only tools such
   as `list_packets`, comparison and note escalation are unavailable.
-- Use `close_capture` with the original `session_id`. SQLite manages an unnamed
-  temporary database in its local temporary storage. It can contain sensitive
+- Use `close_capture` with the original `session_id`. Fireshark encrypts the unnamed
+  temporary database with a disposable key. It can contain sensitive
   metadata. Closing or expiring a session releases the database after the
   last query finishes. The server checks idle sessions and workspace validity
   every five seconds and on access. No reusable index path is published.

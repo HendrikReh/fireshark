@@ -9,6 +9,7 @@ Versions that are missing here, such as 0.6 or 0.10, were never published. Their
 ### Added
 
 - Offline sessions, viewer rows and index work share a [512 MiB analysis budget per process](docs/references/mcp-server.md#analysis-budget-and-temporary-indexes). Operators can allow MCP to retry a memory-limited open with a temporary index.
+- [Protected storage](docs/guides/operations.md#protected-storage) for indexes and flow history with recovery, key rotation and deletion. Rebuild plaintext indexes from the originals. Start flow history in a new directory. History stays off by default and the viewer keeps recent paths only until quit.
 
 - MCP operators can [restrict queries and disclosures](docs/references/mcp-server.md#visibility-profiles) to aggregate counts, pseudonymous groups, metadata, forensic detail or full access. Existing capture grants default to full access. Tool results report the active profile and have a serialized size limit.
 - [Indexed display filters](docs/guides/analysis.md#filter-indexed-packets) apply the native predicate to decoded packets after selecting index candidates. CLI `index query -f` requires explicit sources. MCP `query_index` requires operator authorization for its new `filter` option.

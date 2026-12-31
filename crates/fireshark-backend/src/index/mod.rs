@@ -5,6 +5,7 @@ mod facts;
 mod filtered;
 mod generation;
 mod query;
+mod staging;
 pub use build::ImportSummary;
 pub use filtered::FilterGrant;
 pub use generation::Generation;
@@ -25,7 +26,7 @@ use thiserror::Error;
 
 const VERSION: i64 = 4;
 const MAGIC: i64 = 0x4653484b;
-const CACHE: &str = "PRAGMA trusted_schema=OFF; PRAGMA temp_store=FILE; PRAGMA cache_size=-16384; PRAGMA mmap_size=0;";
+const CACHE: &str = "PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-16384; PRAGMA mmap_size=0;";
 const MAX_SEGMENTS: usize = 1024;
 const MAX_FRAME: usize = 16 * 1024 * 1024;
 
@@ -150,6 +151,7 @@ pub struct Index {
     pub(crate) db: Connection,
     segments: Vec<Segment>,
     _charge: Reservation,
+    _lease: Option<crate::storage::Lease>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -173,11 +175,27 @@ impl Index {
     }
 
     fn open_reserved(path: &Path, charge: Reservation) -> Result<Self> {
-        let (db, version) = generation::open(path)?;
+        let lease = crate::storage::lease(path, false)?;
+        let (db, version) = generation::open(path, false)?;
         if version != VERSION {
             return Err(IndexError::Rebuild);
         }
-        Self::from_connection(db, charge)
+        let mut index = Self::from_connection(db, charge)?;
+        index._lease = Some(lease);
+        Ok(index)
+    }
+
+    pub fn maintain(path: &Path, operation: crate::storage::Maintenance) -> Result<()> {
+        let file = crate::storage::lease(path, true)?;
+        let schema = Connection::open_in_memory()?;
+        schema.execute_batch(include_str!("schema.sql"))?;
+        if !generation::replaceable(path, &schema)? {
+            return Err(IndexError::Invalid("refusing to alter a modified index"));
+        }
+        let db = generation::database(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        crate::storage::Key::operator(false)?.unlock(&db)?;
+        operation.run(db, &file, path)?;
+        Ok(())
     }
 
     fn from_connection(db: Connection, charge: Reservation) -> Result<Self> {
@@ -227,6 +245,7 @@ impl Index {
             db,
             segments,
             _charge: charge,
+            _lease: None,
         })
     }
 

@@ -1,3 +1,6 @@
+#[path = "support/index.rs"]
+mod db;
+use db::editable;
 use fireshark_backend::{
     AnalyzedCapture,
     browse::{BrowseError, Browser},
@@ -248,7 +251,7 @@ fn local_facts_recover_a_hello_beyond_the_legacy_window() {
     drop(db);
 
     // A missing observation cannot be interpreted as a negative match.
-    let damaged = rusqlite::Connection::open(&index).unwrap();
+    let damaged = editable(&index).unwrap();
     damaged
         .execute("UPDATE frames SET hello=NULL WHERE number=68", [])
         .unwrap();
@@ -354,7 +357,7 @@ fn invalid_hello_facts_fail_closed_for_detail_and_filters() {
     let path = fixtures().join("split-tls.pcapng");
     let files = std::slice::from_ref(&path);
     drop(Index::build(&index, files, false).unwrap());
-    let writer = rusqlite::Connection::open(&index).unwrap();
+    let writer = editable(&index).unwrap();
     let original: Vec<u8> = writer
         .query_row("SELECT hello FROM frames WHERE number=3", [], |row| {
             row.get(0)
@@ -397,7 +400,7 @@ fn invalid_hello_facts_fail_closed_for_detail_and_filters() {
     fs::copy(&path, &copy).unwrap();
     let second = dir.path().join("second");
     drop(Index::build(&second, std::slice::from_ref(&copy), false).unwrap());
-    let other = rusqlite::Connection::open(&second).unwrap();
+    let other = editable(&second).unwrap();
     other
         .execute("UPDATE frames SET hello=? WHERE number=3", [&original])
         .unwrap();
