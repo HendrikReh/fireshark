@@ -5,10 +5,12 @@ mod facts;
 mod filtered;
 mod generation;
 mod query;
+pub use build::ImportSummary;
 pub use filtered::FilterGrant;
 pub use generation::Generation;
 pub use query::{ConnectionSummary, Gap, Hit, IndexQuery, SearchPage, Unavailable};
 
+use crate::budget::{self, AnalysisBudget, BudgetError, Reservation};
 use crate::reference::stamp;
 use crate::reread::{RereadError, restore};
 use fireshark_core::{DecodedFrame, Frame, FrameOrigin};
@@ -29,6 +31,12 @@ const MAX_FRAME: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, Error)]
 pub enum IndexError {
+    #[error(transparent)]
+    Budget(#[from] BudgetError),
+    #[error(
+        "temporary index full. Check free disk space and the workspace temporary index byte limit"
+    )]
+    TemporaryFull,
     #[error(transparent)]
     Io(#[from] io::Error),
     #[error(transparent)]
@@ -141,6 +149,7 @@ impl Index {
 pub struct Index {
     pub(crate) db: Connection,
     segments: Vec<Segment>,
+    _charge: Reservation,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -159,10 +168,19 @@ pub struct PacketDetail {
 
 impl Index {
     pub fn open(path: &Path) -> Result<Self> {
+        let charge = AnalysisBudget::shared().reserve(budget::INDEX_BYTES)?;
+        Self::open_reserved(path, charge)
+    }
+
+    fn open_reserved(path: &Path, charge: Reservation) -> Result<Self> {
         let (db, version) = generation::open(path)?;
         if version != VERSION {
             return Err(IndexError::Rebuild);
         }
+        Self::from_connection(db, charge)
+    }
+
+    fn from_connection(db: Connection, charge: Reservation) -> Result<Self> {
         let generation = Generation::read(&db)?;
         let mut directory = db.prepare(
             "SELECT segment,path,stamp,sha,bytes,frames,decoded,streams,drops,first_ns,last_ns
@@ -205,7 +223,11 @@ impl Index {
         {
             return Err(IndexError::Invalid("invalid segment directory"));
         }
-        Ok(Self { db, segments })
+        Ok(Self {
+            db,
+            segments,
+            _charge: charge,
+        })
     }
 
     pub fn segments(&self) -> &[Segment] {

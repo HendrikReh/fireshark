@@ -12,6 +12,7 @@ pub mod analysis;
 pub mod audit;
 mod backend;
 pub mod browse;
+pub mod budget;
 mod capture;
 pub mod case;
 pub mod certificates;

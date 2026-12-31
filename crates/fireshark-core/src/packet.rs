@@ -151,6 +151,69 @@ impl Packet {
         }
     }
 
+    /// Heap capacity held by this decoded packet, excluding the source frame.
+    /// In particular, compressed DNS names can expand beyond the wire length.
+    pub fn buffer_bytes(&self) -> usize {
+        fn vec_bytes<T>(v: &Vec<T>) -> usize {
+            v.capacity() * size_of::<T>()
+        }
+        fn strings(v: &Vec<String>) -> usize {
+            vec_bytes(v) + v.iter().map(String::capacity).sum::<usize>()
+        }
+        let text = |s: &Option<String>| s.as_ref().map_or(0, String::capacity);
+        use crate::DnsAnswerData as Answer;
+        vec_bytes(&self.layers)
+            + vec_bytes(&self.spans)
+            + vec_bytes(&self.issues)
+            + self
+                .layers
+                .iter()
+                .map(|layer| match layer {
+                    Layer::Dns(d) => {
+                        text(&d.query_name)
+                            + vec_bytes(&d.answers)
+                            + d.answers
+                                .iter()
+                                .map(|a| {
+                                    a.name.capacity()
+                                        + match &a.data {
+                                            Answer::Name(s)
+                                            | Answer::Mx { exchange: s, .. }
+                                            | Answer::Srv { target: s, .. } => s.capacity(),
+                                            Answer::Soa {
+                                                primary, mailbox, ..
+                                            } => primary.capacity() + mailbox.capacity(),
+                                            Answer::Txt(v) => strings(v),
+                                            Answer::Other(v) => vec_bytes(v),
+                                            Answer::A(_) | Answer::Aaaa(_) => 0,
+                                        }
+                                })
+                                .sum::<usize>()
+                    }
+                    Layer::Http(h) => {
+                        text(&h.method)
+                            + text(&h.uri)
+                            + text(&h.reason)
+                            + h.version.capacity()
+                            + text(&h.host)
+                            + text(&h.content_type)
+                    }
+                    Layer::TlsClientHello(h) => {
+                        vec_bytes(&h.cipher_suites)
+                            + vec_bytes(&h.compression_methods)
+                            + text(&h.sni)
+                            + strings(&h.alpn)
+                            + vec_bytes(&h.supported_versions)
+                            + vec_bytes(&h.signature_algorithms)
+                            + vec_bytes(&h.key_share_groups)
+                    }
+                    Layer::TlsServerHello(h) => text(&h.alpn),
+                    Layer::Quic(q) => q.source_id.capacity() + q.destination_id.capacity(),
+                    _ => 0,
+                })
+                .sum::<usize>()
+    }
+
     /// Protocol layers in parse order.
     pub fn layers(&self) -> &[Layer] {
         &self.layers

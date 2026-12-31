@@ -266,3 +266,163 @@ fn revoked_build_leaves_no_index_or_temporary_output() {
     assert!(matches!(attempt, Err(IndexError::Invalid("revoked"))));
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
 }
+
+fn repeated_packets(path: &Path, packets: usize) {
+    let source = fs::read(fixture().with_file_name("minimal.pcap")).unwrap();
+    let mut bytes = source[..24].to_vec();
+    bytes.extend(source[24..].repeat(packets));
+    fs::write(path, bytes).unwrap();
+}
+
+#[tokio::test]
+async fn temporary_fallback_needs_operator_consent_and_expires_on_close() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("capture");
+    let policy = dir.path().join("grant.json");
+    repeated_packets(&source, 20_000);
+    let launch = |bytes: u64| {
+        fs::write(
+            &policy,
+            json!({"captures":[source],"temporary_index_bytes":bytes}).to_string(),
+        )
+        .unwrap();
+        let mut cmd = server();
+        cmd.env("FIRESHARK_ANALYSIS_BYTES", (32 << 20).to_string())
+            .env("SQLITE_TMPDIR", dir.path())
+            .arg("--workspace")
+            .arg(&policy);
+        TokioChildProcess::new(cmd).unwrap()
+    };
+    for (bytes, message) in [
+        (0, "requires workspace permission"),
+        (128 << 10, "temporary index full"),
+    ] {
+        let client = ().serve(launch(bytes)).await.unwrap();
+        let error = client
+            .call_tool(request(
+                "open_capture",
+                json!({"path":source, "temporary_index_bytes": 64 << 20}),
+            ))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains(message), "{error}");
+        client.cancel().await.unwrap();
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+    let client = ().serve(launch(64 << 20)).await.unwrap();
+    for _ in 0..2 {
+        let opened = call(client.peer(), "open_capture", json!({"path":source})).await;
+        assert_eq!(opened["packet_count"], 20_000);
+        assert_eq!(opened["protocol_counts"][0]["packet_count"], 20_000);
+        let handle = opened["temporary_index"].as_str().unwrap();
+        assert!(handle.starts_with("session:"));
+        let page = call(
+            client.peer(),
+            "query_index",
+            json!({"index":handle, "limit":2}),
+        )
+        .await;
+        assert_eq!(page["hits"].as_array().unwrap().len(), 2);
+        let packet = call(
+            client.peer(),
+            "index_packet",
+            json!({"index":handle, "source":source, "segment":0,"frame":2}),
+        )
+        .await;
+        assert_eq!(packet["index"], 1);
+        let id = &opened["session_id"];
+        assert!(
+            client
+                .call_tool(request("list_packets", json!({"session_id":id})))
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("index tools")
+        );
+        call(client.peer(), "close_capture", json!({"session_id":id})).await;
+        assert!(
+            client
+                .call_tool(request("query_index", json!({"index":handle})))
+                .await
+                .is_err()
+        );
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_mixed_opens_observe_default_budget_and_release_on_close() {
+    use fireshark_backend::budget::{AnalysisBudget, DEFAULT_BYTES};
+    let pool = AnalysisBudget::new(DEFAULT_BYTES);
+    let tools = ToolService::new(SessionManager::with_budget(
+        8,
+        Duration::from_secs(60),
+        pool.clone(),
+    ));
+    let dir = tempfile::tempdir().unwrap();
+    let mut jobs = tokio::task::JoinSet::new();
+    for n in [1, 50, 500, 3000, 60_000, 75_000, 85_000, 95_000] {
+        let path = dir.path().join(n.to_string());
+        repeated_packets(&path, n);
+        let tools = tools.clone();
+        jobs.spawn(async move { tools.open_capture(path, None).await });
+    }
+    let mut ids = Vec::new();
+    let mut denied = 0;
+    while let Some(result) = jobs.join_next().await {
+        match result.unwrap() {
+            Ok(session) => ids.push(session.session_id),
+            Err(e) => {
+                assert!(e.to_string().contains("byte budget"), "{e}");
+                denied += 1;
+            }
+        }
+        assert!(pool.used() <= DEFAULT_BYTES);
+    }
+    eprintln!(
+        "{} accepted, {denied} denied, {} bytes retained",
+        ids.len(),
+        pool.used()
+    );
+    assert!(denied > 0 && !ids.is_empty());
+    for id in ids {
+        tools.close_capture(&id).await.unwrap();
+    }
+    assert_eq!(pool.used(), 0);
+}
+
+#[tokio::test]
+async fn cached_findings_and_in_flight_snapshots_have_distinct_lifetimes() {
+    use fireshark_backend::budget::AnalysisBudget;
+    let pool = AnalysisBudget::new(32 << 20);
+    let tools = ToolService::new(SessionManager::with_budget(
+        1,
+        Duration::from_secs(60),
+        pool.clone(),
+    ));
+    let id = tools
+        .open_capture(fixture().with_file_name("fuzz-2006-06-26-2594.pcap"), None)
+        .await
+        .unwrap()
+        .session_id;
+    let snapshot = tools.acquire_capture_for_reassembly(&id).await.unwrap();
+    let before = pool.used();
+    let held = pool.reserve(pool.limit() - before).unwrap();
+    assert!(tools.list_findings(&id, None, None).await.is_err());
+    drop(held);
+    let findings = tools.list_findings(&id, None, None).await.unwrap();
+    assert!(pool.used() > before);
+    let note = &findings[0].id;
+    tools
+        .escalate_finding(&id, note, &"x".repeat(8192))
+        .await
+        .unwrap();
+    let large = pool.used();
+    tools.escalate_finding(&id, note, "x").await.unwrap();
+    assert!(pool.used() < large);
+    tools.close_capture(&id).await.unwrap();
+    assert_eq!(pool.used(), before);
+    drop(snapshot);
+    assert_eq!(pool.used(), 0);
+}

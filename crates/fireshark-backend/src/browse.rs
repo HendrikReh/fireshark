@@ -24,6 +24,7 @@ use fireshark_dissectors::CaptureDecoder;
 use fireshark_file::{CaptureError, CaptureReader};
 use serde::{Deserialize, Serialize};
 
+use crate::budget::{self, AnalysisBudget, BudgetError, Reservation};
 use crate::reference::stamp;
 use crate::reread::{HelloFact, Replay, RereadError, restore};
 use crate::services::Services;
@@ -36,6 +37,8 @@ const NONE: u32 = u32::MAX;
 
 #[derive(Debug, thiserror::Error)]
 pub enum BrowseError {
+    #[error(transparent)]
+    Budget(#[from] BudgetError),
     #[error(transparent)]
     Capture(#[from] CaptureError),
     #[error(transparent)]
@@ -164,6 +167,7 @@ struct Row {
 }
 
 pub struct Browser {
+    _charge: Reservation,
     file: File,
     opened: String,
     overview: Overview,
@@ -197,8 +201,19 @@ impl Browser {
     pub fn open_with_limit(
         path: &Path,
         limit: usize,
+        progress: impl FnMut(Progress) -> io::Result<()>,
+    ) -> Result<Self, BrowseError> {
+        Self::open_budgeted(path, limit, AnalysisBudget::shared(), progress)
+    }
+
+    pub fn open_budgeted(
+        path: &Path,
+        limit: usize,
+        budget: &AnalysisBudget,
         mut progress: impl FnMut(Progress) -> io::Result<()>,
     ) -> Result<Self, BrowseError> {
+        let _job = budget.reserve(budget::IMPORT_BYTES)?;
+        let mut charge = budget.reserve(64 << 10)?;
         let file = File::open(path)?;
         let metadata = file.metadata()?;
         let opened = stamp(&metadata);
@@ -260,7 +275,16 @@ impl Browser {
                     break;
                 }
             };
+            // Reserve vector growth, list/sort scratch and cached group positions.
+            charge.grow(2 * size_of::<Row>() + 32)?;
+            let previous_contexts = contexts.all.len();
+            let previous_texts = texts.all.len();
+            let previous_entries = entries.len();
+            let previous_flows = tracker.stream_count();
             let context = contexts.id(origin, &mut texts);
+            if contexts.all.len() != previous_contexts {
+                charge.grow(4 * size_of::<FrameOrigin>() + budget::metadata_bytes(origin))?;
+            }
             let ticks = origin.clock.map_or(0, |clock| clock.ticks);
             let header = (reader.data_offset() - record) as u8;
             let decoded = DecodedFrame::new(frame, packet);
@@ -285,7 +309,26 @@ impl Browser {
                 issues: !decoded.packet().issues().is_empty(),
                 replay: Replay::of(decoded.packet()),
             };
+            if tracker.stream_count() != previous_flows {
+                charge.grow(budget::FLOW_BYTES)?;
+            }
+            if entries.len() != previous_entries {
+                // Service entries, lookup tables, grouped projections and sort keys.
+                charge.grow(2048)?;
+            }
+            for text in &texts.all[previous_texts..] {
+                charge.grow(text.len() + 192)?;
+            }
+            if decoded.packet().layers().iter().any(|l| {
+                matches!(
+                    l,
+                    fireshark_core::Layer::Dns(_) | fireshark_core::Layer::Http(_)
+                )
+            }) {
+                charge.grow(decoded.packet().buffer_bytes())?;
+            }
             if let Some(fact) = HelloFact::capture(decoded.packet(), row.replay) {
+                charge.grow(decoded.packet().buffer_bytes() + 2 * size_of::<(u32, HelloFact)>())?;
                 hellos.push((number, fact));
             }
             *protocols.entry(row.protocol).or_default() += 1;
@@ -318,6 +361,7 @@ impl Browser {
             .protocols
             .sort_by(|a, b| (b.count, &a.name).cmp(&(a.count, &b.name)));
         Ok(Self {
+            _charge: charge,
             file,
             opened,
             overview,
@@ -344,12 +388,6 @@ impl Browser {
         let hits = |test: &dyn Fn(&str) -> bool| -> Vec<bool> {
             self.texts.iter().map(|text| test(text)).collect()
         };
-        let words: Vec<_> = query
-            .text
-            .split_whitespace()
-            .map(TextSearch::new)
-            .map(|word| hits(&|text| word.contained_in(text)))
-            .collect();
         let address = query.address.as_deref().map(|address| {
             // IPv6 addresses are in brackets, so a colon starts a port.
             hits(&|text| {
@@ -371,7 +409,6 @@ impl Browser {
         });
 
         let matches = |row: &Row| {
-            let process = self.processes[row.context as usize];
             let ends = [row.source, row.destination];
             protocol.is_none_or(|id| row.protocol == id)
                 && (!query.issues_only || row.issues)
@@ -380,17 +417,32 @@ impl Browser {
                 && address
                     .as_ref()
                     .is_none_or(|hits| ends.iter().any(|&id| hits[id as usize]))
-                && words.iter().all(|hits| {
-                    let columns = [Some(row.protocol), Some(row.source), Some(row.destination)];
-                    let mut columns = columns.into_iter().chain([process]).flatten();
-                    columns.any(|id| hits[id as usize])
-                })
         };
         let mut list: Vec<u32> = (0..)
             .zip(&self.rows)
             .filter(|(_, row)| matches(row))
             .map(|(at, _)| at)
             .collect();
+        // Intersect in place so the scratch space is one bitmap even for
+        // many search terms and millions of distinct addresses.
+        for word in query.text.split_whitespace().map(TextSearch::new) {
+            if list.is_empty() {
+                break;
+            }
+            let matches = hits(&|text| word.contained_in(text));
+            list.retain(|&at| {
+                let row = &self.rows[at as usize];
+                [
+                    Some(row.protocol),
+                    Some(row.source),
+                    Some(row.destination),
+                    self.processes[row.context as usize],
+                ]
+                .into_iter()
+                .flatten()
+                .any(|id| matches[id as usize])
+            });
+        }
         for sort in query.sort.iter().rev() {
             self.sort(&mut list, *sort);
         }

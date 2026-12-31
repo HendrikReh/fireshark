@@ -41,6 +41,8 @@ pub(crate) struct Policy {
     alias_key: Option<hmac::Key>,
 }
 
+pub(crate) const RESOURCE_LIMIT: rmcp::model::ErrorCode = rmcp::model::ErrorCode(-32001);
+
 fn denied() -> ErrorData {
     ErrorData::invalid_params("operation not authorized by visibility profile", None)
 }
@@ -304,12 +306,15 @@ impl Policy {
     pub fn disclose(
         &self,
         response: Result<CallToolResponse, ErrorData>,
+        page: Option<&mut fireshark_backend::budget::Reservation>,
     ) -> Result<CallToolResponse, ErrorData> {
         // Even parser/serde diagnostics can contain literals, paths or names.
         let mut response = if self.full() {
             response?
         } else {
-            response.map_err(|_| denied())?
+            response.map_err(|e| if e.code == RESOURCE_LIMIT {
+                ErrorData::new(RESOURCE_LIMIT, "analysis resource limit reached. Close sessions or ask the operator about storage limits", None)
+            } else { denied() })?
         };
         let CallToolResponse::Complete(result) = &mut response else {
             return Err(denied());
@@ -329,11 +334,22 @@ impl Policy {
         // Count the actual envelope, including the escaped JSON copy in the
         // text fallback. Stop at the limit without allocating a third copy.
         let limit = if self.full() { 64 << 20 } else { 8 << 20 };
-        if serde_json::to_writer(DisclosureBudget(limit), result).is_err() {
+        let mut remaining = DisclosureBudget(limit);
+        if serde_json::to_writer(&mut remaining, result).is_err() {
             return Err(ErrorData::invalid_params(
                 "result too large for disclosure",
                 None,
             ));
+        }
+        if let Some(page) = page {
+            let bytes = limit - remaining.0;
+            page.grow(bytes.saturating_sub(page.bytes())).map_err(|_| {
+                ErrorData::new(
+                    RESOURCE_LIMIT,
+                    "analysis byte budget exhausted. Request a smaller page",
+                    None,
+                )
+            })?;
         }
         Ok(response)
     }
@@ -379,7 +395,7 @@ mod tests {
         // Both copies separately fit the 8 MiB limit, together they do not.
         let data = serde_json::json!({"value":"private!".repeat(1 << 19)});
         let response = CallToolResult::structured(data);
-        let err = policy.disclose(Ok(response.into())).unwrap_err();
+        let err = policy.disclose(Ok(response.into()), None).unwrap_err();
         assert_eq!(err.message, "result too large for disclosure");
         assert!(err.data.is_none());
     }

@@ -82,8 +82,13 @@ pub fn list_decode_issues(
 }
 
 pub fn summarize_protocols(capture: &AnalyzedCapture) -> Vec<ProtocolCountView> {
-    let mut protocols = capture
-        .protocol_counts()
+    sorted_protocols(capture.protocol_counts())
+}
+
+pub(crate) fn sorted_protocols(
+    counts: &std::collections::BTreeMap<String, usize>,
+) -> Vec<ProtocolCountView> {
+    let mut protocols = counts
         .iter()
         .map(|(protocol, packet_count)| ProtocolCountView {
             protocol: protocol.clone(),

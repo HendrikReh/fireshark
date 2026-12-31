@@ -12,11 +12,13 @@ use crate::model::{
     PacketDetailView, PacketSummaryView, PortDiffView, ProtocolCountView, ProtocolDiffView,
     StreamView,
 };
+use crate::offline::OfflineGrant;
 use crate::query::{
     PacketSearch, format_timestamp, get_packet, get_stream, list_decode_issues, list_packets,
     list_streams, search_packets, summarize_protocols, top_endpoints,
 };
-use crate::session::{SessionError, SessionManager};
+use crate::session::{SessionError, SessionManager, TemporaryIndex};
+use fireshark_backend::{AnalysisError, analysis::CaptureStorage};
 use fireshark_backend::{AnalyzedCapture, AuditEngine, DEFAULT_MAX_PACKETS, VALID_PROFILES};
 
 const DEFAULT_MAX_SESSIONS: usize = 8;
@@ -75,7 +77,15 @@ impl ToolService {
     }
 
     pub(crate) async fn revoke_sessions(&self) {
-        *self.sessions.lock().await = SessionManager::new(DEFAULT_MAX_SESSIONS);
+        self.sessions.lock().await.clear();
+    }
+
+    pub(crate) async fn expire_idle(&self) {
+        self.sessions.lock().await.expire_idle();
+    }
+
+    pub(crate) async fn temporary_index(&self, id: &str) -> Option<TemporaryIndex> {
+        self.sessions.lock().await.temporary(id)
     }
 
     // ── helpers ───────────────────────────────────────────────────────
@@ -87,11 +97,7 @@ impl ToolService {
         session_id: &str,
     ) -> Result<Arc<AnalyzedCapture>, ToolError> {
         let mut sessions = self.sessions.lock().await;
-        sessions.expire_idle();
-        let session = sessions
-            .get_mut(session_id)
-            .ok_or_else(|| SessionError::NotFound(session_id.to_string()))?;
-        session.touch();
+        let session = sessions.access(session_id)?;
         Ok(session.capture_arc())
     }
 
@@ -106,38 +112,81 @@ impl ToolService {
         path: impl AsRef<Path>,
         max_packets: Option<usize>,
     ) -> Result<OpenCaptureResponse, ToolError> {
-        let limit = max_packets.unwrap_or(DEFAULT_MAX_PACKETS).min(1_000_000);
-        let capture_path = path.as_ref().to_path_buf();
+        self.open_authorized(path.as_ref().to_owned(), max_packets, None)
+            .await
+    }
 
-        // 1. Quick check: expire idle sessions first, then verify room.
-        {
+    pub(crate) async fn open_authorized(
+        &self,
+        path: PathBuf,
+        max_packets: Option<usize>,
+        grant: Option<Arc<OfflineGrant>>,
+    ) -> Result<OpenCaptureResponse, ToolError> {
+        let limit = max_packets.unwrap_or(DEFAULT_MAX_PACKETS).min(1_000_000);
+        let budget = {
             let mut sessions = self.sessions.lock().await;
             sessions.expire_idle();
             sessions.check_limit()?;
-        }
-        // Lock released here.
-
-        // 2. Expensive I/O — no lock held. Opening a named pipe would wait
-        //    for a writer. A missing path is reported by the reader.
-        if std::fs::metadata(&capture_path).is_ok_and(|m| !m.is_file()) {
+            sessions.budget.clone()
+        };
+        if std::fs::metadata(&path).is_ok_and(|m| !m.is_file()) {
             return Err(ToolError::NotAFile);
         }
-        let capture = AnalyzedCapture::open_with_limit(&path, limit)
-            .map_err(|e| ToolError::Session(SessionError::Analysis(e)))?;
-
-        // 3. Re-acquire lock, expire again (time may have passed), and
-        //    recheck the limit to prevent concurrent opens from exceeding
-        //    max_sessions.
+        // Dropping the async request also stops the detached blocking worker.
+        // The worker never publishes a session or holds the session lock.
+        let lifetime = Arc::new(());
+        let request = Arc::downgrade(&lifetime);
+        let worker_grant = grant.clone();
+        let source = path.clone();
+        let opened = tokio::task::spawn_blocking(move || -> Result<_, SessionError> {
+            let cancelled = || {
+                request.strong_count() == 0
+                    || worker_grant.as_ref().is_some_and(|g| g.check().is_err())
+            };
+            let temporary = worker_grant
+                .as_ref()
+                .filter(|g| g.policy.authorize("query_index").is_ok())
+                .and_then(|g| g.temporary_index_bytes);
+            match CaptureStorage::open(&source, limit, &budget, temporary, cancelled) {
+                Ok(opened) => Ok(opened),
+                Err(AnalysisError::Budget(e)) if worker_grant.is_some() => {
+                    Err(SessionError::NoSpill(e))
+                }
+                Err(AnalysisError::Index(e)) => Err(e.into()),
+                Err(error) => Err(error.into()),
+            }
+        })
+        .await
+        .map_err(|_| SessionError::Interrupted)??;
         let mut sessions = self.sessions.lock().await;
         sessions.expire_idle();
         sessions.check_limit()?;
-        let session_id = sessions.insert_with_path(capture, capture_path);
-
-        let session = sessions
-            .get_mut(&session_id)
-            .ok_or_else(|| SessionError::NotFound(session_id.clone()))?;
-        session.touch();
-        Ok(open_capture_response(session.capture(), &session.id))
+        if let Some(grant) = grant {
+            grant.check().map_err(SessionError::from)?;
+        }
+        match opened {
+            CaptureStorage::Memory(capture) => {
+                let mut response = open_capture_response(&capture, "");
+                response.session_id = sessions.insert_with_path(capture, path);
+                Ok(response)
+            }
+            CaptureStorage::Indexed(index, summary) => {
+                let segment = &index.segments()[0];
+                let packet_count = segment.decoded as usize;
+                let skipped_frames = (segment.frames - segment.decoded) as usize;
+                let session_id = sessions.insert_temporary(index);
+                Ok(OpenCaptureResponse {
+                    temporary_index: Some(format!("session:{session_id}")),
+                    session_id,
+                    backend: "native".into(),
+                    packet_count,
+                    skipped_frames,
+                    unsupported_link_types: summary.unsupported,
+                    decode_issue_count: summary.issues,
+                    protocol_counts: crate::query::sorted_protocols(&summary.protocols),
+                })
+            }
+        }
     }
 
     pub async fn close_capture(&self, session_id: &str) -> Result<CloseCaptureResponse, ToolError> {
@@ -156,11 +205,7 @@ impl ToolService {
         session_id: &str,
     ) -> Result<SessionSnapshot, ToolError> {
         let mut sessions = self.sessions.lock().await;
-        sessions.expire_idle();
-        let session = sessions
-            .get_mut(session_id)
-            .ok_or_else(|| SessionError::NotFound(session_id.to_string()))?;
-        session.touch();
+        let session = sessions.access(session_id)?;
         Ok(SessionSnapshot {
             capture: session.capture_arc(),
             path: session.path().map(|p| p.to_path_buf()),
@@ -312,6 +357,12 @@ impl ToolService {
         }
 
         let capture = self.acquire_capture(session_id).await?;
+        let _work = self
+            .sessions
+            .lock()
+            .await
+            .access(session_id)?
+            .audit_work()?;
         let findings: Vec<FindingView> = AuditEngine::audit_with_profile(&capture, profile)
             .into_iter()
             .map(|finding| FindingView::from_capture(finding, &capture))
@@ -336,7 +387,7 @@ impl ToolService {
 
         // Collect findings first (releases the mutable borrow from findings()).
         let results: Vec<FindingView> = session
-            .findings()
+            .findings()?
             .iter()
             .filter(|finding| matches_filter(&finding.severity, severity))
             .filter(|finding| matches_filter(&finding.category, category))
@@ -358,7 +409,7 @@ impl ToolService {
         let session = require_session(&mut sessions, session_id)?;
 
         let finding = session
-            .findings()
+            .findings()?
             .iter()
             .find(|finding| finding.id == finding_id)
             .cloned()
@@ -380,7 +431,7 @@ impl ToolService {
 
         // Verify the finding exists.
         let finding = session
-            .findings()
+            .findings()?
             .iter()
             .find(|f| f.id == finding_id)
             .cloned()
@@ -390,7 +441,7 @@ impl ToolService {
             })?;
 
         // Record escalation.
-        session.escalate(finding_id.to_string(), notes.to_string());
+        session.escalate(finding_id.to_string(), notes.to_string())?;
 
         // Return the finding with escalation info.
         Ok(FindingView {
@@ -442,7 +493,7 @@ impl ToolService {
         let finding_count = {
             let mut sessions = self.sessions.lock().await;
             let session = require_session(&mut sessions, session_id)?;
-            session.findings().len()
+            session.findings()?.len()
         };
 
         Ok(CaptureSummaryView {
@@ -462,16 +513,12 @@ fn require_session<'a>(
     sessions: &'a mut SessionManager,
     session_id: &str,
 ) -> Result<&'a mut crate::session::CaptureSession, ToolError> {
-    sessions.expire_idle();
-    let session = sessions
-        .get_mut(session_id)
-        .ok_or_else(|| SessionError::NotFound(session_id.to_string()))?;
-    session.touch();
-    Ok(session)
+    Ok(sessions.access(session_id)?)
 }
 
 fn open_capture_response(capture: &AnalyzedCapture, session_id: &str) -> OpenCaptureResponse {
     OpenCaptureResponse {
+        temporary_index: None,
         session_id: session_id.to_string(),
         backend: "native".to_string(),
         packet_count: capture.packet_count(),
