@@ -1,3 +1,6 @@
+#[path = "support/index.rs"]
+mod db;
+use db::editable;
 use fireshark_backend::{
     AnalyzedCapture, FrameReference,
     index::{FilterGrant, Index, IndexError, IndexQuery},
@@ -176,7 +179,7 @@ fn an_index_cannot_redirect_a_filter_to_another_source() {
     let index = dir.path().join("db");
     let paths = fixtures();
     Index::build(&index, &paths, false).unwrap();
-    let sql = rusqlite::Connection::open(&index).unwrap();
+    let sql = editable(&index).unwrap();
     sql.execute(
         "UPDATE segments SET path = ? WHERE segment=0",
         ["/unselected/does-not-exist.pcap"],

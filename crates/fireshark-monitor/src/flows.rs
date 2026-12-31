@@ -10,6 +10,7 @@ use std::net::SocketAddr;
 #[serde(deny_unknown_fields)]
 pub struct FlowPolicy {
     pub max_bytes: u64,
+    #[serde(default = "month")]
     pub max_age_secs: u64,
     pub reports: Option<PathBuf>,
 }
@@ -165,6 +166,10 @@ pub(crate) struct Flows {
     interval: u64,
 }
 
+fn month() -> u64 {
+    30 * 24 * 3600
+}
+
 impl FlowPolicy {
     fn open(&self, dir: &Path, create: bool) -> Result<Store> {
         Store::open(
@@ -201,6 +206,14 @@ impl FlowPolicy {
 }
 
 impl Grant {
+    pub fn maintain_flows(&self, action: fireshark_backend::storage::Maintenance) -> Result<()> {
+        let policy = self
+            .flows
+            .as_ref()
+            .ok_or(Error::Invalid("flow history disabled"))?;
+        Store::maintain_flows(&self.directory, policy, action)
+    }
+
     pub fn flows(&self, limit: u32, before: Option<u64>) -> Result<History> {
         if !(1..=100).contains(&limit) {
             return Err(Error::Invalid("limit must be 1–100"));

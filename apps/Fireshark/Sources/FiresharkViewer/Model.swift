@@ -126,8 +126,8 @@ final class ViewerModel: ObservableObject {
     ) {
         self.cli = cli
         self.defaults = defaults
-        recents = (defaults?.stringArray(forKey: Self.recentKey) ?? [])
-            .filter { FileManager.default.fileExists(atPath: $0) }.map { URL(filePath: $0) }
+        // Discard the previous plaintext path cache on upgrade.
+        defaults?.removeObject(forKey: Self.recentKey)
     }
 
     var sample: URL? { Bundle.main.url(forResource: "apple-history", withExtension: "pcapng") }
@@ -233,7 +233,6 @@ final class ViewerModel: ObservableObject {
         // Follow the number of recent items chosen in System Settings.
         let limit = NSDocumentController.shared.maximumRecentDocumentCount
         recents = Array(([url] + recents.filter { $0.path != url.path }).prefix(limit))
-        defaults?.set(recents.map(\.path), forKey: Self.recentKey)
     }
 
     func clearRecents() {

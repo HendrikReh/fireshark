@@ -26,6 +26,7 @@ mod reread;
 mod resolutions;
 mod search;
 pub mod services;
+pub mod storage;
 mod tshark;
 
 pub use analysis::{AnalysisError, AnalyzedCapture, DEFAULT_MAX_PACKETS};

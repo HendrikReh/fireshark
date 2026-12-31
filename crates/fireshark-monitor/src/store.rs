@@ -1,12 +1,16 @@
 //! Private per-mode databases. Bound allocated pages as well as record age.
 use super::*;
+use fireshark_backend::storage;
 use rusqlite::{Connection, ErrorCode, OpenFlags, params};
 
 #[cfg(unix)]
 mod journal;
 
+const FLOW_ID: i64 = 0x46534846;
+
 pub(crate) struct Store {
     pub db: Connection,
+    lease: Option<storage::Lease>,
     packets: bool,
     age_ms: u64,
     max_bytes: u64,
@@ -63,12 +67,72 @@ fn wait_for_packet_lock(delay: Option<Duration>) -> bool {
 
 impl Store {
     pub fn open(dir: &Path, file: &str, bytes: u64, seconds: u64, create: bool) -> Result<Self> {
+        Self::open_inner(dir, file, bytes, seconds, create, false)
+    }
+
+    pub(crate) fn maintain_flows(
+        dir: &Path,
+        policy: &flows::FlowPolicy,
+        action: storage::Maintenance,
+    ) -> Result<()> {
+        let store = Self::open_inner(
+            dir,
+            "flows.sqlite",
+            policy.max_bytes,
+            policy.max_age_secs,
+            false,
+            true,
+        )?;
+        let lease = store
+            .lease
+            .ok_or(Error::Invalid("expected a flow database"))?;
+        let path = dir.canonicalize()?.join("flows.sqlite");
+        let unexpected: bool = store.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema
+            WHERE name NOT IN ('policy','pins','records','age','evictable') AND name NOT GLOB 'sqlite_*')
+            OR (SELECT COUNT(*) FROM pragma_table_xinfo('records')) != 6
+            OR (SELECT COUNT(*) FROM pragma_table_xinfo('policy')) != 3
+            OR (SELECT COUNT(*) FROM pragma_table_xinfo('pins')) != 2",
+            [],
+            |row| row.get(0),
+        )?;
+        if unexpected {
+            return Err(Error::Invalid(
+                "refusing to alter a modified history database",
+            ));
+        }
+        if let storage::Maintenance::Rotate(key) = &action
+            && key.canonicalize()?.starts_with(dir.canonicalize()?)
+        {
+            return Err(Error::Invalid(
+                "keep the history key outside the recording directory",
+            ));
+        }
+        action.run(store.db, &lease, &path)?;
+        Ok(())
+    }
+
+    fn open_inner(
+        dir: &Path,
+        file: &str,
+        bytes: u64,
+        seconds: u64,
+        create: bool,
+        exclusive: bool,
+    ) -> Result<Self> {
         validate(bytes, seconds)?;
         private_dir(dir, false)?;
         // On macOS /var redirects to /private/var. Resolve ancestors only,
         // keeping SQLite's no-follow protection on the database itself.
         let path = dir.canonicalize()?.join(file);
-        if create && !path.try_exists()? {
+        let packets = file == "packets.sqlite";
+        let new = create && !path.try_exists()?;
+        let key = if packets {
+            None
+        } else {
+            Some(storage::Key::history(&dir.canonicalize()?, new)?)
+        };
+        if new {
             let mut opts = OpenOptions::new();
             #[cfg(unix)]
             {
@@ -93,7 +157,10 @@ impl Store {
             }
         }
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW;
-        let packets = file == "packets.sqlite";
+        let lease = key
+            .as_ref()
+            .map(|_| storage::lease(&path, exclusive))
+            .transpose()?;
         #[cfg(unix)]
         let buffered = if create && packets {
             journal::name()
@@ -113,6 +180,16 @@ impl Store {
             Some(name) => Connection::open_with_flags_and_vfs(path, flags, name)?,
             None => Connection::open_with_flags(path, flags)?,
         };
+        if let Some(key) = key {
+            key.unlock(&db)?;
+            if create && m.len() == 0 {
+                db.pragma_update(None, "application_id", FLOW_ID)?;
+            } else if db.query_row("PRAGMA application_id", [], |row| row.get::<_, i64>(0))?
+                != FLOW_ID
+            {
+                return Err(Error::Invalid("unrecognized history database"));
+            }
+        }
         if packets {
             db.busy_handler(Some(if create {
                 |n| wait_for_packet_lock(packet_retry(n))
@@ -165,6 +242,7 @@ impl Store {
             ));
         }
         Ok(Self {
+            lease,
             db,
             packets,
             age_ms: seconds * 1000,

@@ -226,9 +226,22 @@ impl Launch {
             use std::os::unix::process::CommandExt;
             cmd.process_group(0);
         }
+        cmd.env_clear();
+        if self.grant.flows.is_some() {
+            // Forward selectors only to the analysis worker. The collector
+            // has a separate empty environment and never receives keys.
+            for name in [
+                "HOME",
+                fireshark_backend::storage::KEY_FILE,
+                fireshark_backend::storage::KEYCHAIN,
+            ] {
+                if let Some(value) = std::env::var_os(name) {
+                    cmd.env(name, value);
+                }
+            }
+        }
         let mut child = cmd
             .arg(WORKER)
-            .env_clear()
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

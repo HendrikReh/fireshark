@@ -1,5 +1,7 @@
+#[path = "support/index.rs"]
+mod db;
+use db::editable;
 use fireshark_backend::index::{FilterGrant, Index, IndexError, IndexQuery};
-use rusqlite::Connection;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -23,7 +25,7 @@ fn old_generations_require_explicit_rebuild_even_if_the_source_is_unchanged() {
     let path = dir.path().join("old.sqlite");
     for version in 1..=3 {
         drop(Index::build(&path, &[source()], true).unwrap());
-        let db = Connection::open(&path).unwrap();
+        let db = editable(&path).unwrap();
         db.execute_batch("DROP TABLE generation").unwrap();
         if version < 3 {
             db.execute_batch("ALTER TABLE frames DROP COLUMN hello")
@@ -86,10 +88,7 @@ fn directory_and_semantic_versions_must_match_the_published_generation() {
         "UPDATE segments SET sha=(SELECT sha FROM segments WHERE segment=1) WHERE segment=0",
         "DELETE FROM segments WHERE segment=1",
     ] {
-        Connection::open(&path)
-            .unwrap()
-            .execute(change, [])
-            .unwrap();
+        editable(&path).unwrap().execute(change, []).unwrap();
         must_rebuild(&path);
         Index::build(&path, &sources, true)
             .unwrap()
@@ -119,7 +118,7 @@ fn replacement_preserves_notes_and_rejects_changes_during_import() {
     let path = dir.path().join("idx");
     drop(Index::build(&path, &[source()], false).unwrap());
     let add_notes = || {
-        Connection::open(&path).unwrap().execute_batch(
+        editable(&path).unwrap().execute_batch(
             "CREATE TABLE analyst_notes(text TEXT); INSERT INTO analyst_notes VALUES('keep me')"
         ).unwrap();
     };
@@ -127,7 +126,7 @@ fn replacement_preserves_notes_and_rejects_changes_during_import() {
     let annotated = fs::read(&path).unwrap();
     assert!(Index::build(&path, &[source()], true).is_err());
     assert_eq!(fs::read(&path).unwrap(), annotated);
-    let note: String = Connection::open(&path)
+    let note: String = editable(&path)
         .unwrap()
         .query_row("SELECT text FROM analyst_notes", [], |row| row.get(0))
         .unwrap();
@@ -168,7 +167,7 @@ fn rebuild_cannot_discard_notes_in_an_extended_or_renamed_column() {
     ] {
         let path = dir.path().join("idx");
         drop(Index::build(&path, &[source()], false).unwrap());
-        Connection::open(&path)
+        editable(&path)
             .unwrap()
             .execute_batch(&format!(
                 "{change}; UPDATE segments SET notes='keep this annotation'"
@@ -179,4 +178,32 @@ fn rebuild_cannot_discard_notes_in_an_extended_or_renamed_column() {
         assert_eq!(fs::read(&path).unwrap(), before);
         fs::remove_file(path).unwrap();
     }
+}
+
+#[test]
+fn legacy_plaintext_requires_rebuild_and_active_or_extended_indexes_are_preserved() {
+    use fireshark_backend::storage::Maintenance;
+    let dir = tempfile::tempdir().unwrap();
+    let tmp = tempfile::NamedTempFile::new_in(&dir).unwrap();
+    let path = tmp.path();
+    let legacy = rusqlite::Connection::open(path).unwrap();
+    legacy
+        .execute_batch(include_str!("../src/index/schema.sql"))
+        .unwrap();
+    legacy
+        .execute_batch("PRAGMA application_id=0x4653484b; PRAGMA user_version=4")
+        .unwrap();
+    drop(legacy);
+    must_rebuild(path);
+    assert!(Index::maintain(path, Maintenance::Delete).is_err());
+    let active = Index::build(path, &[source()], true).unwrap();
+    active.verify().unwrap();
+    assert!(Index::maintain(path, Maintenance::Delete).is_err());
+    drop(active);
+    editable(path)
+        .unwrap()
+        .execute_batch("CREATE TABLE notes(note TEXT)")
+        .unwrap();
+    assert!(Index::maintain(path, Maintenance::Delete).is_err());
+    assert!(path.exists());
 }

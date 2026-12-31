@@ -1,5 +1,6 @@
 use clap::Subcommand;
 use fireshark_backend::index::{FilterGrant, Index, IndexQuery};
+use fireshark_backend::storage::Maintenance;
 use std::path::PathBuf;
 
 #[derive(Debug, Subcommand)]
@@ -16,6 +17,10 @@ pub enum IndexCommand {
         #[arg(long)]
         progress: bool,
     },
+    /// Re-encrypt a closed index using a new private 32-byte key file
+    RotateKey { index: PathBuf, new_key: PathBuf },
+    /// Remove one closed, recognized protected index without touching captures
+    Delete { index: PathBuf },
     /// Recompute every source SHA-256 and check SQLite integrity
     Verify { index: PathBuf },
     /// Decode one original frame by zero-based segment and one-based frame number
@@ -76,6 +81,11 @@ pub enum IndexCommand {
 
 pub fn run(args: IndexCommand) -> Result<(), Box<dyn std::error::Error>> {
     match args {
+        IndexCommand::RotateKey { index, new_key } => {
+            Index::maintain(&index, Maintenance::Rotate(new_key))?
+        }
+        IndexCommand::Delete { index } => Index::maintain(&index, Maintenance::Delete)?,
+
         IndexCommand::Build {
             index,
             sources,

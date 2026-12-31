@@ -109,21 +109,34 @@ def trial(cli, root, source, mode, frames, rate=0, idle=0, labels=None, flow_age
                 if page is None:
                     break
                 reads.append(page)
-            if hold_flow_ms or hold_packet_ms:
-                # The worker owns a fresh private fixture. A flow writer
-                # delays BEGIN IMMEDIATE. A packet reader delays COMMIT.
+            if hold_flow_ms:
+                # The bundled Unix SQLite VFS reserves PENDING_BYTE+1 on
+                # BEGIN IMMEDIATE. Hold just that byte of this private fixture
+                # without reading encrypted pages or sharing its key.
+                import fcntl
+                with (directory / "flows.sqlite").open("r+b") as db:
+                    until = time.monotonic() + 5
+                    while True:
+                        try:
+                            fcntl.lockf(db, fcntl.LOCK_EX | fcntl.LOCK_NB, 1, 0x40000001)
+                            break
+                        except BlockingIOError:
+                            if time.monotonic() >= until:
+                                raise
+                            time.sleep(0.005)
+                    locked = time.monotonic_ns()
+                    time.sleep(hold_flow_ms / 1000)
+                lock_ns = time.monotonic_ns() - locked
+            elif hold_packet_ms:
+                # A packet reader delays COMMIT.
                 import sqlite3
                 from contextlib import closing
-                name = "flows.sqlite" if hold_flow_ms else "packets.sqlite"
-                uri = (directory / name).as_uri() + ("?mode=rw" if hold_flow_ms else "?mode=ro")
+                uri = (directory / "packets.sqlite").as_uri() + "?mode=ro"
                 with closing(sqlite3.connect(uri, uri=True)) as db:
-                    if hold_flow_ms:
-                        db.execute("BEGIN IMMEDIATE")
-                    else:
-                        db.execute("BEGIN")
-                        db.execute("SELECT id FROM records LIMIT 1").fetchone()
+                    db.execute("BEGIN")
+                    db.execute("SELECT id FROM records LIMIT 1").fetchone()
                     locked = time.monotonic_ns()
-                    time.sleep((hold_flow_ms or hold_packet_ms) / 1000)
+                    time.sleep(hold_packet_ms / 1000)
                     db.rollback()
                     lock_ns = time.monotonic_ns() - locked
             if idle:
