@@ -1,4 +1,5 @@
 use clap::Subcommand;
+use fireshark_backend::storage::Maintenance;
 use fireshark_monitor::{Grant, Launch, packets::Interval, status, stop};
 use std::path::PathBuf;
 
@@ -14,7 +15,11 @@ pub enum Monitor {
         #[arg(long)]
         allow_packets: bool,
     },
-    /// Create a new private packet key, outside the recording directory
+    /// Rotate only the stopped flow database to a new private 32-byte key file
+    RotateHistoryKey { grant: PathBuf, new_key: PathBuf },
+    /// Delete only the stopped flow database. Keep packet storage and exports
+    DeleteHistory { grant: PathBuf },
+    /// Create a new private key outside the recording directory. Use one per purpose
     Keygen { path: PathBuf },
     /// Show retained packet intervals, hashes and recent loss
     Window {
@@ -59,6 +64,14 @@ pub fn run(action: Monitor) -> Result<(), Box<dyn std::error::Error>> {
             allow_live,
             allow_packets,
         } => Launch::load(&grant, allow_live, allow_packets, false)?.start()?,
+        Monitor::RotateHistoryKey { grant, new_key } => {
+            Grant::read(&grant)?.maintain_flows(Maintenance::Rotate(new_key))?;
+            return Ok(());
+        }
+        Monitor::DeleteHistory { grant } => {
+            Grant::read(&grant)?.maintain_flows(Maintenance::Delete)?;
+            return Ok(());
+        }
         Monitor::Keygen { path } => {
             fireshark_monitor::keygen(&path)?;
             return Ok(());

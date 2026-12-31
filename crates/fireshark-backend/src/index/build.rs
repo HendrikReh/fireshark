@@ -131,6 +131,36 @@ fn context_id(
 }
 
 impl Index {
+    /// An ordinary audit needs no durable key or published generation.
+    pub fn temporary_audit(source: &Path, limit: usize) -> Result<Self> {
+        let path = source.canonicalize()?;
+        let metadata = path.metadata()?;
+        if !metadata.is_file() {
+            return Err(IndexError::Invalid("expected a regular capture file"));
+        }
+        let fingerprint = stamp(&metadata);
+        let db = crate::storage::ephemeral(Path::new(""))?;
+        db.execute_batch(CACHE)?;
+        db.execute_batch(include_str!("schema.sql"))?;
+        import(
+            &db,
+            0,
+            &path,
+            &fingerprint,
+            Some(limit),
+            &mut |_, _| {},
+            &|| Ok(()),
+        )?;
+        Generation::write(&db)?;
+        if !path
+            .metadata()
+            .is_ok_and(|current| stamp(&current) == fingerprint)
+        {
+            return Err(IndexError::Stale(0));
+        }
+        Self::from_connection(db)
+    }
+
     /// Import into a private sibling file. A failed parse or cancelled build
     /// leaves the previous complete generation in place.
     pub fn build(path: &Path, sources: &[PathBuf], rebuild: bool) -> Result<Self> {
@@ -191,8 +221,15 @@ impl Index {
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
-        let tmp = tempfile::NamedTempFile::new_in(parent)?;
-        let db = Connection::open(tmp.path())?;
+        let _previous = replacing
+            .as_ref()
+            .map(|_| crate::storage::lease(path, false))
+            .transpose()?;
+        let key = crate::storage::Key::operator(replacing.is_none() || generation::legacy(path)?)?;
+        let stage = staging::Stage::new(parent, path)?;
+        let tmp = stage.file;
+        let db = generation::database(tmp.path(), rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        key.unlock(&db)?;
         db.execute_batch(CACHE)?;
         db.execute_batch(
             "PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; PRAGMA locking_mode=EXCLUSIVE;",

@@ -100,8 +100,36 @@ fn directory_checksum(db: &Connection, id: &str) -> Result<Vec<u8>> {
     Ok(hash.finalize().to_vec())
 }
 
-pub(super) fn open(path: &Path) -> Result<(Connection, i64)> {
-    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+pub(super) fn legacy(path: &Path) -> Result<bool> {
+    use std::io::Read;
+    let mut header = [0; 16];
+    crate::storage::private_file(path)?.read_exact(&mut header)?;
+    Ok(&header == b"SQLite format 3\0")
+}
+
+pub(super) fn database(path: &Path, flags: OpenFlags) -> Result<Connection> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let name = path
+        .file_name()
+        .ok_or(IndexError::Invalid("missing index name"))?;
+    Ok(Connection::open_with_flags(
+        parent.canonicalize()?.join(name),
+        flags | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )?)
+}
+
+pub(super) fn open(path: &Path, rebuilding: bool) -> Result<(Connection, i64)> {
+    let db = database(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    if legacy(path)? {
+        if !rebuilding {
+            return Err(IndexError::Rebuild);
+        }
+    } else {
+        crate::storage::Key::operator(false)?.unlock(&db)?;
+    }
     db.execute_batch(CACHE)?;
     let magic: i64 = db.query_row("PRAGMA application_id", [], |r| r.get(0))?;
     let version = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
@@ -115,7 +143,7 @@ pub(super) fn open(path: &Path) -> Result<(Connection, i64)> {
 /// interpreting its data. Reject unrelated or augmented databases, including
 /// those containing extra tables or columns with user-owned notes.
 pub(super) fn replaceable(path: &Path, staging: &Connection) -> Result<bool> {
-    let (db, version) = open(path)?;
+    let (db, version) = open(path, true)?;
     if !(1..=VERSION).contains(&version) {
         return Ok(false);
     }

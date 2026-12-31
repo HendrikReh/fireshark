@@ -138,6 +138,10 @@ The optional `expires_at` is an exclusive Unix timestamp in seconds.
 Unknown keys, expired grants and mixing workspace settings with direct
 offline selections fail at startup.
 
+Select the [storage key](../guides/operations.md#protected-storage) in the server
+environment before creating or reopening an index. The same applies to
+persistent flow history. Keep keys outside all granted directories.
+
 `create_indexes` authorizes only the named new files under existing parents.
 `indexes` independently authorizes reopening them. Neither grants access to
 the captures. Include **all** originals in `captures` or `directories`.

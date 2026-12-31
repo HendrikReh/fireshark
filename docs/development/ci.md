@@ -225,10 +225,17 @@ Check direct dependencies with `cargo tree --locked --workspace --depth 1 -e nor
 | Domain data and errors | `serde`, `thiserror` | Both in core, backend, monitor and MCP. CLI also uses Serde. Dissectors, file, filter and TShark use thiserror. |
 | Schemas and JSON | `schemars`, `serde_json` | Backend, monitor and MCP. CLI also uses serde_json. |
 | Capture formats | `pcap-file` | File, backend and monitor |
-| SQLite and digests | `rusqlite`, `sha2` | Backend and monitor. File also uses sha2. |
+| SQLCipher and digests | `rusqlite`, `sha2` | Backend and monitor. File also uses sha2. |
+| Storage key access | `security-framework`, `zeroize` | Backend uses Keychain on macOS and clears temporary key buffers. |
 | Packet and recording processing | `ring` | Dissectors and monitor |
 | Filters and server names | `regex`, `psl` | Filter uses regex. Backend uses the [Public Suffix List](https://publicsuffix.org) through psl. |
 | Interface libraries | `clap`, `colored`, `rmcp`, `tokio` | CLI uses clap and colored. MCP uses rmcp and tokio. |
+
+Bundled SQLCipher uses CommonCrypto on macOS by default. On Linux install
+the OpenSSL development headers and libcrypto, such as `libssl-dev` on
+Ubuntu. To isolate durable tests from your login key, set
+`FIRESHARK_STORAGE_KEY_FILE` to a disposable private 32-byte random file
+outside the test databases. Use its absolute path.
 
 `psl` contains the list as it was when that version was published. Run
 `cargo update -p psl` before a release to get the current one.

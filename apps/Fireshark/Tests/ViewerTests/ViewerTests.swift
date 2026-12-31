@@ -523,11 +523,14 @@ private func longCapture(_ times: Int) throws -> URL {
     #expect(table.sortDescriptors.map(\.key) == ["time"] && table.sortDescriptors.first?.ascending == false)
 }
 
-@Test @MainActor func recentCapturesSurviveRelaunch() async throws {
+@Test @MainActor func recentCapturesStayInMemory() async throws {
     let suite = "fireshark-viewer-test-\(UUID())"
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
+    defaults.set([fixtures.appending(path: "minimal.pcap").path], forKey: "recentCaptures")
     let first = ViewerModel(cli: cli, defaults: defaults)
+    #expect(first.recents.isEmpty)
+    #expect(defaults.object(forKey: "recentCaptures") == nil)
     for name in ["minimal.pcap", "ppa-synscan.pcapng", "minimal.pcap", "PROVENANCE.md"] {
         first.open(fixtures.appending(path: name))
         try await eventually { first.opening == nil }
@@ -536,8 +539,10 @@ private func longCapture(_ times: Int) throws -> URL {
     let names = ["minimal.pcap", "ppa-synscan.pcapng"]
     #expect(first.recents.map(\.lastPathComponent) == names)
     let second = ViewerModel(cli: cli, defaults: defaults)
-    #expect(second.recents.map(\.lastPathComponent) == names)
-    second.clearRecents()
+    #expect(second.recents.isEmpty)
+    #expect(defaults.object(forKey: "recentCaptures") == nil)
+    first.clearRecents()
+    #expect(first.recents.isEmpty)
     #expect(ViewerModel(cli: cli, defaults: defaults).recents.isEmpty)
 }
 
