@@ -247,15 +247,12 @@ fn local_facts_recover_a_hello_beyond_the_legacy_window() {
     assert!(hits.iter().any(|h| h.frame.frame_number == 68));
     drop(db);
 
-    // Reproduce schema 2 to exercise the old replay path and its safe failure.
-    let old = rusqlite::Connection::open(&index).unwrap();
-    old.execute_batch(
-        "ALTER TABLE frames DROP COLUMN hello;
-        CREATE INDEX replay_frames ON frames(seg,stream,number) WHERE replay != 0;
-        PRAGMA user_version=2;",
-    )
-    .unwrap();
-    drop(old);
+    // A missing observation cannot be interpreted as a negative match.
+    let damaged = rusqlite::Connection::open(&index).unwrap();
+    damaged
+        .execute("UPDATE frames SET hello=NULL WHERE number=68", [])
+        .unwrap();
+    drop(damaged);
     let db = Index::open(&index).unwrap();
     assert_eq!(db.decode(0, 2, &path).unwrap().1, direct.packets()[1]);
     let grant = FilterGrant::new(&index, files).unwrap();
@@ -288,34 +285,6 @@ fn local_facts_recover_a_hello_beyond_the_legacy_window() {
         db.decode(0, 68, &path),
         Err(IndexError::IncompleteContext)
     ));
-}
-
-#[test]
-fn legacy_index_reads_short_history_and_requests_a_rebuild_for_ambiguous_detail() {
-    let dir = tempfile::tempdir().unwrap();
-    let index = dir.path().join("idx");
-    let paths = [
-        fixtures().join("split-tls.pcapng"),
-        fixtures().join("split-tls-acks.pcapng"),
-    ];
-    drop(Index::build(&index, &paths, false).unwrap());
-    // Reproduce the released schema, including the absence of replay markers.
-    let db = rusqlite::Connection::open(&index).unwrap();
-    db.execute_batch(
-        "ALTER TABLE frames DROP COLUMN hello; ALTER TABLE frames DROP COLUMN replay; PRAGMA user_version=1;",
-    )
-    .unwrap();
-    drop(db);
-    let old = Index::open(&index).unwrap();
-    assert_client_hello(&old.decode(0, 3, &paths[0]).unwrap().1, "in-order.example");
-    let error = old.decode(1, 100, &paths[1]).unwrap_err().to_string();
-    assert!(error.contains("incomplete context") && error.contains("--rebuild"));
-    drop(old);
-    let rebuilt = Index::build(&index, &paths, true).unwrap();
-    assert_client_hello(
-        &rebuilt.decode(1, 100, &paths[1]).unwrap().1,
-        "in-order.example",
-    );
 }
 
 #[test]

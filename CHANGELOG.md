@@ -57,7 +57,8 @@ Versions that are missing here, such as 0.6 or 0.10, were never published. Their
 
 ### Fixed
 
-- The viewer, indexed packet detail and indexed display filters restore TLS and QUIC hellos from the original scan, even across long gaps. New indexes use SQLite schema 3 and store decoded handshake metadata without packet bytes. [Rebuild older indexes](docs/guides/analysis.md#index-large-captures) to use this feature. Versions 1 and 2 remain readable with their previous replay limits.
+- The viewer, indexed packet detail and indexed display filters restore TLS and QUIC hellos from the original scan, even across long gaps. New indexes store decoded handshake metadata without packet bytes.
+- SQLite schema 4 ties each index generation to its source digests and decoder, field, filter and audit versions. [Rebuild schemas 1 to 3](docs/guides/analysis.md#rebuild-an-incompatible-index) from the originals and restart pagination. Saved cases and session notes stay separate.
 - Live recordings no longer drop packets that arrive in bursts. In one test, v1.0.2 lost 7,221 of 16,000 packets.
 - The audit counts all failed DNS lookups instead of stopping at 100, and DNS answers no longer count as signs of tunneling. A connection counts as half-open only if the server replied to the first packet.
 - `follow --http` labels every line with the side that sent it, and names the same client as `follow --payload`.

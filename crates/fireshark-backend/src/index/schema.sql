@@ -1,3 +1,7 @@
+CREATE TABLE generation(
+ id TEXT PRIMARY KEY, decoder_version INTEGER, field_version INTEGER,
+ filter_version INTEGER, rules_version TEXT, facts TEXT, checksum BLOB
+) WITHOUT ROWID;
 CREATE TABLE segments(
  segment INTEGER PRIMARY KEY, path TEXT UNIQUE, stamp TEXT, sha TEXT, bytes INTEGER, frames INTEGER,
  decoded INTEGER, streams INTEGER, drops INTEGER, first_ns INTEGER, last_ns INTEGER

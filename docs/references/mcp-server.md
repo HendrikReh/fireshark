@@ -715,8 +715,10 @@ opt into private local metadata storage. `verify_index` checks the same
 `source` path and one-based `frame`. `audit_index` takes `index`, `segment`,
 optional `profile`, `offset` and `limit` (1–1000). Each request opens the
 database independently and retains no packet session. Segment IDs start
-at zero. Use the CLI to replace an index. See the [storage and evidence
-guide](../guides/analysis.md#index-large-captures).
+at zero. The segment directory includes the source digest and `generation`
+metadata. If the server requests a [rebuild](../guides/analysis.md#rebuild-an-incompatible-index),
+use the CLI to replace the index or ask the operator for a new destination.
+Restart pagination. Escalation notes remain in the open capture session.
 
 `query_index` takes `index` and optional `start_ns`, `end_ns` (decimal strings),
 `app`, `process`, `pid`, `name`, `segment`, `stream`, `filter`, `limit` and `after`. The time

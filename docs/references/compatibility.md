@@ -14,7 +14,7 @@ protocol.
 | Native filter discovery | Unavailable | CLI `fields --json` and MCP `list_fields` | Check `schema_version` for shape and `field_version` for meaning. Use the numeric field ID across releases. |
 | MCP | 34 tools | 37 tools | Inspect `tools/list` and each tool's `outputSchema`. Read `structuredContent`. |
 | Case export | Schema 2, `native-audit-3` | Schema 2, `native-audit-4` | Keep schema, tool and rules versions together with the original capture. |
-| SQLite index | `user_version` 1 | `user_version` 3 | Current builds read versions 1 to 3. Keep a separate index for older readers. |
+| SQLite index | `user_version` 1 | `user_version` 4 | Rebuild versions 1 to 3 from original captures. Keep a separate index for older readers. |
 
 ## Migrate a packet reader
 
@@ -107,23 +107,23 @@ frames for `tls`. Replay preserves that result. A fresh export with the
 current decoder matches 15 frames. Keep the old case and export a separate
 one for the new analysis. The v1.0.3 verifier cannot verify the newer rules.
 
-An [index](../guides/analysis.md#index-large-captures) keeps the facts
-computed when it was built. Rebuild to search for newly decoded names or
-when versions 1 or 2 lack the history needed for detail. Version 3 saves
-the original TLS and QUIC hello observations so detail and indexed filters
-can use one frame even across long gaps. A missing or damaged observation
-stops the read. Preserve segment order and all originals. Build at a new
-path for rollback, or pass `--rebuild` to replace the old index after a
-successful import.
+[Index schema 4](../guides/analysis.md#rebuild-an-incompatible-index)
+requires a generation record. Each segment now includes `generation`
+alongside its source digest. Fireshark rejects missing or incompatible
+versions before using the stored facts. Schemas 1 through 3 require
+an explicit rebuild even when a previous build could read them.
+Preserve segment order and all originals. Build at a new path for
+rollback, or pass `--rebuild` to replace the old index after a
+successful import. Saved cases keep their own replay versions.
 
 [Indexed display filters](../guides/analysis.md#filter-indexed-packets)
 preserve the existing page format. On an older MCP server an unknown
 argument can be ignored. Check that `tools/list` includes `filter` on
 `query_index` before using it. A new server also requires an explicit
 [operator grant](mcp-server.md#authorize-display-filters-on-an-index).
-Discard filtered cursors after replacing an index. Existing unfiltered
-queries still use the same cursor rules. Rust callers matching
-`IndexError` exhaustively must handle `IndexError::Filter`.
+Discard all query cursors after replacing an index. Rust callers matching
+`IndexError` exhaustively must handle `IndexError::Filter` and
+`IndexError::Rebuild`.
 
 ## Migrate offline MCP launchers
 

@@ -2,6 +2,7 @@ use super::*;
 use crate::audit::{
     DNS_TUNNEL_LONG_LABEL_LEN, NXDOMAIN_RCODE, RuleSet, destination_host, source_host,
 };
+use crate::reread::Replay;
 use fireshark_core::{
     ActiveStream, FrameDecoder, Layer, StreamKey, StreamMetadata, StreamObservation,
 };
@@ -170,17 +171,22 @@ impl Index {
         if sources.is_empty() || sources.len() > MAX_SEGMENTS {
             return Err(IndexError::Invalid("expected 1 to 1024 capture segments"));
         }
-        let replacing = path.try_exists()?;
-        if replacing {
+        let replacing = if path.try_exists()? {
             if !rebuild {
                 return Err(IndexError::Invalid(
                     "index exists; use --rebuild for a Fireshark index",
                 ));
             }
-            if path.is_symlink() || Self::open(path).is_err() {
-                return Err(IndexError::Invalid("refusing to replace a non-index file"));
+            let original = path.symlink_metadata()?;
+            if !original.is_file() {
+                return Err(IndexError::Invalid(
+                    "refusing to replace a non-regular file",
+                ));
             }
-        }
+            Some(stamp(&original))
+        } else {
+            None
+        };
         let parent = path
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
@@ -194,6 +200,11 @@ impl Index {
         db.pragma_update(None, "application_id", MAGIC)?;
         db.pragma_update(None, "user_version", VERSION)?;
         db.execute_batch(include_str!("schema.sql"))?;
+        if replacing.is_some() && !matches!(generation::replaceable(path, &db), Ok(true)) {
+            return Err(IndexError::Invalid(
+                "refusing to replace a non-index or modified index file. Build at a new path",
+            ));
+        }
         let mut seen = HashSet::new();
         let mut identities = Vec::new();
         for (i, selected) in sources.iter().enumerate() {
@@ -207,7 +218,7 @@ impl Index {
             if !meta.is_file() || !seen.insert(fingerprint.clone()) {
                 return Err(IndexError::Invalid("duplicate or non-file segment"));
             }
-            if replacing && path.canonicalize()? == p {
+            if replacing.is_some() && path.canonicalize()? == p {
                 return Err(IndexError::Invalid("index cannot replace a source"));
             }
             let seg = i as u32;
@@ -222,15 +233,27 @@ impl Index {
             )?;
             identities.push((p, fingerprint));
         }
+        Generation::write(&db)?;
+        db.close().map_err(|(_, err)| err)?;
+        tmp.as_file().sync_all()?;
+        // Never discover an invalid directory only after replacing a prior generation.
+        drop(Self::open(tmp.path())?);
+        authorize()?;
         for (i, (p, expected)) in identities.iter().enumerate() {
-            if stamp(&p.metadata()?) != *expected {
+            if !p.metadata().is_ok_and(|meta| stamp(&meta) == *expected) {
                 return Err(IndexError::Stale(i as u32));
             }
         }
-        db.close().map_err(|(_, err)| err)?;
-        tmp.as_file().sync_all()?;
         authorize()?;
-        if replacing {
+        if let Some(original) = replacing {
+            if !path
+                .symlink_metadata()
+                .is_ok_and(|meta| meta.is_file() && stamp(&meta) == original)
+            {
+                return Err(IndexError::Invalid(
+                    "index changed during rebuild. Retry with the current index",
+                ));
+            }
             tmp.persist(path)
         } else {
             tmp.persist_noclobber(path)

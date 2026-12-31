@@ -5,13 +5,16 @@ use rusqlite::params;
 
 impl Index {
     pub fn frame_numbers(&self, segment: u32, packets: &[usize]) -> Result<Vec<u64>> {
+        let s = self.checked_segment(segment)?;
         let mut stmt = self
             .db
             .prepare_cached("SELECT number FROM frames WHERE seg=? AND packet=?")?;
-        packets
+        let numbers = packets
             .iter()
             .map(|p| Ok(stmt.query_row(params![segment, p], |r| r.get(0))?))
-            .collect()
+            .collect::<Result<Vec<_>>>()?;
+        s.check()?;
+        Ok(numbers)
     }
 
     /// The callback can stop a page without materializing later findings.
@@ -34,6 +37,7 @@ impl Index {
         };
         macro_rules! emit {
             ($finding:expr) => {
+                s.check()?;
                 if !visit($finding)? {
                     s.check()?;
                     return Ok(());
