@@ -12,6 +12,10 @@ These guides describe the checkout. For a downloaded build, see the
 | Give another analyst reproducible results | [Export a case and verify it](guides/case-handoff.md) with the original capture. |
 | Add protocol support | [Follow DNS through the decoder and views](development/contributing.md#4-how-to-add-a-new-protocol-dissector) or [start at field registration](development/contributing.md#6-how-to-add-a-new-filter-field) for an existing layer. |
 
+## Engineering direction
+
+Read the [architecture review and decision index](architecture/README.md) for the accepted target design, evidence, engineering standards, privacy policy and implementation epics. The [roadmap](ROADMAP.md#release-sequence) distinguishes the next offline release from the conditional recording trial. The stakeholder guides below describe earlier and current behavior while the [documentation migration](architecture/documentation.md) proceeds.
+
 ## Stakeholder Guides
 
 | Document | Audience | Focus |

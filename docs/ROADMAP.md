@@ -6,7 +6,9 @@
 
 Give people and assistants the same way to answer that question. An analyst should be able to select a time window, compare an app's behavior with a previous version, examine individual connections and hand a second analyst a reproducible case. A trace from another machine may support only host-level conclusions. Show what was recorded, what was inferred and where coverage ends.
 
-[Fireshark v1.0.3](releases/v1.0.3.md) is the current stable release. It has a [native offline viewer](../apps/Fireshark/README.md), indexed history and case verification. Live recording is included as an experimental feature. Its [validation](#after-v10--validated-live-recording) remains open. The following releases describe intended outcomes. Beads tracks work that has started or been reported. Use `bd ready` to list what is open. v1.2 is tracked there under the label `changes`. The other planned releases have no Beads issues yet.
+[Fireshark v1.0.3](releases/v1.0.3.md) is the published baseline for this plan. The [changelog](../CHANGELOG.md#unreleased) distinguishes merged work from shipped features. Live recording remains experimental. The owner accepted this sequence on 30 December 2026 after the [architecture review](architecture/review.md). Milestones express intended outcomes without release dates.
+
+Use [the epic map](architecture/README.md#implementation-in-beads) and `bd ready --label architecture-roadmap` to find implementation work. The separate `changes` issues govern recording. A dependency on hardware validation applies to live functionality only.
 
 | Release | Outcome | Priority |
 |---|---|---|
@@ -16,10 +18,13 @@ Give people and assistants the same way to answer that question. An analyst shou
 | v1.0 RC2 | Local MCP compatibility across Rust and Swift | P0 |
 | v1.0 | Stable offline analysis, with experimental bounded recording | P1 |
 | After v1.0 | Validated live recording | P1 |
-| v1.1 | Persistent investigations in SwiftUI | P1 |
-| v1.2 | What changed: each app compared with its own past | P1 |
-| v1.3 | Cancellable MCP tasks and interactive evidence views | P2 |
-| v2.0 | Private, optional AI assistance and case review | P3 |
+| v1.1 | Stable offline investigations with traceable evidence | P0 |
+| v1.2 | Engineering foundations and field definitions | P1 |
+| v1.3 | Shared investigation engine and bounded storage | P1 |
+| v1.4 | Privacy profiles, permissions and retention | P1 |
+| v1.5 | Typed filters, rule definitions and protocol extensions | P1 |
+| v1.6 | Continuous investigations, conditional on the recording trial | P2 |
+| v2.0 | Stable public contracts and replayable workspaces | P1 |
 
 ## Design commitments
 
@@ -103,27 +108,41 @@ These checks were planned as v1.0 release gates. They now decide when the experi
 
 ## v1.1 through v2.0 — Investigation and review
 
-**v1.1** builds on the [offline viewer](../apps/Fireshark/README.md), which already shows packet lists, decoded packet details, filters and a saved appearance.
+### Release sequence
 
-- **Done:** Keep a session open for the selected file, page through whole captures, report progress, support cancellation and recover from a helper restart. The app uses its own command, `fireshark browse`, instead of a bundled MCP server. Search and packet details use the same Rust code as the CLI and MCP.
-- **Done:** Group connections and DNS lookups by service or app, with failures. The app shows them with time bars, and the CLI and MCP list the same groups.
+Ship correctness and privacy fixes as soon as they are ready. Each milestone below has an observable exit condition. The [decision records](architecture/decisions/README.md) explain the scope. The [engineering standards](architecture/engineering.md) define the evidence required for release.
 
-The timeline and menu bar work shows coverage, loss and retention. Keep evidence links accessible by keyboard.
+| Milestone | Exit condition | Main epics |
+|---|---|---|
+| 1.1 | Release the merged Services, Changes, QUIC naming and large-file viewer work once the offline evidence, compatibility, documentation and PR checks pass. Disclose incomplete searches, missing context and required index rebuilds. | E01, E02, E03, E11, E12 |
+| 1.2 | Generate field references, exercise minimum compiler and platform claims, publish repeatable baselines and require explicit offline MCP scope with a migration guide. | E02–E05, E09, E12 |
+| 1.3 | Prove identical evidence for direct and indexed queries. Bound aggregate memory and jobs, propagate cancellation, and preserve notes through index replacement. | E07, E08 |
+| 1.4 | Demonstrate independent data permissions, five disclosure profiles, protected persistence, expiry, revocation and local activity records. Gate sensitive storage from its first use. | E09 |
+| 1.5 | Validate typed queries and versioned rules on both storage paths. Exercise a native protocol contribution and move the viewer to negotiated helper capabilities. | E05, E06, E10, E11 |
+| 1.6 | Proceed only after an affirmative trial decision. Verify the optional helper, pause, deletion, history and accessible notifications on a clean Mac. | Existing `changes` issues, E09, E12 |
+| 2.0 | Verify historical cases, optional attestations, stable external schemas and replayable workspaces. Retire duplicated paths only after parity and rollback tests. | E07, E11, E12 |
 
-**v1.2** answers the question at the top of this page. Fireshark reports what each app does differently and shows the packets behind it: new servers, servers that fail now, much more data sent, and first unencrypted requests. It only watches and never blocks. Fixed rules find the changes on this Mac, without a cloud service or AI. The steps build on each other:
+The offline 1.1 report is `fireshark-0nd.4`. The current branch already has a persistent viewer session with paging, cancellation and helper restart, service groups and two-recording comparisons. The release work qualifies those paths. Keep frame links accessible by keyboard and show coverage, loss and retention in future timeline views.
 
-1. **Done:** Compare two recordings by app and server, also by the names in QUIC connections. The CLI, MCP and a view in the Mac app show the same changes.
-2. Record on one Mac for three weeks, started by hand. Continue only if a normal day brings at most three changes, at most one in five is pointless, at least 95% of the connections have the right app and the recorder needs less than 1% of a core. This needs the sleep and wake check above.
-3. Add a recording helper that the user approves once. It only collects packets, and an unprivileged process decodes them. Opening files still needs no approval.
-4. Compare each app with its last 30 days, mark app updates, and show the changes in a list with a menu bar icon and at most one notification a day.
+Establish regression fixtures and contract examples before changing representations. Pilot a shared Rust query, compare it with the original on the same fixtures, then migrate one consumer at a time. A failed trial defers continuous history without blocking offline or API releases.
 
-The history keeps a summary of each connection and its first packets, encrypted and with a size limit. Assistants can read it through MCP only if the user allows that separately. Timings, countries and several Macs are not part of the first version.
+### Recording trial
 
-An on-device assistant can follow later. It requires scoped reads, redaction and denial tests, persistent sessions and explicit opt-in. Treat packet strings as untrusted, limit it to approved case queries, cite evidence for every claim and keep ordinary queries available without it.
+`fireshark-t0o` owns the [outstanding validation](#after-v10--validated-live-recording). Keep it as the blocker of `fireshark-3zi`, including the sleep and wake check. The trial requires separate operator approval. Only the operator's own applications and macOS services are in scope. Keep real traffic on the trial Mac and inaccessible to assistants. The operator must be able to stop and delete the recording. Publish only aggregate results.
 
-**v1.3** builds on the same session and permission boundaries. Negotiate long-running tasks for indexing and audits with bounded progress, cancellation and cleanup. Offer MCP Apps packet and timeline views with local assets, escaped text and strict content policy. Preserve text and structured results for other clients.
+Use seven days of learning and fourteen days of measurement. Evaluate new servers, newly failing services, increased uploads and first cleartext requests. Use the stateful decoder on finished recordings or an equivalent path for QUIC names. Measure missed evidence and changes in attribution, including unresolved and conflicting identities. The trial requires all of the following.
 
-**v2.0** extends local explanations into collaborative, replayable case review. Preserve versioned notes and source references so a second analyst can reproduce each conclusion with inference disabled. Compare accuracy and time to answer on blinded cases.
+- On a normal measured day, report at most three changes. The operator judges at most one in five reports pointless.
+- Independently verify the correct app for at least 95% of eligible connections. Include unknowns and conflicts in the denominator and report them separately.
+- Average under 1% of one core. Record energy, memory, disk use, connections per day, losses and gaps. Sleep and wake must cause no false changes.
+
+Document the thresholds actually used and the owner's decision. Delete trial data afterwards unless the owner explicitly retains it. A positive decision permits planning `fireshark-8g7`, the separately approved collector, followed by `fireshark-2tm` for per-app history, menu bar status and at most one optional notification per day. Resolve `fireshark-84y` with the owner before announcing workplace use. A negative decision leaves offline comparisons available.
+
+Default to no recording. When enabled, application summaries default to 30 days. Packet retention needs a separate choice. See the [retention policy](architecture/privacy.md#retention). This replaces the earlier twelve-month helper proposal.
+
+### Deferred scope
+
+Keep the product observational. Traffic blocking is excluded. Built-in AI, cloud services, executable plugins, multi-machine investigations, automatic external reputation queries and unprofiled GPU work remain deferred. Revisit interactive MCP views and optional local assistance after the investigation and privacy contracts pass. Preserve structured and text responses for existing clients. Compare time to a correct answer and the false conclusion rate before expanding assistance.
 
 ## Release measurements
 
