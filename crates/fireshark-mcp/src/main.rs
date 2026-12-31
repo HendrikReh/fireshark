@@ -8,6 +8,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut captures = Vec::new();
     let mut directories = Vec::new();
     let mut workspace = None;
+    let mut visibility = None;
+    let mut content = false;
     let mut history = false;
     let mut case_export = false;
     let mut path = None;
@@ -25,10 +27,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             Some("--help" | "-h") => {
                 println!(
-                    "fireshark-mcp\n\nUsage: fireshark-mcp [--workspace FILE | [--capture FILE ...] [--directory DIR ...] [--allow-history] [--allow-case-export]] [--trusted-case-key HEX] [--filter-index INDEX --filter-source CAPTURE ...] [--monitor-grant FILE [--allow-live] [--allow-packets] [--allow-export]]\n\nWithout grants only tool and field discovery is available."
+                    "fireshark-mcp\n\nUsage: fireshark-mcp [--workspace FILE | [--visibility PROFILE] [--allow-content] [--capture FILE ...] [--directory DIR ...] [--allow-history] [--allow-case-export]] [--trusted-case-key HEX] [--filter-index INDEX --filter-source CAPTURE ...] [--monitor-grant FILE [--allow-live] [--allow-packets] [--allow-export]]\n\nWithout grants only tool and field discovery is available.\nProfiles: aggregate, pseudonymous, metadata, forensic, full (default).\n--allow-content enables application content with forensic only."
                 );
                 return Ok(());
             }
+            Some("--visibility") => {
+                if visibility.is_some() {
+                    return Err("provide only one visibility profile".into());
+                }
+                let arg = args.next().ok_or("missing visibility profile")?;
+                visibility = Some(serde_json::from_value(serde_json::Value::String(
+                    arg.into_string()
+                        .map_err(|_| "invalid visibility profile")?,
+                ))?);
+            }
+            Some("--allow-content") => content = true,
             Some("--capture") => {
                 captures.push(PathBuf::from(args.next().ok_or("missing capture")?))
             }
@@ -72,14 +85,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("provide a monitor grant to allow capture".into());
     }
     let offline = if let Some(path) = workspace {
-        if !captures.is_empty() || !directories.is_empty() || history || case_export {
+        if !captures.is_empty()
+            || !directories.is_empty()
+            || history
+            || case_export
+            || visibility.is_some()
+            || content
+        {
             return Err(
                 "configure offline permissions inside --workspace or use direct selections".into(),
             );
         }
         fireshark_mcp::offline::OfflineGrant::load(&path)?
     } else {
-        fireshark_mcp::offline::OfflineGrant::selected(captures, directories, history, case_export)?
+        fireshark_mcp::offline::OfflineGrant::with_visibility(
+            captures,
+            directories,
+            history,
+            case_export,
+            visibility.unwrap_or_default(),
+            content,
+        )?
     };
     let filter_grant = match filter_index {
         None if filter_sources.is_empty() => None,

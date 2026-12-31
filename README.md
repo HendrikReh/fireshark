@@ -383,7 +383,7 @@ cargo run -p fireshark-mcp -- --capture fixtures/smoke/minimal.pcap
 | Audit | `audit_capture`, `list_findings`, `explain_finding`, `escalate_finding` |
 | TLS | `get_certificates` |
 
-Without [operator grants](docs/references/mcp-server.md#offline-grants), only tool and field discovery is available. Replace `/tmp/traffic.pcap` below with the path to your selected capture. File sessions use stdio, a configurable packet limit (default 100k), up to 8 concurrent sessions and a 15-minute idle timeout. Monitoring requires an operator grant and has independent limits.
+Without [operator grants](docs/references/mcp-server.md#offline-grants), only tool and field discovery is available. Use [visibility profiles](docs/references/mcp-server.md#visibility-profiles) to limit what the client can query and see. Existing capture grants default to full access. Replace `/tmp/traffic.pcap` below with the path to your selected capture. File sessions use stdio, a configurable packet limit (default 100k), up to 8 concurrent sessions and a 15-minute idle timeout. Monitoring requires an operator grant and has independent limits.
 
 ### Connecting to Claude Code
 

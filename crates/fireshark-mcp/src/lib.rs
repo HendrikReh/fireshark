@@ -5,6 +5,7 @@ pub mod query;
 pub mod server;
 pub mod session;
 pub mod tools;
+pub mod visibility;
 
 // Re-export shared analysis and audit types from fireshark-backend.
 // These types live in the backend crate so the CLI and MCP server can
