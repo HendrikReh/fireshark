@@ -74,6 +74,10 @@ impl ToolService {
         }
     }
 
+    pub(crate) async fn revoke_sessions(&self) {
+        *self.sessions.lock().await = SessionManager::new(DEFAULT_MAX_SESSIONS);
+    }
+
     // ── helpers ───────────────────────────────────────────────────────
 
     /// Acquire the lock, touch the session, and return an `Arc` to its
@@ -95,10 +99,8 @@ impl ToolService {
 
     /// Open a capture file and create a new analysis session.
     ///
-    /// **Path security note (v1):** No path restriction or sandboxing is applied;
-    /// the caller is responsible for validating that `path` points to a trusted
-    /// capture file. This is a known limitation documented for the current
-    /// release.
+    /// This local service takes a trusted path. The MCP server resolves
+    /// remote requests through the operator's offline grant first.
     pub async fn open_capture(
         &self,
         path: impl AsRef<Path>,

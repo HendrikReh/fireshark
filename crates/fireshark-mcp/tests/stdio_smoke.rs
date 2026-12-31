@@ -4,6 +4,29 @@ use assert_cmd::cargo::cargo_bin;
 use rmcp::{ServiceExt, model::CallToolRequestParams, transport::TokioChildProcess};
 use tokio::process::Command;
 
+fn fixture_server() -> Command {
+    let mut cmd = Command::new(cargo_bin("fireshark-mcp"));
+    cmd.arg("--directory")
+        .arg(support::repo_root().join("fixtures/smoke"))
+        .args(["--allow-history", "--allow-case-export"]);
+    cmd
+}
+
+fn index_server(dir: &std::path::Path, db: &std::path::Path, source: &std::path::Path) -> Command {
+    let policy = dir.join("workspace.json");
+    std::fs::write(
+        &policy,
+        serde_json::json!({
+            "captures":[source], "indexes":[db], "create_indexes":[db]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut cmd = Command::new(cargo_bin("fireshark-mcp"));
+    cmd.arg("--workspace").arg(policy);
+    cmd
+}
+
 fn request(name: &'static str, args: serde_json::Value) -> CallToolRequestParams {
     CallToolRequestParams::new(name).with_arguments(args.as_object().unwrap().clone())
 }
@@ -245,7 +268,7 @@ async fn index_operations_work_without_opening_a_packet_session() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("index");
     let source = support::repo_root().join("fixtures/smoke/apple-processes.pcapng");
-    let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
+    let transport = TokioChildProcess::new(index_server(dir.path(), &db, &source)).unwrap();
     let client = ().serve(transport).await.unwrap();
     let build = client
         .call_tool(request(
@@ -316,7 +339,7 @@ async fn index_operations_work_without_opening_a_packet_session() {
 #[tokio::test]
 async fn process_history_links_an_app_to_its_original_frames() {
     let path = support::repo_root().join("fixtures/smoke/apple-history.pcapng");
-    let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
+    let transport = TokioChildProcess::new(fixture_server()).unwrap();
     let client = ().serve(transport).await.unwrap();
     let opened = client
         .call_tool(request("open_capture", serde_json::json!({"path":path})))
@@ -361,7 +384,7 @@ async fn process_history_links_an_app_to_its_original_frames() {
 
 #[tokio::test]
 async fn changes_between_two_sessions_have_packets_in_both() {
-    let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
+    let transport = TokioChildProcess::new(fixture_server()).unwrap();
     let client = ().serve(transport).await.unwrap();
     let mut sessions = Vec::new();
     for name in [
@@ -452,7 +475,7 @@ async fn changes_between_two_sessions_have_packets_in_both() {
 #[tokio::test]
 async fn services_link_lookups_connections_and_failures() {
     let path = support::repo_root().join("fixtures/smoke/services.pcap");
-    let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
+    let transport = TokioChildProcess::new(fixture_server()).unwrap();
     let client = ().serve(transport).await.unwrap();
     let opened = client
         .call_tool(request("open_capture", serde_json::json!({"path":path})))
@@ -530,6 +553,7 @@ if [ "$1" = "--version" ]; then echo "TShark (Wireshark) 5.0.1"; exit 0; fi
     .unwrap();
     fs::set_permissions(&tshark, fs::Permissions::from_mode(0o700)).unwrap();
     let mut cmd = Command::new(cargo_bin("fireshark-mcp"));
+    cmd.arg("--capture").arg(&input);
     cmd.env("PATH", dir.path())
         .env("ORIGINAL", &original)
         .env("ROWS", &rows);
@@ -581,7 +605,14 @@ async fn case_replays_the_open_snapshot_and_detects_a_changed_source_on_reopen()
     let input = tempfile::NamedTempFile::new().unwrap();
     let mut bytes = std::fs::read(path).unwrap();
     std::fs::write(input.path(), &bytes).unwrap();
-    let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
+    let transport = TokioChildProcess::new({
+        let mut cmd = Command::new(cargo_bin("fireshark-mcp"));
+        cmd.arg("--capture")
+            .arg(input.path())
+            .arg("--allow-case-export");
+        cmd
+    })
+    .unwrap();
     let client = ().serve(transport).await.unwrap();
     let open = || request("open_capture", serde_json::json!({"path": input.path()}));
     let opened = client
@@ -651,7 +682,7 @@ async fn case_replays_the_open_snapshot_and_detects_a_changed_source_on_reopen()
 #[tokio::test]
 async fn reused_tuple_is_separate_in_mcp_streams_and_payloads() {
     let path = support::repo_root().join("fixtures/smoke/reused-tcp.pcap");
-    let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
+    let transport = TokioChildProcess::new(fixture_server()).unwrap();
     let client = ().serve(transport).await.unwrap();
     let opened = client
         .call_tool(request("open_capture", serde_json::json!({"path":path})))
@@ -696,7 +727,12 @@ async fn payload_uses_the_open_session_stream_even_if_the_file_changes() {
     let fixture = support::repo_root().join("fixtures/smoke/mixed-streams.pcapng");
     let input = tempfile::NamedTempFile::new().unwrap();
     std::fs::copy(fixture, input.path()).unwrap();
-    let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
+    let transport = TokioChildProcess::new({
+        let mut cmd = Command::new(cargo_bin("fireshark-mcp"));
+        cmd.arg("--capture").arg(input.path());
+        cmd
+    })
+    .unwrap();
     let client = ().serve(transport).await.unwrap();
     let opened = client
         .call_tool(request(
@@ -741,7 +777,7 @@ async fn http_payload_has_one_segment_per_header_and_body() {
     if !fireshark_tshark::is_available() {
         return;
     }
-    let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
+    let transport = TokioChildProcess::new(fixture_server()).unwrap();
     let client = ().serve(transport).await.unwrap();
     let opened = client
         .call_tool(request(
@@ -795,7 +831,7 @@ async fn both_payload_modes_agree_on_the_client() {
     if !fireshark_tshark::is_available() {
         return;
     }
-    let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
+    let transport = TokioChildProcess::new(fixture_server()).unwrap();
     let client = ().serve(transport).await.unwrap();
     let path = support::repo_root().join("fixtures/smoke/http-server-first.pcap");
     let opened = client
@@ -855,7 +891,7 @@ async fn both_payload_modes_agree_on_the_client() {
 #[tokio::test]
 async fn stdio_server_handles_open_capture_tool() {
     let fixture = support::repo_root().join("fixtures/smoke/minimal.pcap");
-    let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
+    let transport = TokioChildProcess::new(fixture_server()).unwrap();
     let client = ().serve(transport).await.unwrap();
 
     let result = client
@@ -922,7 +958,7 @@ async fn stdio_server_handles_open_capture_tool() {
 #[tokio::test]
 async fn ipv6_prefixes_select_packets_and_round_trip_in_cases() {
     use serde_json::json;
-    let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
+    let transport = TokioChildProcess::new(fixture_server()).unwrap();
     let client = ().serve(transport).await.unwrap();
     let path = support::repo_root().join("fixtures/smoke/ipv6-hop-tcp.pcap");
     let opened = client
@@ -978,7 +1014,7 @@ async fn ipv6_prefixes_select_packets_and_round_trip_in_cases() {
 #[tokio::test]
 async fn typed_filter_failures_identify_the_bad_literal_and_leave_the_session_open() {
     use serde_json::json;
-    let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
+    let transport = TokioChildProcess::new(fixture_server()).unwrap();
     let client = ().serve(transport).await.unwrap();
     let path = support::repo_root().join("fixtures/smoke/minimal.pcap");
     let opened = client
@@ -1015,7 +1051,7 @@ async fn typed_filter_failures_identify_the_bad_literal_and_leave_the_session_op
 
 #[tokio::test]
 async fn an_oversized_filter_is_an_error_and_the_server_lives_on() {
-    let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
+    let transport = TokioChildProcess::new(fixture_server()).unwrap();
     let client = ().serve(transport).await.unwrap();
     let path = support::repo_root().join("fixtures/smoke/minimal.pcap");
     let opened = client
@@ -1091,7 +1127,7 @@ async fn case_attestations_use_only_the_server_operators_trust_anchor() {
     .unwrap();
     let key = expected["report"]["publisher_key"].as_str().unwrap();
     for trusted in [false, true] {
-        let mut server = Command::new(cargo_bin("fireshark-mcp"));
+        let mut server = fixture_server();
         if trusted {
             server.args(["--trusted-case-key", key]);
         }
@@ -1170,10 +1206,7 @@ async fn case_attestations_use_only_the_server_operators_trust_anchor() {
 #[tokio::test]
 async fn dns_tcp_facts_are_packet_local_and_legacy_replay_leaves_the_session_intact() {
     use serde_json::{Value, json};
-    let client =
-        ().serve(TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap())
-            .await
-            .unwrap();
+    let client = ().serve(TokioChildProcess::new(fixture_server()).unwrap()).await.unwrap();
     let path = support::repo_root().join("fixtures/smoke/dns-tcp.pcap");
     let call = |tool, args| client.call_tool(request(tool, args));
     let opened = call("open_capture", json!({"path":path}))
@@ -1227,7 +1260,7 @@ async fn index_filter_requires_the_operator_grant_and_rechecks_each_page() {
     )
     .unwrap();
     let client =
-        ().serve(TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap())
+        ().serve(TokioChildProcess::new(index_server(dir.path(), &db, &path)).unwrap())
             .await
             .unwrap();
     client
@@ -1255,6 +1288,22 @@ async fn index_filter_requires_the_operator_grant_and_rechecks_each_page() {
         .arg(&path);
     let client = ().serve(TokioChildProcess::new(cmd).unwrap()).await.unwrap();
     let query = |args| client.call_tool(request("query_index", args));
+    // The operator authorized the filtered operation only.
+    assert!(
+        query(json!({"index":db}))
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("not authorized")
+    );
+    assert!(
+        client
+            .call_tool(request("open_capture", json!({"path":path})))
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("not authorized")
+    );
     let denied = query(json!({"index":dir.path().join("other"),"filter":"tcp"}))
         .await
         .unwrap_err();

@@ -1,5 +1,6 @@
 pub mod filter;
 pub mod model;
+pub mod offline;
 pub mod query;
 pub mod server;
 pub mod session;

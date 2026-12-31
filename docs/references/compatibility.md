@@ -124,6 +124,15 @@ Discard filtered cursors after replacing an index. Existing unfiltered
 queries still use the same cursor rules. Rust callers matching
 `IndexError` exhaustively must handle `IndexError::Filter`.
 
+## Migrate offline MCP launchers
+
+The v1.0.3 server trusted caller-selected files. This checkout requires
+[offline grants](mcp-server.md#offline-grants). Add `--capture FILE` for
+a single recording or `--workspace FILE` for preconfigured read and write
+permissions. A bare launch now permits discovery only. Restart the server
+and reopen selected inputs. Keep any older server isolated from untrusted
+clients because downgrading restores the former access.
+
 ## Check an interface change
 
 Compare [captured examples and their provenance](../../fixtures/contracts/README.md)
@@ -131,7 +140,7 @@ before changing a reader or writer. Run the tests from the workspace root.
 
 ```sh
 cargo test --locked -p fireshark-cli --test json_output --test stats_command --test case_command
-cargo test --locked -p fireshark-mcp --test compatibility --test stdio_smoke
+cargo test --locked -p fireshark-mcp --test compatibility --test stdio_smoke --test offline_grants
 cargo test --locked -p fireshark-backend --test index --test index_filters
 ```
 

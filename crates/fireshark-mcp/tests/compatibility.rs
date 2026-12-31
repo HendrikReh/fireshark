@@ -23,7 +23,10 @@ fn example(path: &str) -> Value {
 
 #[tokio::test]
 async fn typed_results_preserve_the_released_frame_and_distinguish_null_from_missing() {
-    let transport = TokioChildProcess::new(Command::new(cargo_bin("fireshark-mcp"))).unwrap();
+    let mut cmd = Command::new(cargo_bin("fireshark-mcp"));
+    cmd.arg("--directory")
+        .arg(support::repo_root().join("fixtures/smoke"));
+    let transport = TokioChildProcess::new(cmd).unwrap();
     let client = ().serve(transport).await.unwrap();
     for (capture, index, transport) in [("split-tls.pcapng", 2, "tcp"), ("quic.pcapng", 11, "quic")]
     {
