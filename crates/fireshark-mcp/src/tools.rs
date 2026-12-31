@@ -175,15 +175,27 @@ impl ToolService {
     ) -> Result<CaptureDescriptionView, ToolError> {
         let capture = self.acquire_capture(session_id).await?;
 
-        Ok(CaptureDescriptionView {
+        Ok(Self::description(
+            &capture,
+            session_id,
+            top_endpoints(&capture, 10),
+        ))
+    }
+
+    pub(crate) fn description(
+        capture: &AnalyzedCapture,
+        session_id: &str,
+        top_endpoints: Vec<EndpointCountView>,
+    ) -> CaptureDescriptionView {
+        CaptureDescriptionView {
             session_id: session_id.to_string(),
             packet_count: capture.packet_count(),
-            decode_issue_count: decode_issue_count(&capture),
+            decode_issue_count: decode_issue_count(capture),
             skipped_frames: capture.skipped_frames(),
             unsupported_link_types: capture.unsupported_link_types().clone(),
-            protocol_counts: summarize_protocols(&capture),
-            top_endpoints: top_endpoints(&capture, 10),
-        })
+            protocol_counts: summarize_protocols(capture),
+            top_endpoints,
+        }
     }
 
     pub async fn list_packets(

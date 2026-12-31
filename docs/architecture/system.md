@@ -229,6 +229,7 @@ Note: the CLI does **not** depend on `fireshark-mcp`. The audit command uses `Au
 |--------|---------|
 | `server.rs` | `FiresharkMcpServer` implementing `ServerHandler` with `#[tool_router]` macro |
 | `offline.rs` | Checks operator-selected captures, workspace lifetime and index inputs and outputs |
+| `visibility.rs` | Applies [visibility profiles](../references/mcp-server.md#visibility-profiles) to tools, typed predicates and results. Creates session aliases and bounds the complete serialized response. |
 | `tools.rs` | `ToolService` bridging MCP tool calls to session/query/audit logic |
 | `session.rs` | `SessionManager` with `CaptureSession`, idle expiration, max-session cap |
 | `query.rs` | Packet listing, search, decode issue listing, protocol summary, top endpoints |

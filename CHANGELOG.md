@@ -8,6 +8,7 @@ Versions that are missing here, such as 0.6 or 0.10, were never published. Their
 
 ### Added
 
+- MCP operators can [restrict queries and disclosures](docs/references/mcp-server.md#visibility-profiles) to aggregate counts, pseudonymous groups, metadata, forensic detail or full access. Existing capture grants default to full access. Tool results report the active profile and have a serialized size limit.
 - [Indexed display filters](docs/guides/analysis.md#filter-indexed-packets) apply the native predicate to decoded packets after selecting index candidates. CLI `index query -f` requires explicit sources. MCP `query_index` requires operator authorization for its new `filter` option.
 - [IPv6 prefixes](docs/reference/display-filters.md#cidr-notation) work in native display filters, including `host 2001:db8::/32` and mixed address sets. Affected cases record their filter grammar version.
 - [DNS over TCP](docs/guides/dns-tcp.md) exposes the existing DNS fields for a single complete standard query or response on port 53. Split and coalesced messages stay TCP-only. Affected cases record the decoder version so older cases still replay.

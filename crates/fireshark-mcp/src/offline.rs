@@ -1,4 +1,5 @@
 //! Operator authority for one stdio connection. Never deserialize this from tool arguments.
+use crate::visibility::{Policy, Visibility};
 use fireshark_backend::index::{Index, IndexError, Result};
 use serde::Deserialize;
 use std::fs::{self, Metadata};
@@ -12,6 +13,8 @@ const REVOKED: &str = "offline workspace revoked or expired; restart with an aut
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Workspace {
+    visibility: Visibility,
+    allow_content: bool,
     captures: Vec<PathBuf>,
     directories: Vec<PathBuf>,
     indexes: Vec<PathBuf>,
@@ -103,6 +106,7 @@ impl Lease {
 /// A fixed launch policy. The default grants discovery only.
 #[derive(Default)]
 pub struct OfflineGrant {
+    pub(crate) policy: Policy,
     captures: Vec<Selection>,
     directories: Vec<Selection>,
     indexes: Vec<Selection>,
@@ -119,8 +123,29 @@ impl OfflineGrant {
         allow_history: bool,
         allow_case_export: bool,
     ) -> Result<Self> {
+        Self::with_visibility(
+            captures,
+            directories,
+            allow_history,
+            allow_case_export,
+            Visibility::Full,
+            false,
+        )
+    }
+
+    /// The visibility ceiling only narrows operator-selected sources and operations.
+    pub fn with_visibility(
+        captures: Vec<PathBuf>,
+        directories: Vec<PathBuf>,
+        allow_history: bool,
+        allow_case_export: bool,
+        visibility: Visibility,
+        allow_content: bool,
+    ) -> Result<Self> {
         Self::resolve(
             Workspace {
+                visibility,
+                allow_content,
                 captures,
                 directories,
                 allow_history,
@@ -180,6 +205,7 @@ impl OfflineGrant {
                 .collect::<Result<Vec<_>>>()
         };
         Ok(Self {
+            policy: Policy::new(policy.visibility, policy.allow_content)?,
             captures: select(policy.captures, false)?,
             directories: select(policy.directories, true)?,
             indexes: indexes(policy.indexes)?,
