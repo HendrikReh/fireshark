@@ -14,7 +14,7 @@ protocol.
 | Native filter discovery | Unavailable | CLI `fields --json` and MCP `list_fields` | Check `schema_version` for shape and `field_version` for meaning. Use the numeric field ID across releases. |
 | MCP | 34 tools | 37 tools | Inspect `tools/list` and each tool's `outputSchema`. Read `structuredContent`. |
 | Case export | Schema 2, `native-audit-3` | Schema 2, `native-audit-4` | Keep schema, tool and rules versions together with the original capture. |
-| SQLite index | `user_version` 1 | `user_version` 2 | Current builds read both. Keep a separate version 1 index for older readers. |
+| SQLite index | `user_version` 1 | `user_version` 3 | Current builds read versions 1 to 3. Keep a separate index for older readers. |
 
 ## Migrate a packet reader
 
@@ -54,7 +54,7 @@ protocol.
 - In TShark summary rows, `stream_id` and `has_issues` are null and the
   native `frame` key is absent. A native `has_issues: false` is an observed
   result. A missing stream ID can also mean the packet has no stream.
-- A detail error about incomplete context means replay could not establish
+- A detail error about incomplete context means Fireshark could not establish
   the packet's state. Use sequential `fireshark detail` on the source
   before concluding the packet lacks a hello.
 
@@ -109,11 +109,12 @@ one for the new analysis. The v1.0.3 verifier cannot verify the newer rules.
 
 An [index](../guides/analysis.md#index-large-captures) keeps the facts
 computed when it was built. Rebuild to search for newly decoded names or
-when version 1 cannot establish the history needed for detail. Version 2
-records a replay marker per frame and skips empty TCP acknowledgements
-when selecting up to 64 earlier frames. Preserve segment order and all
-originals. Build at a new path for rollback, or pass `--rebuild` to replace
-the old index after a successful import.
+when versions 1 or 2 lack the history needed for detail. Version 3 saves
+the original TLS and QUIC hello observations so detail and indexed filters
+can use one frame even across long gaps. A missing or damaged observation
+stops the read. Preserve segment order and all originals. Build at a new
+path for rollback, or pass `--rebuild` to replace the old index after a
+successful import.
 
 [Indexed display filters](../guides/analysis.md#filter-indexed-packets)
 preserve the existing page format. On an older MCP server an unknown

@@ -1,7 +1,7 @@
 use fireshark_backend::{
     AnalyzedCapture,
     browse::{BrowseError, Browser},
-    index::{Index, IndexError},
+    index::{FilterGrant, Index, IndexError},
 };
 use fireshark_core::{DecodedFrame, HelloPart, Layer};
 use pcap_file::pcap::{PcapPacket, PcapWriter};
@@ -211,7 +211,7 @@ fn assert_client_hello(frame: &DecodedFrame, name: &str) {
 }
 
 #[test]
-fn incomplete_context_never_turns_a_known_hello_into_plain_tcp() {
+fn local_facts_recover_a_hello_beyond_the_legacy_window() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("busy.pcap");
     let sample = AnalyzedCapture::open(fixtures().join("split-tls.pcapng")).unwrap();
@@ -229,14 +229,36 @@ fn incomplete_context_never_turns_a_known_hello_into_plain_tcp() {
     let direct = AnalyzedCapture::open(&path).unwrap();
     assert_client_hello(&direct.packets()[67], "in-order.example");
     let browser = Browser::open(&path, |_| Ok(())).unwrap();
-    assert!(matches!(
-        browser.decode(68),
-        Err(BrowseError::IncompleteContext)
-    ));
+    assert_eq!(browser.decode(68).unwrap(), direct.packets()[67]);
     let index = dir.path().join("idx");
-    let db = Index::build(&index, std::slice::from_ref(&path), false).unwrap();
-    let grant =
-        fireshark_backend::index::FilterGrant::new(&index, std::slice::from_ref(&path)).unwrap();
+    let files = std::slice::from_ref(&path);
+    drop(Index::build(&index, files, false).unwrap());
+    let db = Index::open(&index).unwrap();
+    assert_eq!(db.decode(0, 68, &path).unwrap().1, direct.packets()[67]);
+    let grant = FilterGrant::new(&index, files).unwrap();
+    let hits = grant
+        .query(
+            &index,
+            &Default::default(),
+            r#"tls.sni == "in-order.example""#,
+        )
+        .unwrap()
+        .hits;
+    assert!(hits.iter().any(|h| h.frame.frame_number == 68));
+    drop(db);
+
+    // Reproduce schema 2 to exercise the old replay path and its safe failure.
+    let old = rusqlite::Connection::open(&index).unwrap();
+    old.execute_batch(
+        "ALTER TABLE frames DROP COLUMN hello;
+        CREATE INDEX replay_frames ON frames(seg,stream,number) WHERE replay != 0;
+        PRAGMA user_version=2;",
+    )
+    .unwrap();
+    drop(old);
+    let db = Index::open(&index).unwrap();
+    assert_eq!(db.decode(0, 2, &path).unwrap().1, direct.packets()[1]);
+    let grant = FilterGrant::new(&index, files).unwrap();
     // An impossible indexed condition can exclude the incomplete frame,
     // but no such inference is safe under negation or disjunction.
     assert!(
@@ -280,7 +302,7 @@ fn legacy_index_reads_short_history_and_requests_a_rebuild_for_ambiguous_detail(
     // Reproduce the released schema, including the absence of replay markers.
     let db = rusqlite::Connection::open(&index).unwrap();
     db.execute_batch(
-        "DROP INDEX replay_frames; ALTER TABLE frames DROP COLUMN replay; PRAGMA user_version=1;",
+        "ALTER TABLE frames DROP COLUMN hello; ALTER TABLE frames DROP COLUMN replay; PRAGMA user_version=1;",
     )
     .unwrap();
     drop(db);
@@ -294,4 +316,131 @@ fn legacy_index_reads_short_history_and_requests_a_rebuild_for_ambiguous_detail(
         &rebuilt.decode(1, 100, &paths[1]).unwrap().1,
         "in-order.example",
     );
+}
+
+#[test]
+fn quic_detail_survives_skips_and_a_long_gap_after_reopening() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("gap.pcap");
+    let index = dir.path().join("idx");
+    let sample = AnalyzedCapture::open(fixtures().join("quic.pcapng")).unwrap();
+    let first = sample.packets()[10].frame().data();
+    let last = sample.packets()[11].frame().data();
+    // Same stream, but encrypted data damaged in transit. These packets
+    // displace the initial fragment in a 64-packet replay window.
+    let mut damaged = first.to_vec();
+    damaged[600] ^= 1;
+    let mut writer = PcapWriter::new(fs::File::create(&path).unwrap()).unwrap();
+    for (tick, data) in [first, b"bad"]
+        .into_iter()
+        .chain([damaged.as_slice(); 65])
+        .chain([last])
+        .enumerate()
+    {
+        let time = std::time::Duration::from_micros(tick as u64);
+        writer
+            .write_packet(&PcapPacket::new(time, data.len() as u32, data))
+            .unwrap();
+    }
+    drop(writer);
+    let scan = AnalyzedCapture::open(&path).unwrap();
+    assert_eq!(scan.skipped_frames(), 1);
+    let expected = &scan.packets()[66];
+    assert_client_hello(expected, "split.example");
+    let files = std::slice::from_ref(&path);
+    drop(Index::build(&index, files, false).unwrap());
+    let db = Index::open(&index).unwrap();
+    let browser = Browser::open(&path, |_| Ok(())).unwrap();
+    assert_eq!(db.decode(0, 68, &path).unwrap(), (66, expected.clone()));
+    assert_eq!(&browser.decode(68).unwrap(), expected);
+    assert!(db.decode(0, 2, &path).is_err());
+    let hits = FilterGrant::new(&index, files)
+        .unwrap()
+        .query(&index, &Default::default(), r#"tls.sni == "split.example""#)
+        .unwrap()
+        .hits;
+    assert_eq!(hits.len(), 1);
+    assert_eq!(
+        (hits[0].frame.frame_number, hits[0].packet_index),
+        (68, Some(66))
+    );
+    // Change only the first packet. The selected frame still has the same
+    // checksum but its joined hello is no longer verifiable.
+    let mut changed = fs::read(&path).unwrap();
+    changed[24 + 16 + 600] ^= 1;
+    fs::write(&path, changed).unwrap();
+    assert!(matches!(browser.decode(68), Err(BrowseError::Changed)));
+    assert!(matches!(db.decode(0, 68, &path), Err(IndexError::Stale(0))));
+    // No bytes from either encrypted payload belong in the persisted facts.
+    let bytes = fs::read(&index).unwrap();
+    for packet in [first, last] {
+        assert!(!bytes.windows(64).any(|w| w == &packet[100..164]));
+    }
+}
+
+#[test]
+fn invalid_hello_facts_fail_closed_for_detail_and_filters() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = dir.path().join("idx");
+    let path = fixtures().join("split-tls.pcapng");
+    let files = std::slice::from_ref(&path);
+    drop(Index::build(&index, files, false).unwrap());
+    let writer = rusqlite::Connection::open(&index).unwrap();
+    let original: Vec<u8> = writer
+        .query_row("SELECT hello FROM frames WHERE number=3", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    for mutation in [
+        "hello=NULL",
+        "hello=X'FF'",
+        "hello=zeroblob(1048576)",
+        "hello=(SELECT hello FROM frames WHERE number=8)",
+        "replay=4",
+        "replay=1",
+        "replay=99",
+    ] {
+        writer
+            .execute(&format!("UPDATE frames SET {mutation} WHERE number=3"), [])
+            .unwrap();
+        let db = Index::open(&index).unwrap();
+        assert!(
+            matches!(db.detail(0, 3, &path), Err(IndexError::IncompleteContext)),
+            "{mutation}"
+        );
+        let grant = FilterGrant::new(&index, files).unwrap();
+        assert!(
+            matches!(
+                grant.query(&index, &Default::default(), "not tls.sni"),
+                Err(IndexError::IncompleteContext)
+            ),
+            "{mutation}"
+        );
+        writer
+            .execute(
+                "UPDATE frames SET hello=?, replay=3 WHERE number=3",
+                [&original],
+            )
+            .unwrap();
+    }
+    // A copy has the same frame bytes and coordinates but a different source identity.
+    let copy = dir.path().join("copy.pcapng");
+    fs::copy(&path, &copy).unwrap();
+    let second = dir.path().join("second");
+    drop(Index::build(&second, std::slice::from_ref(&copy), false).unwrap());
+    let other = rusqlite::Connection::open(&second).unwrap();
+    other
+        .execute("UPDATE frames SET hello=? WHERE number=3", [&original])
+        .unwrap();
+    let db = Index::open(&second).unwrap();
+    assert!(matches!(
+        db.detail(0, 3, &copy),
+        Err(IndexError::IncompleteContext)
+    ));
+    // Damage to an unrelated earlier row cannot affect a bounded read.
+    writer
+        .execute("UPDATE frames SET record=-1 WHERE number=2", [])
+        .unwrap();
+    let db = Index::open(&index).unwrap();
+    assert_client_hello(&db.decode(0, 3, &path).unwrap().1, "in-order.example");
 }

@@ -12,6 +12,38 @@ filter throughput make a speed comparison with the earlier study
 inconclusive. No regression thresholds are enabled. The base 16 GiB
 Apple silicon Mac remains **unmeasured**.
 
+## Space for packet detail
+
+On the 64 GiB M4 Pro, we compared fresh indexes of the same synthetic
+sources with schema 2 (`88e408c`) and schema 3. Schema 3 uses a
+checksum on each saved observation. The table counts the bytes
+used by rows in `frames` and the old `replay_frames` index, including their
+SQLite record headers. Other tables and unused page space are excluded.
+
+| Corpus | Frames | Frames with saved observations | Observation bytes including checksums | Schema 2 bytes | Schema 3 bytes | Change |
+|---|---:|---:|---:|---:|---:|---:|
+| Mixed, 40 MiB | 11,920 | 0 | 0 | 981,942 | 957,074 | −24,868 |
+| Dense with split TLS | 41,060 | 2 | 361 | 3,382,484 | 3,293,441 | −89,043 |
+| QUIC | 37 | 25 | 5,034 | 3,002 | 7,879 | +4,877 |
+
+Removing the old replay index saved more than the new column cost on the
+two larger inputs. In [the QUIC fixture](../../fixtures/smoke/quic.pcapng),
+most frames had a hello observation. Its complete database grew by one
+4 KiB page, from 69,632 to 73,728 bytes. The number and contents of
+hellos determine the cost on other captures.
+
+To repeat, use `generate(directory, True)` in
+[`bench_offline.py`](../../scripts/bench_offline.py) for the quick mixed
+and dense source lists. Use `quic.pcapng` alone for the third index.
+Run `fireshark index build` with each version on the same lists in order
+and query each database with SQLite's `dbstat` module.
+
+```sql
+SELECT sum(payload) FROM dbstat WHERE name IN ('frames', 'replay_frames');
+-- Schema 3 only
+SELECT count(hello), coalesce(sum(length(hello)), 0) FROM frames;
+```
+
 ## Reference run
 
 The [samples, summaries and binary hashes](offline-m4-pro.json) cover

@@ -1,23 +1,25 @@
 //! Derived SQLite indexes for immutable, user-selected capture segments.
 //! Only the builder writes. Completed indexes are published atomically.
 mod build;
+mod facts;
 mod filtered;
 mod query;
 pub use filtered::FilterGrant;
 pub use query::{ConnectionSummary, Gap, Hit, IndexQuery, SearchPage, Unavailable};
 
-use crate::reread::{HELLO_LOOKBACK, Replay, RereadError, decode_again};
+use crate::reference::stamp;
+use crate::reread::{HELLO_LOOKBACK, Replay, RereadError, decode_again, restore};
 use fireshark_core::{DecodedFrame, Frame, FrameDecoder, FrameOrigin};
 use rusqlite::{Connection, OpenFlags};
 use schemars::JsonSchema;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::fs::{File, Metadata};
+use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
-const VERSION: i64 = 2;
+const VERSION: i64 = 3;
 const MAGIC: i64 = 0x4653484b;
 const CACHE: &str = "PRAGMA trusted_schema=OFF; PRAGMA temp_store=FILE; PRAGMA cache_size=-16384; PRAGMA mmap_size=0;";
 const MAX_SEGMENTS: usize = 1024;
@@ -70,27 +72,6 @@ impl Segment {
         } else {
             Err(IndexError::Stale(self.segment))
         }
-    }
-}
-
-fn stamp(meta: &Metadata) -> String {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        format!(
-            "{}:{}:{}:{}:{}:{}:{}",
-            meta.dev(),
-            meta.ino(),
-            meta.len(),
-            meta.mtime(),
-            meta.mtime_nsec(),
-            meta.ctime(),
-            meta.ctime_nsec()
-        )
-    }
-    #[cfg(not(unix))]
-    {
-        format!("{}:{:?}", meta.len(), meta.modified())
     }
 }
 
@@ -176,7 +157,7 @@ impl Index {
         db.execute_batch(CACHE)?;
         let magic: i64 = db.query_row("PRAGMA application_id", [], |r| r.get(0))?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if magic != MAGIC || !matches!(version, 1 | VERSION) {
+        if magic != MAGIC || !matches!(version, 1..=VERSION) {
             return Err(IndexError::Invalid(
                 "unrecognized index or incompatible schema",
             ));
@@ -300,16 +281,21 @@ impl Index {
     ) -> Result<(usize, DecodedFrame)> {
         let segment = s.segment;
         let (packet, stream, frame) = self.read_frame(s, number, file)?;
-        let expected = self.replay_marker(segment, number)?;
-        let decoded = decode_again(&frame, expected, |decoder| -> Result<_> {
-            for prior in self.replay_numbers(segment, stream, number)? {
-                let frame = self.read_frame(s, prior, file)?.2;
-                decoder
-                    .decode(&frame)
-                    .map_err(|_| IndexError::Invalid("prior frame no longer decodes"))?;
-            }
-            Ok(())
-        })?
+        let decoded = if self.version == 3 {
+            let (role, fact) = self.hello_fact(s, number, &frame)?;
+            restore(&frame, role, fact.as_ref())
+        } else {
+            let expected = self.replay_marker(segment, number)?;
+            decode_again(&frame, expected, |decoder| -> Result<_> {
+                for prior in self.replay_numbers(segment, stream, number)? {
+                    let frame = self.read_frame(s, prior, file)?.2;
+                    decoder
+                        .decode(&frame)
+                        .map_err(|_| IndexError::Invalid("prior frame no longer decodes"))?;
+                }
+                Ok(())
+            })?
+        }
         .map_err(|error| match error {
             RereadError::Decode => IndexError::Invalid("frame no longer decodes"),
             RereadError::Incomplete => IndexError::IncompleteContext,

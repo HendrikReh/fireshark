@@ -312,19 +312,22 @@ segment on stderr. It shows the first decoded observation. Only a
 successful exit and the segment directory on stdout confirm completion.
 
 Detail supports `--json`. Supply the original capture path for that segment.
-The viewer and index can read up to 64 earlier frames of the same stream to
-reconstruct a TLS hello over TCP or QUIC. Empty TCP acknowledgements do not
-consume that allowance. For example, frame 100 of
+The viewer and new indexes read only the requested frame. They restore
+decoded TLS and QUIC hello fields and their byte spans from the original
+scan. For example, frame 100 of
 [`split-tls-acks.pcapng`](../../fixtures/smoke/split-tls-acks.pcapng)
 completes the hello from frame 2 with the server name `in-order.example`.
-If detail reports incomplete context, the hello may still be present. Read
-the capture sequentially with `fireshark detail <capture> <frame-number>`.
+The span on frame 100 covers only the bytes in that frame. If the file
+changes, reopen it before relying on a joined hello in the viewer.
 
-New indexes use SQLite schema 2 to record each frame's role in replay.
-Schema 1 indexes remain readable. When earlier frames might affect the
-result and the old index has more than 64 preceding frames in that stream,
-detail asks for `index build --rebuild`. Use the original capture list.
-Older Fireshark versions need their own index built with that version.
+SQLite schema 3 saves these observations with a checksum. The checksum
+detects damage or misplaced observations. It cannot authenticate an index.
+Schemas 1 and 2 still replay up to 64 earlier frames in a stream. Schema 2
+excludes empty acknowledgements from that limit. If detail reports
+incomplete context, the hello may still be present. Read the capture
+sequentially with `fireshark detail <capture> <frame-number>` or rebuild
+with `index build --rebuild` using the original capture list in order.
+Keep a separate index for older Fireshark versions.
 
 An audit page includes a `next_offset` when more
 results exist. Pass it to `--offset`. An index keeps the decoded facts of the version
@@ -334,7 +337,8 @@ until you build it again with `--rebuild`. The ordinary `audit` command now uses
 temporary index, cleaned up on exit, and keeps its `--max-packets` guard.
 
 An index contains sensitive metadata including paths, endpoints, process
-identities and DNS names. Store it privately, keep only trusted local indexes,
+identities, DNS names and TLS handshake fields such as server names and
+supported protocols. Store it privately, keep only trusted local indexes,
 and delete it when finished. Packet bytes stay in the originals. A file
 identity, size or timestamp change invalidates a segment. Run `index verify`
 for a full source SHA-256 comparison and SQLite integrity check. Rebuild with

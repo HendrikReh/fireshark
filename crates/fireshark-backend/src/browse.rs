@@ -24,7 +24,8 @@ use fireshark_dissectors::CaptureDecoder;
 use fireshark_file::{CaptureError, CaptureReader};
 use serde::{Deserialize, Serialize};
 
-use crate::reread::{HELLO_LOOKBACK, Replay, RereadError, decode_again};
+use crate::reference::stamp;
+use crate::reread::{HelloFact, Replay, RereadError, restore};
 use crate::services::Services;
 use crate::{FrameReference, TextSearch, describe};
 
@@ -164,8 +165,11 @@ struct Row {
 
 pub struct Browser {
     file: File,
+    opened: String,
     overview: Overview,
     rows: Vec<Row>,
+    /// Only frames modified by the capture decoder, in frame-number order.
+    hellos: Vec<(u32, HelloFact)>,
     /// Origins without the parts that differ in every packet.
     contexts: Vec<FrameOrigin>,
     /// Observed process name for each context.
@@ -196,7 +200,9 @@ impl Browser {
         mut progress: impl FnMut(Progress) -> io::Result<()>,
     ) -> Result<Self, BrowseError> {
         let file = File::open(path)?;
-        let total_bytes = file.metadata()?.len();
+        let metadata = file.metadata()?;
+        let opened = stamp(&metadata);
+        let total_bytes = metadata.len();
         let mut reader = CaptureReader::open(path)?;
         let mut decoder = CaptureDecoder::default();
         let mut tracker = StreamTracker::new();
@@ -204,6 +210,7 @@ impl Browser {
         let mut texts = Texts::default();
         let mut contexts = Contexts::default();
         let mut rows = Vec::new();
+        let mut hellos = Vec::new();
         let mut overview = Overview::default();
         let mut protocols = BTreeMap::<u32, usize>::new();
         let mut time: Option<(Duration, Duration)> = None;
@@ -278,6 +285,9 @@ impl Browser {
                 issues: !decoded.packet().issues().is_empty(),
                 replay: Replay::of(decoded.packet()),
             };
+            if let Some(fact) = HelloFact::capture(decoded.packet(), row.replay) {
+                hellos.push((number, fact));
+            }
             *protocols.entry(row.protocol).or_default() += 1;
             overview.issues += usize::from(row.issues);
             if let Some(at) = summary.timestamp {
@@ -287,6 +297,11 @@ impl Browser {
             rows.push(row);
         }
 
+        // The sequential reader and the seekable file were opened separately.
+        // Never attach observations from a replaced source to the other handle.
+        if stamp(&file.metadata()?) != opened || stamp(&path.metadata()?) != opened {
+            return Err(BrowseError::Changed);
+        }
         entries.finish();
         overview.packets = rows.len();
         overview.conversations = tracker.stream_count();
@@ -304,8 +319,10 @@ impl Browser {
             .sort_by(|a, b| (b.count, &a.name).cmp(&(a.count, &b.name)));
         Ok(Self {
             file,
+            opened,
             overview,
             rows,
+            hellos,
             contexts: contexts.all,
             processes: contexts.processes,
             texts: texts.all,
@@ -429,20 +446,21 @@ impl Browser {
         let at = self.at(number).ok_or(BrowseError::NoPacket(number))?;
         let row = &self.rows[at];
         let frame = self.read(row)?;
-        let packet = decode_again(&frame, Some(row.replay), |decoder| {
-            let same = self.rows[..at]
-                .iter()
-                .rev()
-                .filter(|earlier| earlier.stream == row.stream && earlier.replay != Replay::Ignore);
-            let earlier: Vec<_> = same.take(HELLO_LOOKBACK).collect();
-            for row in earlier.into_iter().rev() {
-                decoder
-                    .decode(&self.read(row)?)
-                    .map_err(|_| BrowseError::Changed)?;
+        let fact = if row.replay.needs_fact() {
+            // The selected frame's own checksum cannot detect a change
+            // to another frame that contributed to this hello.
+            if stamp(&self.file.metadata()?) != self.opened {
+                return Err(BrowseError::Changed);
             }
-            Ok::<_, BrowseError>(())
-        })?
-        .map_err(|error| match error {
+            let i = self
+                .hellos
+                .binary_search_by_key(&number, |(n, _)| *n)
+                .map_err(|_| BrowseError::IncompleteContext)?;
+            Some(&self.hellos[i].1)
+        } else {
+            None
+        };
+        let packet = restore(&frame, row.replay, fact).map_err(|error| match error {
             RereadError::Decode => BrowseError::Changed,
             RereadError::Incomplete => BrowseError::IncompleteContext,
         })?;
