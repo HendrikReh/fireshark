@@ -42,7 +42,7 @@ Copy the binary to the target host. No installer, no package manager, no runtime
 | Config files | None | None |
 | Database | Bundled SQLite | Bundled SQLite |
 | Network access | None | None |
-| Filesystem | Read captures, write temporary audits or explicit indexes | Read captures and indexes, write new indexes on request |
+| Filesystem | Read captures, write temporary audits or explicit indexes | Read selected captures and indexes, create explicitly granted new indexes |
 | stdin/stdout | Normal terminal I/O | MCP stdio transport |
 | Environment variables | None required | None required |
 
@@ -115,10 +115,10 @@ Decode warnings (truncated/malformed packets) are printed to stderr but do not c
 The MCP server runs over stdio transport. It does not listen on a network socket. For installation and tool reference, see [MCP Server Reference](../references/mcp-server.md).
 
 ```bash
-fireshark-mcp
+fireshark-mcp --capture /tmp/traffic.pcap
 ```
 
-Connect from any MCP-compatible client (e.g., Claude Desktop, an LLM agent) by wiring its stdin/stdout to the server process.
+Replace the path with the selected capture. Without [operator grants](../references/mcp-server.md#offline-grants) the server allows discovery only. Connect from any MCP-compatible client (e.g., Claude Desktop, an LLM agent) by wiring its stdin/stdout to the server process.
 
 ### Session Limits
 
@@ -129,7 +129,7 @@ Connect from any MCP-compatible client (e.g., Claude Desktop, an LLM agent) by w
 | Packets per capture | 100,000 by default, configurable via `max_packets` up to 1,000,000 |
 | Idle session timeout | 15 minutes |
 
-A session is created by calling `open_capture` with a file path. The server returns a `session_id` for subsequent session queries. Indexed tools and monitoring have separate lifecycles. Sessions are closed explicitly with `close_capture` or automatically after 15 minutes of inactivity.
+A session is created by calling `open_capture` with an authorized file path. The server returns a `session_id` for subsequent session queries. Indexed tools and monitoring have separate lifecycles. Sessions are closed explicitly with `close_capture` or automatically after 15 minutes of inactivity.
 
 <a name="mcp-tool-families-36-tools"></a>
 

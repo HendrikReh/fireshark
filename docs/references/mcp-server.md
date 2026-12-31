@@ -9,6 +9,7 @@ This checkout exposes 37 tools. [v1.0.3](../releases/v1.0.3.md) exposes 34. The 
   - [Claude Code](#claude-code)
   - [Codex](#codex)
   - [Generic MCP Clients](#generic-mcp-clients)
+- [Offline grants](#offline-grants)
 - [Server Constraints](#server-constraints)
 - [Tools Reference (37 tools)](#tools-reference-37-tools)
   - [Field discovery](#list_fields) — `list_fields`
@@ -38,9 +39,11 @@ The binary is at `target/release/fireshark-mcp` (~4MB).
 
 ### Claude Code
 
+The examples below grant one capture. Replace `/tmp/traffic.pcap` with the selected file before starting the subprocess.
+
 ```bash
 # Automatic registration
-claude mcp add fireshark ./target/release/fireshark-mcp
+claude mcp add fireshark -- ./target/release/fireshark-mcp --capture /tmp/traffic.pcap
 ```
 
 Or add manually to `~/.claude/mcp.json`:
@@ -49,6 +52,7 @@ Or add manually to `~/.claude/mcp.json`:
 {
   "mcpServers": {
     "fireshark": {
+      "args": ["--capture", "/tmp/traffic.pcap"],
       "command": "/path/to/fireshark/target/release/fireshark-mcp"
     }
   }
@@ -65,6 +69,7 @@ Add to your Codex MCP configuration:
 {
   "servers": {
     "fireshark": {
+      "args": ["--capture", "/tmp/traffic.pcap"],
       "command": "/path/to/fireshark/target/release/fireshark-mcp",
       "transport": "stdio"
     }
@@ -78,7 +83,74 @@ Launch `fireshark-mcp` as a local subprocess with separate stdin and stdout pipe
 
 All 37 tools advertise an `outputSchema` for their structured JSON results. Annotations describe side effects. Opening and closing sessions, escalating findings, building indexes, starting or stopping recording, pinning and exporting incidents change state. Only `start_monitor` can start collecting from a live source. `export_case` returns the manifest in memory. A read-only tool can still expose sensitive data. Hints never grant access or replace the server's checks.
 
-On macOS 26 with Swift 6.2.3 or newer, run `just mcp-swift-test` from the repository root. The [Swift MCP 1.0 client test](../../tests/SwiftMCP/Tests/InteropTests/InteropTests.swift) uses the nine-frame synthetic capture, verifies denied monitoring, requests a page, follows effective process evidence to frames 3, 5 and 6, and closes the session. Initial builds fetch the locked packages. The test needs no model, capture privileges or live traffic.
+On macOS 26 with Swift 6.2.3 or newer, run `just mcp-swift-test` from the repository root. The [Swift MCP 1.0 client test](../../tests/SwiftMCP/Tests/InteropTests/InteropTests.swift) uses the nine-frame synthetic capture, verifies denial of monitoring and an unselected capture, requests a page, follows effective process evidence to frames 3, 5 and 6, and closes the session. Initial builds fetch the locked packages. The test needs no model, capture privileges or live traffic.
+
+## Offline grants
+
+**Migration from v1.0.3.** A bare `fireshark-mcp` now allows discovery only.
+The handshake, `tools/list` and `list_fields` still work. Add the operator's
+selection to the server launch arguments and restart the process. Existing
+tool requests keep their shape. The CLI and Mac viewer still accept files
+you select directly.
+
+```bash
+fireshark-mcp --capture fixtures/smoke/apple-history.pcapng --allow-history
+```
+
+- Repeat `--capture FILE` for each input, including both sides of a comparison.
+  Prefer exact selections. Use `--directory DIR` to allow every regular file
+  beneath a trusted capture directory, including future files. Nested symbolic
+  links and parent traversal are refused.
+- A capture grants full offline analysis, including detailed fields, payload
+  and certificate tools. Give access only to clients trusted with those bytes.
+  Use `--allow-history` for the additional `process_history` operation.
+  Other tools can still show process names and packet activity.
+- Use `--allow-case-export` to return a case manifest over stdio. This writes
+  no files. The separate `--allow-export` flag applies to monitoring only.
+- Each launch serves one client. Tool arguments, session IDs, notes, captures
+  and index contents cannot add permissions. End the process to revoke a
+  direct grant. Keep launch configuration and source directories under the
+  operator's control. Use a separate process for each trust boundary.
+
+### Preconfigured workspace
+
+To authorize durable index creation or limit grant lifetime, start
+`fireshark-mcp --workspace /private/investigation/grant.json`. Save a private
+JSON file such as the following in a directory you control.
+
+```json
+{
+  "captures": ["input/first.pcap", "input/second.pcapng"],
+  "directories": [],
+  "indexes": ["search.sqlite"],
+  "create_indexes": ["search.sqlite"],
+  "allow_history": true,
+  "allow_case_export": false
+}
+```
+
+Workspace entries resolve relative to the JSON file. Tool paths resolve
+relative to the server's working directory. Use absolute paths in requests
+to avoid ambiguity. Omitted arrays are empty and switches default to false.
+The optional `expires_at` is an exclusive Unix timestamp in seconds.
+Unknown keys, expired grants and mixing workspace settings with direct
+offline selections fail at startup.
+
+`create_indexes` authorizes only the named new files under existing parents.
+`indexes` independently authorizes reopening them. Neither grants access to
+the captures. Include **all** originals in `captures` or `directories`.
+The server checks each source for every build, verification, unfiltered
+query, audit and packet lookup, even when selecting a single segment.
+[Display filters](#authorize-display-filters-on-an-index) require their own
+index and source selections.
+
+Editing, replacing or removing the workspace revokes offline access on the
+next check. The server checks before and after each offline operation and
+during index construction, including before publication. Requests after
+revocation or expiry cannot use previous sessions or cursors. Restart with
+a new workspace to grant access again. Closing a session or revoking a grant
+does not delete an already published index or a manifest received by a client.
+Monitoring retains its independent grant and lifecycle.
 
 ## Server Constraints
 
@@ -132,7 +204,7 @@ Intervals use Unix milliseconds on the monitor clock. The worker has its own lif
 
 #### `open_capture`
 
-Open a capture file and create an analysis session.
+Open an [authorized capture](#offline-grants) and create an analysis session.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
@@ -396,6 +468,8 @@ Returns: updated `FindingView` with `escalated: true`
 
 #### `process_history`
 
+Requires `--allow-history` or `allow_history` in the [workspace](#preconfigured-workspace).
+
 Pass `session_id` and optional `process`, `pid`, `app`, `role`, `section`,
 `process_index`, `offset` and `limit` at the top level. Selectors match
 one role. See the [history guide](../guides/analysis.md#investigate-a-process-on-macos)
@@ -415,6 +489,8 @@ link type, direction, both process roles and optional Apple identifiers.
 ### Offline Cases
 
 #### `export_case`
+
+Requires `--allow-case-export` or `allow_case_export` in the [workspace](#preconfigured-workspace).
 
 Pass `session_id` and optionally `profile` and `filter`. The result is a
 [case manifest](../guides/case-handoff.md#export-and-verify-an-offline-case)
@@ -539,7 +615,7 @@ source changes, open a new session to inspect the new file.
 
 ## Example Workflow
 
-A typical LLM analysis session:
+Start with `--capture /tmp/traffic.pcap` and add a second `--capture` for the comparison. Open the second file in a separate session before step 8.
 
 ```
 1. open_capture({ path: "/tmp/traffic.pcap" })
@@ -575,6 +651,8 @@ A typical LLM analysis session:
 **Release baseline:** 1.0.3 | **Checkout guide updated:** 2026-12-30 | **Maintained by:** <hendrik.reh@blacksmith-consulting.ai>
 
 ## Disk-backed captures
+
+Use a [workspace](#preconfigured-workspace) to authorize index destinations, reads and source files.
 
 Use `build_index` with a new `index` path and ordered `sources` array to
 opt into private local metadata storage. `verify_index` checks the same
@@ -617,6 +695,7 @@ predicate and selectors on each page. Missing permissions, changed files
 and incomplete decoder context return errors. After an index rebuild,
 restart the server with the new grant and begin a fresh query.
 
-This grant covers only the display-filter operation. Existing unfiltered
-index tools and other offline file operations retain their previous
-access. Run the server only with clients you trust with that access.
+This grant covers only the display-filter operation. Use [offline
+grants](#offline-grants) for other index tools and capture sessions. When a
+workspace is also configured, its revocation or expiry stops filtered queries
+as well.

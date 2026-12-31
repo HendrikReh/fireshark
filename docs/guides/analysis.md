@@ -783,13 +783,13 @@ The MCP server provides LLM-driven capture analysis over stdio transport. For th
 
 ```bash
 # From source
-cargo run -p fireshark-mcp
+cargo run -p fireshark-mcp -- --capture /tmp/traffic.pcap
 
 # Or the release binary
-fireshark-mcp
+fireshark-mcp --capture /tmp/traffic.pcap
 ```
 
-The server communicates over stdin/stdout using the Model Context Protocol.
+Without [offline grants](../references/mcp-server.md#offline-grants) the server allows discovery only. Replace `/tmp/traffic.pcap` with your selected file. The server communicates over stdin/stdout using the Model Context Protocol.
 
 ### Connecting to Claude Code
 
@@ -798,7 +798,7 @@ The server communicates over stdin/stdout using the Model Context Protocol.
 cargo build -p fireshark-mcp --release
 
 # Register with Claude Code
-claude mcp add fireshark ./target/release/fireshark-mcp
+claude mcp add fireshark -- ./target/release/fireshark-mcp --capture /tmp/traffic.pcap
 ```
 
 Or add manually to `~/.claude/mcp.json`:
@@ -807,6 +807,7 @@ Or add manually to `~/.claude/mcp.json`:
 {
   "mcpServers": {
     "fireshark": {
+      "args": ["--capture", "/tmp/traffic.pcap"],
       "command": "/path/to/fireshark/target/release/fireshark-mcp"
     }
   }
@@ -825,6 +826,7 @@ Add to your Codex MCP configuration:
 {
   "servers": {
     "fireshark": {
+      "args": ["--capture", "/tmp/traffic.pcap"],
       "command": "/path/to/fireshark/target/release/fireshark-mcp",
       "transport": "stdio"
     }

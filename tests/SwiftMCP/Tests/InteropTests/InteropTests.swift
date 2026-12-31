@@ -3,7 +3,7 @@ import MCP
 import System
 import Testing
 
-// Run the real binary with no monitoring grant. Neither endpoint opens a socket.
+// Grant one offline capture and its process history. Neither endpoint opens a socket.
 @Test func offlineInvestigation() async throws {
     let root = URL(filePath: #filePath).deletingLastPathComponent()
         .appending(path: "../../../..").standardizedFileURL
@@ -11,6 +11,8 @@ import Testing
     let output = Pipe()
     let server = Process()
     server.executableURL = root.appending(path: "target/debug/fireshark-mcp")
+    let fixture = root.appending(path: "fixtures/smoke/apple-history.pcapng")
+    server.arguments = ["--capture", fixture.path, "--allow-history"]
     server.standardInput = input
     server.standardOutput = output
     try server.run()
@@ -48,7 +50,14 @@ import Testing
     #expect(fields.count == 1)
     #expect(fields.first?.objectValue?["value_type"]?.stringValue == "boolean")
 
-    let fixture = root.appending(path: "fixtures/smoke/apple-history.pcapng")
+    do {
+        let other = root.appending(path: "fixtures/smoke/minimal.pcap")
+        _ = try await client.callTool(name: "open_capture", arguments: ["path": .string(other.path)])
+        Issue.record("The server opened a capture outside the operator grant")
+    } catch MCPError.invalidParams(let reason) {
+        #expect(reason?.contains("not authorized") == true)
+    }
+
     let opened = try await client.callTool(name: "open_capture", arguments: ["path": .string(fixture.path)])
     let data = try #require(opened.structuredContent?.objectValue)
     #expect(data["packet_count"]?.intValue == 9)
