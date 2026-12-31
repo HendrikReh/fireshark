@@ -276,9 +276,6 @@ they do on Ethernet. Fireshark stops at the 802.11 header, and shows why, when:
 For aggregated frames (A-MSDU), only the first packet is decoded. The detail
 view says so. Use tshark for decryption, network names and signal strength.
 
-An index built by an earlier version still lists these frames as unsupported.
-Run `index build` again with `--rebuild` to include them.
-
 ### Linux captures from all interfaces
 
 `tcpdump -i any` on Linux replaces the link header with a "cooked" one. Fireshark
@@ -290,9 +287,6 @@ Select one with `sll.ifindex == 2`.
 A packet that crosses several interfaces, such as a container bridge and a network
 card, is recorded once on each. Fireshark lists every copy, and they count
 separately in statistics and streams.
-
-An index built by v1.0.1 or earlier still lists these packets as unsupported.
-Run `index build` again with `--rebuild` to include them.
 
 ### Index large captures
 
@@ -320,31 +314,50 @@ completes the hello from frame 2 with the server name `in-order.example`.
 The span on frame 100 covers only the bytes in that frame. If the file
 changes, reopen it before relying on a joined hello in the viewer.
 
-SQLite schema 3 saves these observations with a checksum. The checksum
-detects damage or misplaced observations. It cannot authenticate an index.
-Schemas 1 and 2 still replay up to 64 earlier frames in a stream. Schema 2
-excludes empty acknowledgements from that limit. If detail reports
-incomplete context, the hello may still be present. Read the capture
-sequentially with `fireshark detail <capture> <frame-number>` or rebuild
-with `index build --rebuild` using the original capture list in order.
-Keep a separate index for older Fireshark versions.
+### Rebuild an incompatible index
 
-An audit page includes a `next_offset` when more
-results exist. Pass it to `--offset`. An index keeps the decoded facts of the version
-that built it. One from v1.0.2 or earlier can still count DNS answers as tunneling
-queries, and one from v1.0.1 or earlier can still rate a shortened capture as HIGH,
-until you build it again with `--rebuild`. The ordinary `audit` command now uses a
-temporary index, cleaned up on exit, and keeps its `--max-packets` guard.
+If an index predates QUIC decoding, a search for a server name could miss
+a connection. Schema 4 checks how the index was built before using it.
+Schemas 1 to 3 lack this information. Fireshark asks you to rebuild them
+from the original captures. It never upgrades them during a read.
+
+For rollback, keep the old index and build at a new path. To replace a
+known Fireshark index instead, run `fireshark index build --rebuild` with
+its path followed by every original capture in order. A failed import
+leaves the previous index intact. If the file contains additional tables or
+columns, build at a new path.
+
+Build in a private directory on a protected local disk. An abrupt stop
+can leave an unpublished temporary file beside the index. It can contain
+the same sensitive metadata. After confirming the builder has stopped,
+remove only files you can identify as abandoned staging files. Never open
+one as a completed index.
+
+Store any saved cases, queries and notes separately. Use the investigation, source SHA-256 and finding ID to
+identify an annotation across rebuilds. MCP escalation notes stay in
+their open session and expire with it.
+
+The `generation` object on each segment records a shared build ID,
+the schema, decoder, field, filter and rule versions and the indexed facts.
+Check `sha256` for source identity. The build ID changes even when you
+rebuild from identical captures. Restart pagination after a rebuild.
+If packet detail reports incomplete context, the hello may still be
+present. Read the capture sequentially with
+`fireshark detail <capture> <frame-number>` to check.
+
+An audit page includes a `next_offset` when more results exist. Pass it
+to `--offset`. The ordinary `audit` command uses a temporary index, cleaned
+up on exit, and keeps its `--max-packets` guard.
 
 An index contains sensitive metadata including paths, endpoints, process
 identities, DNS names and TLS handshake fields such as server names and
 supported protocols. Store it privately, keep only trusted local indexes,
 and delete it when finished. Packet bytes stay in the originals. A file
 identity, size or timestamp change invalidates a segment. Run `index verify`
-for a full source SHA-256 comparison and SQLite integrity check. Rebuild with
-`index build --rebuild` and the complete source list. A failed import leaves
-the previous generation in place. The index is derived data. Use a case
-manifest for independent evidence handoff.
+for a full source SHA-256 comparison and SQLite integrity check. Checksums
+detect damage to the source directory and saved handshake observations.
+They cannot authenticate an index. Use a case manifest for independent
+evidence handoff.
 
 ### Search across segments
 
@@ -634,7 +647,7 @@ Two more cases are not reported, because the capture cannot show whether the che
 
 A UDP checksum covers the length in the UDP header. Extra bytes that the IP packet carries after the datagram do not matter. A UDP length past the end of the IP packet gets a `Truncated` issue. Versions up to 1.0.2 checked the whole IP payload instead.
 
-Versions up to 1.0.0 also reported cut and offloaded packets as mismatches and did not check ICMP. Cases exported by those versions still verify. An index built by them keeps the old warnings until you build it again with `--rebuild`.
+Versions up to 1.0.0 also reported cut and offloaded packets as mismatches and did not check ICMP. Cases exported by those versions still verify. [Rebuild indexes](#index-large-captures) created by those versions.
 
 Checksum issues appear in the `issues` command output and in `detail` view decode issue indicators.
 

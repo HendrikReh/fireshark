@@ -16,7 +16,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::audit::RuleSet;
+use crate::audit::{RULES_VERSION, RuleSet};
 use crate::{AnalyzedCapture, AuditEngine, FrameReference, VALID_PROFILES};
 
 const SCHEMA_VERSION: u32 = 2;
@@ -24,7 +24,7 @@ const ETHERNET_SCHEMA: u32 = 1;
 // Keep new decode semantics independent of audit changes. Earlier rule
 // generations also select the historical checksum, length and QUIC profiles.
 const TCP_DNS_VERSION: u32 = 1;
-const RULES_VERSION: &str = "native-audit-4";
+
 /// Up to v1.0.1 and in v1.0.2. See [`RuleSet`]. These versions also read some
 /// lengths differently, see [`CaptureDecoder::with_v1_0_2_lengths`], and filters,
 /// see [`fireshark_filter::compile_v1_0_2`].

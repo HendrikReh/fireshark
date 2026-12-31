@@ -1,3 +1,6 @@
+/// Current display filter semantics for indexed queries.
+pub const FILTER_VERSION: u32 = IPV6_PREFIX_VERSION;
+
 pub mod ast;
 pub mod catalog;
 mod compile;

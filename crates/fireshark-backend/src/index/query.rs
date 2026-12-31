@@ -207,6 +207,7 @@ impl Search {
             ..q.clone()
         };
         let mut hash = Sha256::new();
+        hash.update(index.segments[0].generation.id.as_bytes());
         hash.update(serde_json::to_vec(&selectors)?);
         for s in &index.segments {
             hash.update(s.sha256.as_bytes());

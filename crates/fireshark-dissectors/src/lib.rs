@@ -5,6 +5,10 @@
 //! Each dissector validates its header, extracts typed fields, and reports
 //! decode issues (truncation, malformation) rather than panicking.
 
+/// Native interpretation of imported frames, including QUIC and TCP DNS.
+/// Bump when a decoder change invalidates previously indexed observations.
+pub const DECODER_VERSION: u32 = 1;
+
 mod link;
 pub use link::{CaptureDecodeError, CaptureDecoder, decode_frame, decode_frame_into};
 

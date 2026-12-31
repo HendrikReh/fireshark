@@ -1,5 +1,8 @@
 mod indexed;
 
+/// Shared by saved cases and derived indexes.
+pub(crate) const RULES_VERSION: &str = "native-audit-4";
+
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::net::SocketAddr;
 

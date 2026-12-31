@@ -315,8 +315,17 @@ observation tags and audit inputs. Importers recover evicted tuples by
 segment, interface, section and canonical endpoints, using the latest stream
 ID for that tuple. A query-plan regression test checks this lookup.
 
-The index uses a private staging file. Only a completed import becomes
-visible to readers. Original capture bytes are required for packet detail
+Each [SQLite generation](../../crates/fireshark-backend/src/index/generation.rs)
+links the ordered source digests and file identities to one import. The
+decoder, field catalog, filter semantics, audit rules and stored facts can
+change independently of the schema. Update the corresponding version
+when a change affects indexed evidence. Readers reject incompatible
+generations before consulting recorded source paths. An explicit rebuild
+validates a private staging file and checks that the sources and destination
+are still the same before publishing it. Keep session notes and saved cases
+outside the disposable index.
+
+Original capture bytes are required for packet detail
 and [indexed display filters](../guides/analysis.md#filter-indexed-packets).
 The backend checks the index generation and all explicitly authorized
 sources before planning. SQLite can narrow candidates using a necessary
@@ -324,8 +333,8 @@ frame length or stream comparison in a conjunction. Negations and
 disjunctions stay with the native evaluator. The engine replays each
 candidate using the packet detail decoder and applies the complete typed
 predicate. One extra matching frame establishes whether to offer another
-page. Filtered cursors include the index generation and exact predicate
-text alongside the existing selectors and source identities.
+page. All cursors include the index generation, selectors and source
+identities. Filtered cursors also bind the exact predicate text.
 
 The same audit rules render findings for both retained snapshots and
 disk-backed analysis.

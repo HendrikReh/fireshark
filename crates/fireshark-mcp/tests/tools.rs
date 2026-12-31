@@ -481,3 +481,50 @@ async fn open_capture_accepts_only_files() {
         assert_eq!(result.unwrap_err().to_string(), "not a file");
     }
 }
+
+#[tokio::test]
+async fn session_notes_survive_denied_interrupted_and_completed_index_rebuilds() {
+    use fireshark_backend::index::{Index, IndexError};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("index");
+    let source = support::repo_root().join("fixtures/smoke/fuzz-2006-06-26-2594.pcap");
+    let service = ToolService::new_default();
+    let session = service
+        .open_capture(&source, None)
+        .await
+        .unwrap()
+        .session_id;
+    let finding = service.list_findings(&session, None, None).await.unwrap()[0]
+        .id
+        .clone();
+    let note = "Local investigation marker";
+    service
+        .escalate_finding(&session, &finding, note)
+        .await
+        .unwrap();
+    let sources = [source];
+    drop(Index::build(&path, &sources, false).unwrap());
+    let before = std::fs::read(&path).unwrap();
+    assert!(Index::build(&path, &sources, false).is_err());
+    assert!(matches!(
+        Index::build_with(&path, &sources, true, Some(0), |_, _| {}),
+        Err(IndexError::Limit(0))
+    ));
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    for replace in [false, true] {
+        if replace {
+            Index::build(&path, &sources, true)
+                .unwrap()
+                .verify()
+                .unwrap();
+        }
+        let current = service.explain_finding(&session, &finding).await.unwrap();
+        assert_eq!(current.notes.as_deref(), Some(note));
+        assert!(
+            !std::fs::read(&path)
+                .unwrap()
+                .windows(note.len())
+                .any(|s| s == note.as_bytes())
+        );
+    }
+}
