@@ -28,6 +28,7 @@ Versions that are missing here, such as 0.6 or 0.10, were never published. Their
 
 ### Changed
 
+- MCP starts with discovery only. [Configure offline grants](docs/references/mcp-server.md#offline-grants) for selected files, directories or a workspace. Process history, case export and index creation each require explicit permission. Direct CLI and viewer selection remain available.
 - Application detection now declares its order separately for UDP and TCP. The [protocol contribution template](docs/development/protocol-contribution.md) documents how to preserve precedence and check decoder costs.
 - Native [display filters](docs/reference/display-filters.md#comparison-operators) validate types and integer bounds before scanning. For `tcp.port == "443"` the CLI and MCP report the expected integer at byte 12. Use `tcp.port == 443`. Saved cases keep their original interpretation.
 - The Mac viewer checks that its bundled decoder supports the requested operation and result format before opening a recording. Collapsed packet summaries now use stable field identities so translated labels keep the same meaning.

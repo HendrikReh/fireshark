@@ -1,10 +1,11 @@
+use crate::offline::OfflineGrant;
 use fireshark_backend::case::{
     AttestationInput, CaseAttestation, CaseManifest, CaseQuery, CaseVerification, PublisherKey,
 };
 use fireshark_backend::changes::{ChangeList, ChangesQuery, Recording, changes};
 use fireshark_backend::filter_catalog::{FilterCatalog, list_fields};
 use fireshark_backend::history::{History, HistoryQuery, history};
-use fireshark_backend::index::{AuditPage, FilterGrant, Index, Segment};
+use fireshark_backend::index::{AuditPage, FilterGrant, IndexError, Segment};
 use fireshark_backend::services::{ServiceList, ServiceQuery, services};
 use rmcp::{
     ErrorData, Json, ServerHandler, ServiceExt,
@@ -59,6 +60,38 @@ struct WindowPage {
 
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for FiresharkMcpServer {
+    async fn call_tool(
+        &self,
+        request: rmcp::model::CallToolRequestParams,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::CallToolResponse, ErrorData> {
+        // Default every new tool to offline authorization. Monitoring has
+        // independent authority. Discovery and closing disclose no evidence.
+        let offline = !matches!(
+            request.name.as_ref(),
+            "list_fields"
+                | "close_capture"
+                | "start_monitor"
+                | "monitor_flows"
+                | "packet_window"
+                | "pin_incident"
+                | "export_incident"
+                | "monitor_status"
+                | "stop_monitor"
+        );
+        if offline {
+            self.check_workspace().await?;
+            self.offline.authorize(&request.name).map_err(index_error)?;
+        }
+        let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
+        let result = self.tool_router.call(call).await;
+        if offline {
+            // Withhold both data and errors if authorization ended mid-call.
+            self.check_workspace().await?;
+        }
+        result
+    }
+
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new(
@@ -66,13 +99,14 @@ impl ServerHandler for FiresharkMcpServer {
                 env!("CARGO_PKG_VERSION"),
             ))
             .with_instructions(
-                "Offline analysis with optional monitoring restricted to a server-supplied grant.",
+                "Discovery only by default. Offline analysis and monitoring require separate operator grants.",
             )
     }
 }
 
 #[derive(Clone)]
 pub struct FiresharkMcpServer {
+    offline: std::sync::Arc<OfflineGrant>,
     filter_grant: Option<std::sync::Arc<FilterGrant>>,
     trusted_case_key: Option<PublisherKey>,
     grant: Option<std::sync::Arc<fireshark_monitor::Launch>>,
@@ -82,6 +116,14 @@ pub struct FiresharkMcpServer {
 }
 
 impl FiresharkMcpServer {
+    async fn check_workspace(&self) -> Result<(), ErrorData> {
+        if let Err(error) = self.offline.check() {
+            self.tools.revoke_sessions().await;
+            return Err(index_error(error));
+        }
+        Ok(())
+    }
+
     fn grant(&self) -> Result<std::sync::Arc<fireshark_monitor::Launch>, ErrorData> {
         self.grant.clone().ok_or_else(|| {
             ErrorData::invalid_params(
@@ -92,6 +134,7 @@ impl FiresharkMcpServer {
     }
     pub fn new() -> Self {
         Self {
+            offline: Default::default(),
             filter_grant: None,
             grant: None,
             trusted_case_key: None,
@@ -225,11 +268,10 @@ impl FiresharkMcpServer {
         &self,
         Parameters(r): Parameters<BuildIndex>,
     ) -> Result<Json<IndexDirectory>, ErrorData> {
+        let grant = self.offline.clone();
         indexed(move || {
             Ok(IndexDirectory {
-                segments: Index::build(&r.index, &r.sources, false)?
-                    .segments()
-                    .to_vec(),
+                segments: grant.build_index(&r.index, &r.sources)?.segments().to_vec(),
             })
         })
         .await
@@ -243,8 +285,9 @@ impl FiresharkMcpServer {
         &self,
         Parameters(r): Parameters<IndexPath>,
     ) -> Result<Json<IndexDirectory>, ErrorData> {
+        let grant = self.offline.clone();
         indexed(move || {
-            let db = Index::open(&r.index)?;
+            let db = grant.open_index(&r.index)?;
             db.verify()?;
             Ok(IndexDirectory {
                 segments: db.segments().to_vec(),
@@ -261,8 +304,12 @@ impl FiresharkMcpServer {
         &self,
         Parameters(r): Parameters<IndexPacket>,
     ) -> Result<Json<PacketDetailView>, ErrorData> {
+        let grant = self.offline.clone();
         indexed(move || {
-            let (i, p) = Index::open(&r.index)?.decode(r.segment, r.frame, &r.source)?;
+            let source = grant.capture(&r.source)?;
+            let (i, p) = grant
+                .open_index(&r.index)?
+                .decode(r.segment, r.frame, &source)?;
             Ok(PacketDetailView::from_frame(i, &p))
         })
         .await
@@ -276,8 +323,9 @@ impl FiresharkMcpServer {
         &self,
         Parameters(r): Parameters<IndexAudit>,
     ) -> Result<Json<AuditPage>, ErrorData> {
+        let grant = self.offline.clone();
         indexed(move || {
-            Index::open(&r.index)?.audit_page(
+            grant.open_index(&r.index)?.audit_page(
                 r.segment,
                 r.profile.as_deref(),
                 r.offset.unwrap_or_default(),
@@ -303,7 +351,8 @@ impl FiresharkMcpServer {
             })?;
             return indexed(move || grant.query(&r.index, &r.query, &text)).await;
         }
-        indexed(move || Index::open(&r.index)?.query(&r.query)).await
+        let grant = self.offline.clone();
+        indexed(move || grant.open_index(&r.index)?.query(&r.query)).await
     }
 
     #[tool(
@@ -325,8 +374,12 @@ impl FiresharkMcpServer {
                 None,
             ));
         }
+        let path = self
+            .offline
+            .capture(request.path.as_ref())
+            .map_err(index_error)?;
         self.tools
-            .open_capture(request.path.as_str(), request.max_packets)
+            .open_capture(path, request.max_packets)
             .await
             .map(Json)
             .map_err(tool_error)
@@ -826,15 +879,15 @@ impl FiresharkMcpServer {
             .await
             .map_err(tool_error)?;
 
-        let certificates = tokio::task::spawn_blocking(move || {
-            let path = snapshot
-                .path()
-                .ok_or(fireshark_backend::certificates::CertificateError::MissingEvidence)?;
-            snapshot.capture.certificates(path)
-        })
-        .await
-        .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
-        .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+        let path = snapshot
+            .path()
+            .ok_or_else(|| ErrorData::invalid_params("missing capture source", None))?;
+        let path = self.offline.capture(path).map_err(index_error)?;
+        let certificates =
+            tokio::task::spawn_blocking(move || snapshot.capture.certificates(&path))
+                .await
+                .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
+                .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
 
         Ok(Json(CertificateListView {
             certificates: certificates.into_iter().map(Into::into).collect(),
@@ -880,6 +933,10 @@ struct IndexDirectory {
     segments: Vec<Segment>,
 }
 
+fn index_error(error: IndexError) -> ErrorData {
+    ErrorData::invalid_params(error.to_string(), None)
+}
+
 async fn indexed<T: Send + 'static>(
     f: impl FnOnce() -> fireshark_backend::index::Result<T> + Send + 'static,
 ) -> Result<Json<T>, ErrorData> {
@@ -887,7 +944,7 @@ async fn indexed<T: Send + 'static>(
         .await
         .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
         .map(Json)
-        .map_err(|e| ErrorData::invalid_params(e.to_string(), None))
+        .map_err(index_error)
 }
 
 pub async fn run_stdio() -> Result<(), Box<dyn std::error::Error>> {
@@ -922,7 +979,23 @@ pub async fn serve_with_index_filter(
     trusted_case_key: Option<PublisherKey>,
     filter_grant: Option<FilterGrant>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    serve_with_offline_grant(
+        OfflineGrant::default(),
+        grant,
+        trusted_case_key,
+        filter_grant,
+    )
+    .await
+}
+
+pub async fn serve_with_offline_grant(
+    offline: OfflineGrant,
+    grant: Option<fireshark_monitor::Launch>,
+    trusted_case_key: Option<PublisherKey>,
+    filter_grant: Option<FilterGrant>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let mut service = FiresharkMcpServer::new();
+    service.offline = std::sync::Arc::new(offline);
     service.filter_grant = filter_grant.map(std::sync::Arc::new);
     service.trusted_case_key = trusted_case_key;
     service.grant = grant.map(std::sync::Arc::new);

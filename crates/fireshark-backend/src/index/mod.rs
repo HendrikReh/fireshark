@@ -213,6 +213,12 @@ impl Index {
         &self.segments
     }
 
+    /// Untrusted paths recorded by the builder. Compare these with the operator's
+    /// selections before any operation that could consult the source files.
+    pub fn source_paths(&self) -> impl Iterator<Item = &Path> {
+        self.segments.iter().map(|s| s.path.as_path())
+    }
+
     pub(crate) fn checked_segment(&self, id: u32) -> Result<&Segment> {
         let s = self
             .segments

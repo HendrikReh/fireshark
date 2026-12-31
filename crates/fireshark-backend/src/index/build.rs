@@ -136,13 +136,37 @@ impl Index {
         Self::build_with(path, sources, rebuild, None, |_, _| {})
     }
 
+    /// Create a new index with cancellation checks before work, during import
+    /// and immediately before atomic publication. Never replace a file.
+    /// Each source must be a canonical path approved by the caller.
+    pub fn build_authorized(
+        path: &Path,
+        sources: &[PathBuf],
+        authorize: impl Fn() -> Result<()>,
+    ) -> Result<Self> {
+        Self::build_checked(path, sources, false, None, |_, _| {}, Some(&authorize))
+    }
+
     pub fn build_with(
         path: &Path,
         sources: &[PathBuf],
         rebuild: bool,
         max: Option<usize>,
-        mut provisional: impl FnMut(u32, &DecodedFrame),
+        provisional: impl FnMut(u32, &DecodedFrame),
     ) -> Result<Self> {
+        Self::build_checked(path, sources, rebuild, max, provisional, None)
+    }
+
+    fn build_checked(
+        path: &Path,
+        sources: &[PathBuf],
+        rebuild: bool,
+        max: Option<usize>,
+        mut provisional: impl FnMut(u32, &DecodedFrame),
+        guard: Option<&dyn Fn() -> Result<()>>,
+    ) -> Result<Self> {
+        let authorize = || guard.map_or(Ok(()), |check| check());
+        authorize()?;
         if sources.is_empty() || sources.len() > MAX_SEGMENTS {
             return Err(IndexError::Invalid("expected 1 to 1024 capture segments"));
         }
@@ -172,8 +196,12 @@ impl Index {
         db.execute_batch(include_str!("schema.sql"))?;
         let mut seen = HashSet::new();
         let mut identities = Vec::new();
-        for (i, p) in sources.iter().enumerate() {
-            let p = p.canonicalize()?;
+        for (i, selected) in sources.iter().enumerate() {
+            authorize()?;
+            let p = selected.canonicalize()?;
+            if guard.is_some() && p != *selected {
+                return Err(IndexError::Invalid("authorized source path changed"));
+            }
             let meta = p.metadata()?;
             let fingerprint = stamp(&meta);
             if !meta.is_file() || !seen.insert(fingerprint.clone()) {
@@ -183,7 +211,15 @@ impl Index {
                 return Err(IndexError::Invalid("index cannot replace a source"));
             }
             let seg = i as u32;
-            import(&db, seg, &p, &fingerprint, max, &mut provisional)?;
+            import(
+                &db,
+                seg,
+                &p,
+                &fingerprint,
+                max,
+                &mut provisional,
+                &authorize,
+            )?;
             identities.push((p, fingerprint));
         }
         for (i, (p, expected)) in identities.iter().enumerate() {
@@ -193,6 +229,7 @@ impl Index {
         }
         db.close().map_err(|(_, err)| err)?;
         tmp.as_file().sync_all()?;
+        authorize()?;
         if replacing {
             tmp.persist(path)
         } else {
@@ -210,6 +247,7 @@ fn import(
     fingerprint: &str,
     max: Option<usize>,
     provisional: &mut impl FnMut(u32, &DecodedFrame),
+    authorize: &impl Fn() -> Result<()>,
 ) -> Result<()> {
     let mut reader = CaptureReader::open_for_analysis(path)?;
     let mut flows = Flows::default();
@@ -221,6 +259,9 @@ fn import(
         db.prepare("INSERT INTO frames VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")?;
     db.execute_batch("BEGIN")?;
     while let Some(frame) = reader.next() {
+        if frames % 4096 == 0 {
+            authorize()?;
+        }
         if let Some(limit) = max
             && frames >= limit as u64
         {

@@ -366,7 +366,7 @@ Other directories:
 The MCP server supports offline packet analysis, security audits and optional operator-authorized monitoring. Capture sessions use the native backend. TShark runs on demand for payload and certificate tools. Open a file once and reuse its session ID for queries. For complete tool reference, see [MCP Server Reference](docs/references/mcp-server.md).
 
 ```bash
-cargo run -p fireshark-mcp
+cargo run -p fireshark-mcp -- --capture fixtures/smoke/minimal.pcap
 ```
 
 | Family | Tools |
@@ -383,7 +383,7 @@ cargo run -p fireshark-mcp
 | Audit | `audit_capture`, `list_findings`, `explain_finding`, `escalate_finding` |
 | TLS | `get_certificates` |
 
-File sessions use stdio, a configurable packet limit (default 100k), up to 8 concurrent sessions and a 15-minute idle timeout. Monitoring requires an operator grant and has independent limits.
+Without [operator grants](docs/references/mcp-server.md#offline-grants), only tool and field discovery is available. Replace `/tmp/traffic.pcap` below with the path to your selected capture. File sessions use stdio, a configurable packet limit (default 100k), up to 8 concurrent sessions and a 15-minute idle timeout. Monitoring requires an operator grant and has independent limits.
 
 ### Connecting to Claude Code
 
@@ -394,7 +394,7 @@ Add fireshark as an MCP server so Claude can analyze packet captures during conv
 cargo build -p fireshark-mcp --release
 
 # Add to Claude Code
-claude mcp add fireshark ./target/release/fireshark-mcp
+claude mcp add fireshark -- ./target/release/fireshark-mcp --capture /tmp/traffic.pcap
 ```
 
 Or add manually to `~/.claude/mcp.json`:
@@ -403,6 +403,7 @@ Or add manually to `~/.claude/mcp.json`:
 {
   "mcpServers": {
     "fireshark": {
+      "args": ["--capture", "/tmp/traffic.pcap"],
       "command": "/path/to/fireshark/target/release/fireshark-mcp"
     }
   }
@@ -411,7 +412,7 @@ Or add manually to `~/.claude/mcp.json`:
 
 Claude can then use fireshark tools directly:
 
-> "Open `/tmp/capture.pcap` and tell me what's in it"
+> "Open `/tmp/traffic.pcap` and tell me what's in it"
 >
 > → Claude calls `open_capture`, `summarize_capture`, then drills into findings with `list_findings` and `get_packet`
 
@@ -423,6 +424,7 @@ Add to your Codex MCP configuration (typically `codex-mcp.json` or equivalent):
 {
   "servers": {
     "fireshark": {
+      "args": ["--capture", "/tmp/traffic.pcap"],
       "command": "/path/to/fireshark/target/release/fireshark-mcp",
       "transport": "stdio"
     }

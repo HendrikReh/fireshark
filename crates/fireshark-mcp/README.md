@@ -9,8 +9,10 @@ Exposes fireshark's capture analysis capabilities through the Model Context Prot
 ## Usage
 
 ```bash
-cargo run -p fireshark-mcp
+cargo run -p fireshark-mcp -- --capture fixtures/smoke/minimal.pcap
 ```
+
+Without [offline grants](../../docs/references/mcp-server.md#offline-grants) the server permits discovery only. Use `--workspace FILE` for independently selected index inputs and outputs.
 
 Run `fireshark-mcp --version` to check the release. The server speaks MCP over stdin/stdout. It supports 2026-07-28 discovery and older initialization handshakes. All 37 tools advertise output schemas and side-effect hints. Use `just mcp-swift-test` on macOS 26+ to exercise the [offline Swift client](../../docs/references/mcp-server.md#generic-mcp-clients).
 
@@ -108,6 +110,7 @@ For complete tool documentation including parameters and examples, see [MCP Serv
 | Module | Purpose |
 |--------|---------|
 | `server.rs` | MCP server with tool routing |
+| `offline.rs` | Operator selections, workspace lifetime and index access |
 | `tools.rs` | Tool handler implementations |
 | `session.rs` | Session lifecycle management |
 | [Backend analysis](../fireshark-backend/src/analysis.rs) | Shared capture loading and analysis |
