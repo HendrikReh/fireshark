@@ -107,7 +107,7 @@ The view shows the same changes as `fireshark changes`. The [user guide](../../d
 
 ### Know the limits
 
-The viewer lists and searches up to 20 million packets. That many need about 2 GB of memory, plus about 1 GB for each million connections and DNS lookups. A notice above the list says when the capture holds more. Version 1.0.3 and older list only the first 10,000.
+The viewer helper uses a [512 MiB analysis budget](../../docs/references/mcp-server.md#analysis-budget-and-temporary-indexes) by default. Rows, distinct connections, DNS lookups and cached grouping information count toward it. If they exceed the budget, opening stops with a resource error. The viewer never creates a disk index automatically. Use a smaller capture or a CLI index. A separate 20 million packet ceiling applies even with a larger budget. Version 1.0.3 and older list only the first 10,000.
 
 Other notices tell you about problems with the file:
 

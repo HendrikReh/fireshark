@@ -128,8 +128,9 @@ Replace the path with the selected capture. Without [operator grants](../referen
 | Max concurrent sessions | 8 |
 | Packets per capture | 100,000 by default, configurable via `max_packets` up to 1,000,000 |
 | Idle session timeout | 15 minutes |
+| Shared analysis reservations | [512 MiB per process by default](../references/mcp-server.md#analysis-budget-and-temporary-indexes) |
 
-A session is created by calling `open_capture` with an authorized file path. The server returns a `session_id` for subsequent session queries. Indexed tools and monitoring have separate lifecycles. Sessions are closed explicitly with `close_capture` or automatically after 15 minutes of inactivity.
+A session is created by calling `open_capture` with an authorized file path. The server returns a `session_id` for subsequent session queries. A temporary index belongs to its session. Durable indexes and monitoring have separate lifecycles. Sessions are closed explicitly with `close_capture` or automatically after 15 minutes of inactivity.
 
 <a name="mcp-tool-families-36-tools"></a>
 
@@ -252,7 +253,7 @@ Throughput and packet loss under live load remain unmeasured.
 | Protocol coverage | Ethernet, 802.11 headers, ARP, IPv4, IPv6, TCP, UDP, ICMP, DNS, TLS (ClientHello/ServerHello), QUIC (headers and ClientHello), HTTP (first-packet parsing). |
 | Reassembly | The native decoder joins selected TLS and QUIC hello fragments. General TCP payload reconstruction and HTTP stream extraction require TShark. Native IP fragment reassembly is unavailable. |
 | Packet limit | In-memory sessions default to 100,000 packets. The indexed workflow limits page size and working state instead. |
-| macOS viewer | The v1.0.3 preview stops at 10,000 decoded packets. In this checkout the [SwiftUI app](../../apps/Fireshark/README.md) lists and searches up to 20 million offline packets and decodes the selected one. Use the CLI for recording and verified exports. |
+| macOS viewer | The v1.0.3 preview stops at 10,000 decoded packets. In this checkout the [SwiftUI app](../../apps/Fireshark/README.md) lists up to 20 million offline packets when they fit the analysis budget. The viewer reports an error if it runs out of budget. Use the CLI for recording and verified exports. |
 
 ## Troubleshooting
 
@@ -270,6 +271,15 @@ Use the [disk-backed tools](../references/mcp-server.md#disk-backed-captures)
 to search across large captures without opening an in-memory session.
 For a one-off CLI audit, `--max-packets` adjusts the import guard.
 Check disk space for the temporary index before raising the guard.
+
+To exercise the budget locally, run
+`cargo test -p fireshark-mcp --test offline_grants concurrent_mixed_opens -- --nocapture`.
+The test opens eight synthetic captures from 1 to 95,000 packets, checks
+admission and closes every accepted session. On an M4 Pro with 64 GiB,
+three debug runs accepted five or six sessions and returned to zero reserved
+bytes. Peak RSS of the test process was 356–360 MiB with `/usr/bin/time -l`.
+Scheduling affects which opens finish first. These figures describe this
+fixture only.
 
 ### Invalid Filter Expression
 

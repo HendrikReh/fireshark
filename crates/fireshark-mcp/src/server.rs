@@ -73,13 +73,29 @@ impl ServerHandler for FiresharkMcpServer {
             self.check_workspace().await?;
             self.offline.authorize(&request.name).map_err(index_error)?;
         }
+        // Keep close and discovery available even when analysis is saturated.
+        let mut page = if offline && request.name != "open_capture" {
+            Some(
+                fireshark_backend::budget::AnalysisBudget::shared()
+                    .reserve(2 << 20)
+                    .map_err(|e| ErrorData::invalid_params(e.to_string(), None))?,
+            )
+        } else {
+            None
+        };
+        let open = request.name == "open_capture";
+        let cancellation = context.ct.clone();
         let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
-        let result = self.tool_router.call(call).await;
+        let result = tokio::select! {
+            biased;
+            _ = cancellation.cancelled(), if open => Err(ErrorData::invalid_params("capture open cancelled", None)),
+            result = self.tool_router.call(call) => result,
+        };
         if offline {
             // Withhold both data and errors if authorization ended mid-call.
             self.check_workspace().await?;
         }
-        self.offline.policy.disclose(result)
+        self.offline.policy.disclose(result, page.as_mut())
     }
 
     fn get_info(&self) -> ServerConfig {
@@ -112,6 +128,47 @@ impl FiresharkMcpServer {
             return Err(index_error(error));
         }
         Ok(())
+    }
+
+    /// Temporary handles never become paths or implicit filter grants. Keep
+    /// the connection alive through the query, even on concurrent close.
+    async fn read_index<T: Send + 'static>(
+        &self,
+        path: PathBuf,
+        read: impl FnOnce(
+            &fireshark_backend::index::Index,
+            &OfflineGrant,
+        ) -> fireshark_backend::index::Result<T>
+        + Send
+        + 'static,
+    ) -> Result<Json<T>, ErrorData> {
+        let grant = self.offline.clone();
+        let temporary = if let Some(id) = path
+            .to_str()
+            .and_then(|s| s.strip_prefix("session:"))
+            .filter(|id| id.starts_with("s-") && !id.contains('/'))
+        {
+            Some(self.tools.temporary_index(id).await.ok_or_else(|| {
+                ErrorData::resource_not_found("temporary index closed or expired", None)
+            })?)
+        } else {
+            None
+        };
+        indexed(move || {
+            if let Some(shared) = temporary {
+                let db = shared
+                    .lock()
+                    .map_err(|_| IndexError::Invalid("temporary index unavailable"))?;
+                grant.check()?;
+                for source in db.source_paths() {
+                    grant.capture(source)?;
+                }
+                read(&db, &grant)
+            } else {
+                read(&grant.open_index(&path)?, &grant)
+            }
+        })
+        .await
     }
 
     fn grant(&self) -> Result<std::sync::Arc<fireshark_monitor::Launch>, ErrorData> {
@@ -275,9 +332,7 @@ impl FiresharkMcpServer {
         &self,
         Parameters(r): Parameters<IndexPath>,
     ) -> Result<Json<IndexDirectory>, ErrorData> {
-        let grant = self.offline.clone();
-        indexed(move || {
-            let db = grant.open_index(&r.index)?;
+        self.read_index(r.index, |db, _| {
             db.verify()?;
             Ok(IndexDirectory {
                 segments: db.segments().to_vec(),
@@ -294,12 +349,9 @@ impl FiresharkMcpServer {
         &self,
         Parameters(r): Parameters<IndexPacket>,
     ) -> Result<Json<PacketDetailView>, ErrorData> {
-        let grant = self.offline.clone();
-        indexed(move || {
+        self.read_index(r.index, move |db, grant| {
             let source = grant.capture(&r.source)?;
-            let (i, p) = grant
-                .open_index(&r.index)?
-                .decode(r.segment, r.frame, &source)?;
+            let (i, p) = db.decode(r.segment, r.frame, &source)?;
             Ok(grant
                 .policy
                 .detail(PacketDetailView::from_frame(i, &p), Some(r.segment)))
@@ -315,9 +367,8 @@ impl FiresharkMcpServer {
         &self,
         Parameters(r): Parameters<IndexAudit>,
     ) -> Result<Json<AuditPage>, ErrorData> {
-        let grant = self.offline.clone();
-        indexed(move || {
-            grant.open_index(&r.index)?.audit_page(
+        self.read_index(r.index, move |db, _| {
+            db.audit_page(
                 r.segment,
                 r.profile.as_deref(),
                 r.offset.unwrap_or_default(),
@@ -346,14 +397,14 @@ impl FiresharkMcpServer {
             }
             indexed(move || grant.query(&r.index, &r.query, &text)).await?
         } else {
-            let grant = self.offline.clone();
-            indexed(move || grant.open_index(&r.index)?.query(&r.query)).await?
+            self.read_index(r.index, move |db, _| db.query(&r.query))
+                .await?
         };
         Ok(Json(self.offline.policy.page(page.0)))
     }
 
     #[tool(
-        description = "Open a packet capture file and create an analysis session",
+        description = "Open an analysis session. If temporary_index is present, pass it as index to query_index, index_packet, audit_index or verify_index with segment 0. Close with session_id.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -376,7 +427,7 @@ impl FiresharkMcpServer {
             .capture(request.path.as_ref())
             .map_err(index_error)?;
         self.tools
-            .open_capture(path, request.max_packets)
+            .open_authorized(path, request.max_packets, Some(self.offline.clone()))
             .await
             .map(Json)
             .map_err(tool_error)
@@ -1041,8 +1092,21 @@ pub async fn serve_with_offline_grant(
     service.filter_grant = filter_grant.map(std::sync::Arc::new);
     service.trusted_case_key = trusted_case_key;
     service.grant = grant.map(std::sync::Arc::new);
+    let cleanup = service.clone();
     let server = service.serve(stdio()).await?;
-    server.waiting().await?;
+    let waiting = server.waiting();
+    tokio::pin!(waiting);
+    let mut timer = tokio::time::interval(std::time::Duration::from_secs(5));
+    loop {
+        tokio::select! {
+            result = &mut waiting => { result?; break; }
+            _ = timer.tick() => {
+                if cleanup.check_workspace().await.is_ok() {
+                    cleanup.tools.expire_idle().await;
+                }
+            }
+        }
+    }
     Ok(())
 }
 
@@ -1054,14 +1118,23 @@ fn tool_error(error: ToolError) -> ErrorData {
         | error @ ToolError::StreamNotFound { .. } => {
             ErrorData::resource_not_found(error.to_string(), None)
         }
-        error @ ToolError::Session(crate::session::SessionError::LimitReached { .. })
+        error @ ToolError::Session(
+            crate::session::SessionError::Budget(_)
+            | crate::session::SessionError::NoSpill(_)
+            | crate::session::SessionError::Index(IndexError::TemporaryFull | IndexError::Budget(_)),
+        ) => ErrorData::new(crate::visibility::RESOURCE_LIMIT, error.to_string(), None),
+        error @ ToolError::Session(
+            crate::session::SessionError::LimitReached { .. }
+            | crate::session::SessionError::Indexed
+            | crate::session::SessionError::Index(_),
+        )
         | error @ ToolError::NotAFile
         | error @ ToolError::InvalidProfile { .. } => {
             ErrorData::invalid_params(error.to_string(), None)
         }
-        error @ ToolError::Session(crate::session::SessionError::Analysis(_)) => {
-            ErrorData::internal_error(error.to_string(), None)
-        }
+        error @ ToolError::Session(
+            crate::session::SessionError::Analysis(_) | crate::session::SessionError::Interrupted,
+        ) => ErrorData::internal_error(error.to_string(), None),
     }
 }
 

@@ -347,6 +347,9 @@ impl FindingView {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct OpenCaptureResponse {
+    /// Opaque temporary handle for the index tools. Absent for in-memory sessions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temporary_index: Option<String>,
     pub skipped_frames: usize,
     pub unsupported_link_types: std::collections::BTreeMap<u32, usize>,
     pub session_id: String,

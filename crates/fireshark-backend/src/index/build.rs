@@ -9,7 +9,18 @@ use fireshark_core::{
 use fireshark_dissectors::CaptureDecoder;
 use fireshark_file::CaptureReader;
 use rusqlite::{OptionalExtension, params};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+/// Counters collected while importing a single source. The persistent index
+/// intentionally does not store a second copy of the decoded protocol list.
+#[derive(Debug, Default)]
+pub struct ImportSummary {
+    pub protocols: BTreeMap<String, usize>,
+    pub issues: usize,
+    pub unsupported: BTreeMap<u32, usize>,
+}
+
+const BUILD_BYTES: usize = budget::IMPORT_BYTES + FLOW_LIMIT * budget::FLOW_BYTES;
 
 // Without this index SQLite can prefer a reverse scan of every stream
 // in the segment to satisfy ORDER BY. A cache miss must seek by tuple.
@@ -133,32 +144,86 @@ fn context_id(
 impl Index {
     /// An ordinary audit needs no durable key or published generation.
     pub fn temporary_audit(source: &Path, limit: usize) -> Result<Self> {
-        let path = source.canonicalize()?;
-        let metadata = path.metadata()?;
-        if !metadata.is_file() {
-            return Err(IndexError::Invalid("expected a regular capture file"));
+        Self::temporary(
+            &source.canonicalize()?,
+            limit,
+            u64::MAX,
+            AnalysisBudget::shared(),
+            || Ok(()),
+        )
+        .map(|(index, _)| index)
+    }
+
+    /// The caller must authorize temporary storage separately from reading
+    /// the capture. SQLite owns the unnamed database for this connection only.
+    /// No path, rebuild or durable publication is possible through this API.
+    pub fn temporary(
+        source: &Path,
+        max_packets: usize,
+        max_bytes: u64,
+        pool: &AnalysisBudget,
+        authorize: impl Fn() -> Result<()>,
+    ) -> Result<(Self, ImportSummary)> {
+        authorize()?;
+        let charge = pool.reserve(budget::INDEX_BYTES)?;
+        let _job = pool.reserve(BUILD_BYTES)?;
+        let meta = source.metadata()?;
+        if !meta.is_file() || source.canonicalize()? != source {
+            return Err(IndexError::Invalid(
+                "expected an authorized canonical capture",
+            ));
         }
-        let fingerprint = stamp(&metadata);
-        let db = crate::storage::ephemeral(Path::new(""))?;
-        db.execute_batch(CACHE)?;
-        db.execute_batch(include_str!("schema.sql"))?;
-        import(
-            &db,
-            0,
-            &path,
-            &fingerprint,
-            Some(limit),
-            &mut |_, _| {},
-            &|| Ok(()),
-        )?;
-        Generation::write(&db)?;
-        if !path
-            .metadata()
-            .is_ok_and(|current| stamp(&current) == fingerprint)
-        {
-            return Err(IndexError::Stale(0));
-        }
-        Self::from_connection(db)
+        let fingerprint = stamp(&meta);
+        let create = || -> Result<_> {
+            // Empty filename invokes SQLite's private delete-on-close VFS mode.
+            let db = crate::storage::ephemeral(Path::new(""))?;
+            db.execute_batch(CACHE)?;
+            db.execute_batch("PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;")?;
+            // SQLite returns an integer, SQLCipher returns decimal text.
+            let page = db
+                .query_row("PRAGMA page_size", [], |row| {
+                    Ok(match row.get_ref(0)? {
+                        rusqlite::types::ValueRef::Integer(n) => u64::try_from(n).ok(),
+                        value => value.as_str().ok().and_then(|s| s.parse().ok()),
+                    })
+                })?
+                .filter(|&n| n > 0)
+                .ok_or(IndexError::Invalid("invalid index page size"))?;
+            let pages = max_bytes / page;
+            if pages == 0 {
+                return Err(IndexError::TemporaryFull);
+            }
+            db.pragma_update(None, "max_page_count", pages.min(u64::from(u32::MAX - 1)))?;
+            db.execute_batch(include_str!("schema.sql"))?;
+            let mut summary = ImportSummary::default();
+            import(
+                &db,
+                0,
+                source,
+                &fingerprint,
+                Some(max_packets),
+                &mut Observations::Summary(&mut summary),
+                &authorize,
+            )?;
+            Generation::write(&db)?;
+            db.execute_batch("PRAGMA query_only=ON")?;
+            authorize()?;
+            if !source
+                .metadata()
+                .is_ok_and(|current| stamp(&current) == fingerprint)
+            {
+                return Err(IndexError::Stale(0));
+            }
+            Ok((Self::from_connection(db, charge)?, summary))
+        };
+        create().map_err(|e| match e {
+            IndexError::Sql(ref err)
+                if err.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) =>
+            {
+                IndexError::TemporaryFull
+            }
+            other => other,
+        })
     }
 
     /// Import into a private sibling file. A failed parse or cancelled build
@@ -221,6 +286,8 @@ impl Index {
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
+        let mut build_charge =
+            AnalysisBudget::shared().reserve(budget::INDEX_BYTES + BUILD_BYTES)?;
         let _previous = replacing
             .as_ref()
             .map(|_| crate::storage::lease(path, false))
@@ -265,16 +332,19 @@ impl Index {
                 &p,
                 &fingerprint,
                 max,
-                &mut provisional,
+                &mut Observations::First(&mut provisional),
                 &authorize,
             )?;
             identities.push((p, fingerprint));
         }
         Generation::write(&db)?;
         db.close().map_err(|(_, err)| err)?;
+        build_charge.shrink_to(budget::INDEX_BYTES);
         tmp.as_file().sync_all()?;
         // Never discover an invalid directory only after replacing a prior generation.
-        drop(Self::open(tmp.path())?);
+        // Carry the cache reservation through publication. A racing open
+        // cannot consume it and make us report failure after the rename.
+        let charge = Self::open_reserved(tmp.path(), build_charge)?._charge;
         authorize()?;
         for (i, (p, expected)) in identities.iter().enumerate() {
             if !p.metadata().is_ok_and(|meta| stamp(&meta) == *expected) {
@@ -296,8 +366,13 @@ impl Index {
             tmp.persist_noclobber(path)
         }
         .map_err(|e| e.error)?;
-        Self::open(path)
+        Self::open_reserved(path, charge)
     }
+}
+
+enum Observations<'a> {
+    First(&'a mut dyn FnMut(u32, &DecodedFrame)),
+    Summary(&'a mut ImportSummary),
 }
 
 fn import(
@@ -306,7 +381,7 @@ fn import(
     path: &Path,
     fingerprint: &str,
     max: Option<usize>,
-    provisional: &mut impl FnMut(u32, &DecodedFrame),
+    observations: &mut Observations<'_>,
     authorize: &impl Fn() -> Result<()>,
 ) -> Result<()> {
     let mut reader = CaptureReader::open_for_analysis(path)?;
@@ -371,8 +446,13 @@ fn import(
                 let d = DecodedFrame::new(frame, p);
                 stream = flows.assign(db, seg, &d, &origin)?;
                 let d = d.with_stream_id(stream);
-                if decoded == 0 {
-                    provisional(seg, &d);
+                match observations {
+                    Observations::First(emit) if decoded == 0 => emit(seg, &d),
+                    Observations::Summary(summary) => {
+                        *summary.protocols.entry(d.summary().protocol).or_default() += 1;
+                        summary.issues += d.packet().issues().len();
+                    }
+                    _ => {}
                 }
                 packet = Some(decoded);
                 decoded += 1;
@@ -400,7 +480,14 @@ fn import(
                     nx = q.is_response && q.rcode == NXDOMAIN_RCODE;
                 }
             }
-            Err(e) => error = Some(e.to_string()),
+            Err(e) => {
+                if let Observations::Summary(summary) = observations
+                    && let fireshark_dissectors::CaptureDecodeError::UnsupportedLinkType(link) = &e
+                {
+                    *summary.unsupported.entry(*link).or_default() += 1;
+                }
+                error = Some(e.to_string());
+            }
         }
         insert.execute(params![
             seg,

@@ -976,7 +976,7 @@ Server: { status: "closed" }
 | MCP `open_capture` | 100,000 (configurable via `max_packets` parameter) | Rejects capture if exceeded |
 | tshark backend | 1 GiB of tshark output | Reports an error if exceeded |
 
-Native `summary`, `detail`, `stats`, `issues` and ordinary `follow` read frames incrementally. Memory use can grow with the number of streams, endpoints and protocol observations. `services` and `changes` retain connection summaries. CLI `audit` uses a temporary index. MCP file sessions retain decoded packets in memory. For larger sources, use the [disk-backed tools](../references/mcp-server.md#disk-backed-captures).
+Native `summary`, `detail`, `stats`, `issues` and ordinary `follow` read frames incrementally. Memory use can grow with the number of streams, endpoints and protocol observations. `services` and `changes` retain connection summaries. CLI `audit` uses a temporary index. MCP file sessions share a [512 MiB analysis budget](../references/mcp-server.md#analysis-budget-and-temporary-indexes) and retain decoded packets in memory unless the operator authorizes a temporary index fallback. For larger sources, use the [disk-backed tools](../references/mcp-server.md#disk-backed-captures).
 
 To analyze larger captures:
 
